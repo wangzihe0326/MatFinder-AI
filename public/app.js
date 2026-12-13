@@ -1670,7 +1670,7 @@ async function init() {
 function routeFromPath(pathname) {
   const cleanPath = String(pathname || "/").replace(/\/+$/, "") || "/";
   const routes = {
-    "/": "home",
+    "/index.html": "home",
     "/materials": "materials",
     "/families": "families",
     "/pilot": "pilot",
@@ -1684,7 +1684,7 @@ function routeFromPath(pathname) {
 
 function pathFromRoute(route) {
   return {
-    home: "/",
+    home: "/index.html",
     materials: "/materials",
     families: "/families",
     pilot: "/pilot",

@@ -39,6 +39,8 @@
     "pilot-status.js",
     "property-projection-policy.js",
     "public/app.js",
+    "public/assets/explorer/explorer.js",
+    "public/assets/explorer/samples.js",
     "public/catalog-layer.js",
     "public/catalog-search.js",
     "public/config.js",
@@ -87,7 +89,9 @@
     "material-repository.js": "898f9d876f5f82a168e3389b684036a5f069d95bc41d75c97cb1980a0c1174e4",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
     "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
-    "public/app.js": "515a862de447b4d698a1f35a2f7a9992fea6aa80626f46f787347f821dd67166",
+    "public/app.js": "bd7b85079767c5ae5b418ade82bd5079a80cf264ed3636262a9b6e6e7dba37b9",
+    "public/assets/explorer/explorer.js": "43cacc4ce82fe2425abe0b18de8a70306227d74f62c1fa295f6eff04e1dd8e71",
+    "public/assets/explorer/samples.js": "b1f90f9071f4cb7cd392ab6763e1b81f6c3d39ca59fd879909f2cc60b560f62f",
     "public/catalog-layer.js": "933b580b5a1695caf90816c1ea53e12879c02e6831ae25152761621d88454a08",
     "public/catalog-search.js": "3aa192ef608f264096e66a76066199e33b353d23c7e6afe64efdd2fbc3052cf5",
     "public/config.js": "ca0ccabb8f0605989cc36f5b57e64aa32d482f95bd3d82336dae9146c5a36a36",
@@ -123,7 +127,7 @@
     "scripts/validate-material-database.js": "99954781d5d23e34c878e91caf6eaa6b864b54a97880409542ee4381151c019a",
     "scripts/validate-real-material-import.js": "88bf804e43a91d528c88f49b95c972296588847c4de79a5a30c82001af6c694d",
     "scripts/write-materials-sqlite.py": "d749111d7a0413a0076d49e47784ee24f2b330a96c48278630d6325e68c6440d",
-    "server.js": "b306887f9eccd8c4bcde0b4f60d4efac141c59cc298c4fbdb430db2a191331c5"
+    "server.js": "1048219a8034c8393c40bd0bbbb9e61cc0d74b140393f5028174179e931a86c5"
   },
   "owners": [
     {
@@ -2228,7 +2232,7 @@
     {
       "file": "server.js",
       "owner": "<module>",
-      "bodySHA256": "8b5c1df83624c7ca0683f4ba3ba0c854e00472f8690fd2c778129b635f2e410e",
+      "bodySHA256": "6d945e26d567ece4ee41b88e4fea91796f53f56cc7bd4a46d526b705aec252fc",
       "sites": [
         {
           "api": "get",

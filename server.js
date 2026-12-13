@@ -77,7 +77,6 @@ const mimeTypes = {
 };
 
 const appRoutes = new Set([
-  "/",
   "/materials",
   "/families",
   "/pilot",
@@ -1017,6 +1016,11 @@ function normalizeList(value) {
 
 function serveStatic(request, response) {
   const url = new URL(request.url, `http://localhost:${port}`);
+  // Keep the general explorer separate from the grade-qualified API and workspace.
+  if (url.pathname === "/") {
+    servePublicFile(path.join(publicDir, "assets", "explorer", "index.html"), response);
+    return;
+  }
   if (appRoutes.has(url.pathname)) {
     servePublicFile(path.join(publicDir, "index.html"), response);
     return;
