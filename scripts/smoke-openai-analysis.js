@@ -1,57 +1,34 @@
 const fs = require("node:fs");
-const path = require("node:path");
-const { readMaterials } = require("./read-materials-sqlite");
+const { OPENAI_TIMEOUT_MS } = require("../api-protection");
+const { resolveAiModel, prepareAnalysis } = require("../openai-responses");
 
-loadEnvFile(".env.local");
-
-if (!process.env.OPENAI_API_KEY) {
-  throw new Error("OPENAI_API_KEY is not configured");
+async function smokeOpenAI() {
+  if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is not configured");
+  // A connectivity check must not export a raw, potentially admin-only SQLite row.
+  const material = {
+    id: "synthetic-smoke",
+    name: "Synthetic polymer sample",
+    uses: ["test fixtures"],
+    advantages: ["easy to shape"],
+    limitations: ["unsuitable for high heat"]
+  };
+  const task = prepareAnalysis(resolveAiModel(process.env.OPENAI_MODEL), material, "en");
+  const result = await task(AbortSignal.timeout(OPENAI_TIMEOUT_MS));
+  return {
+    ok: true,
+    keys: Object.keys(result),
+    overviewLength: result.overview.length,
+    advantages: result.advantages.length
+  };
 }
 
-const materials = loadMaterialsFromSqlite();
-const material = materials.find((item) => item.id === "peek");
-
-fetch("https://api.openai.com/v1/chat/completions", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${process.env.OPENAI_API_KEY}`
-  },
-  body: JSON.stringify({
-    model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
-    temperature: 0.2,
-    messages: [
-      {
-        role: "system",
-        content: "Return strict JSON with keys overview, advantages, limitations, recommendedApplications. Use only provided data."
-      },
-      {
-        role: "user",
-        content: JSON.stringify({ material })
-      }
-    ]
-  })
-})
-  .then(async (response) => {
-    const payload = await response.json();
-    if (!response.ok) {
-      throw new Error(payload.error?.message || "OpenAI request failed");
-    }
-
-    const parsed = JSON.parse(payload.choices[0].message.content);
-    console.log(
-      JSON.stringify({
-        ok: true,
-        keys: Object.keys(parsed),
-        overviewLength: String(parsed.overview || "").length,
-        advantages: Array.isArray(parsed.advantages) ? parsed.advantages.length : 0
-      })
-    );
-  })
-  .catch((error) => {
-    console.error(error.message);
-    process.exit(1);
+if (require.main === module) {
+  loadEnvFile(".env.local");
+  smokeOpenAI().then(result => console.log(JSON.stringify(result))).catch(error => {
+    console.error(error instanceof SyntaxError ? "Invalid OpenAI response" : error.message);
+    process.exitCode = 1;
   });
+}
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -65,7 +42,4 @@ function loadEnvFile(filePath) {
     });
 }
 
-function loadMaterialsFromSqlite() {
-  const rootDir = path.join(__dirname, "..");
-  return readMaterials(path.join(rootDir, "matfinder.db"));
-}
+module.exports = { smokeOpenAI };

@@ -175,7 +175,7 @@ Common variables:
 | `NODE_ENV` | Use `production` for production deployments. |
 | `MATFINDER_DB_PATH` | Prepared formal-v1 SQLite database path. Defaults to the tracked `matfinder.db`, which currently requires offline preparation of a separate copy. |
 | `OPENAI_API_KEY` | Enables AI material analysis and comparison. |
-| `OPENAI_MODEL` | OpenAI model name. Defaults to `gpt-4.1-mini`. |
+| `OPENAI_MODEL` | Leave unset or set to `gpt-6-luna`. See [deployment notes](DEPLOYMENT.md#production-configuration) for legacy settings. |
 | `MATFINDER_ALLOWED_ORIGINS` | Comma-separated CORS allowlist for separate frontend deployments. |
 | `MATFINDER_API_BASE_URL` | Frontend API origin used when hosting the frontend separately. |
 
@@ -235,6 +235,8 @@ AI features are optional and require `OPENAI_API_KEY`.
 
 - `POST /api/material-analysis` sends one selected material profile to GPT.
 - `POST /api/material-comparison` sends two selected material profiles to GPT.
+- Both routes and the optional smoke test use the OpenAI Responses API (`POST /v1/responses`) with a strict JSON schema, `store: false`, `reasoning.effort: none`, and `text.verbosity: low`.
+- The output limits are 700 tokens for analysis and 900 for comparison. These limits include any reasoning tokens.
 - The prompt instructs GPT to explain only from the supplied local database fields.
 - The local SQLite database remains the source of truth for material properties.
 
@@ -289,11 +291,8 @@ node --check public/app.js
 node --check public/recommendation-engine.js
 ```
 
-Optional OpenAI smoke test:
-
-```bash
-npm run smoke:openai
-```
+- `npm run test:api-protection` checks the AI routes offline using a simulated OpenAI service.
+- `npm run smoke:openai` is optional and sends one billable request using `OPENAI_API_KEY` and a synthetic sample. It does not read the material database.
 
 ## Roadmap
 

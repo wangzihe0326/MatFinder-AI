@@ -36,6 +36,7 @@
     "evidence-validator.js",
     "material-quality.js",
     "material-repository.js",
+    "openai-responses.js",
     "pilot-status.js",
     "property-projection-policy.js",
     "public/app.js",
@@ -87,6 +88,7 @@
     "evidence-validator.js": "ef889b3ca2b4d5c16ea25d262d230f3ca476f1d974de18d423866ef176cb8bff",
     "material-quality.js": "e5b4ccdbe6a3d08c39cc71e1d27806abaf017d21b68bbdecb8ef83bdeb46a940",
     "material-repository.js": "898f9d876f5f82a168e3389b684036a5f069d95bc41d75c97cb1980a0c1174e4",
+    "openai-responses.js": "9b5dcd69ca5e377ba8db96e8639fe3adc469513c27a77f3852b9171f8c3f1c0d",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
     "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
     "public/app.js": "bd7b85079767c5ae5b418ade82bd5079a80cf264ed3636262a9b6e6e7dba37b9",
@@ -121,13 +123,13 @@
     "scripts/read-materials-sqlite.py": "99b0aa19c33e1351dab5a7eb601a056847a6375ccfe4287678a9733160f248f6",
     "scripts/real_material_importer.py": "c2cec29a06c247090037ad84fe31b7a7956845551aaf5a485163bf263b211ff9",
     "scripts/report-pilot-status.js": "ea6b23b76e1a71183a54be359b57a5ce579b316fd27485b4763190875ac5f69f",
-    "scripts/smoke-openai-analysis.js": "76f11148647862df677bf3c4ca8202d8141f25a84a4a7796bf3da9a155f41ae5",
+    "scripts/smoke-openai-analysis.js": "f6b49bc4be93de82b025300e3218ef1f7c0220ca34c9264bac2e4e55292b47c9",
     "scripts/start-production.js": "36232734ad8fa786968cb535b721cab1ca0c03f87575ea6092bcbf659f2a407e",
     "scripts/validate-bilingual-materials.js": "777e9ed92eb264df86f65c93ae8f306ce4a8ddf1e624cfc1c95fb4ac87548ce3",
     "scripts/validate-material-database.js": "99954781d5d23e34c878e91caf6eaa6b864b54a97880409542ee4381151c019a",
     "scripts/validate-real-material-import.js": "88bf804e43a91d528c88f49b95c972296588847c4de79a5a30c82001af6c694d",
     "scripts/write-materials-sqlite.py": "d749111d7a0413a0076d49e47784ee24f2b330a96c48278630d6325e68c6440d",
-    "server.js": "1048219a8034c8393c40bd0bbbb9e61cc0d74b140393f5028174179e931a86c5"
+    "server.js": "2801f5dbbee75a2c15f7257791c848d5bce0dd1be80206735ed96fa9973afad4"
   },
   "owners": [
     {
@@ -2232,7 +2234,7 @@
     {
       "file": "server.js",
       "owner": "<module>",
-      "bodySHA256": "6d945e26d567ece4ee41b88e4fea91796f53f56cc7bd4a46d526b705aec252fc",
+      "bodySHA256": "f7ad0a6276eb70ec7d18859256d339f2d2a83d8aa62ae781059fa65dad3935d4",
       "sites": [
         {
           "api": "get",
@@ -2257,11 +2259,11 @@
     {
       "file": "server.js",
       "owner": "handleMaterialAnalysis",
-      "bodySHA256": "ef074e6b1ceb88b120c3231b625e0ca6db0d0a19ba864c59e5e5426e061d958a",
+      "bodySHA256": "f0f04dfdd95cc07639098db5d05f7c7dab586e17af4061e8fa77a24a465c4585",
       "sites": [
         {
           "api": "run",
-          "expressionSHA256": "cd37c2ea57c1511cdf26f7f8430f0fe0b1762296a594fed4512ce11f142c731b"
+          "expressionSHA256": "8c7156f37f936530259a2d569c0359f68e683f9201e6cade589ab98aa2232a99"
         }
       ],
       "classification": "non-SQL",
@@ -2270,11 +2272,11 @@
     {
       "file": "server.js",
       "owner": "handleMaterialComparison",
-      "bodySHA256": "1535283d460439749d1176d53840cb6635825217416d47d5aca8258128ec4f9a",
+      "bodySHA256": "f0d5acf00df5572c139859dc8294da9bc72a8eda7edde1343b1a2379d54a1acb",
       "sites": [
         {
           "api": "run",
-          "expressionSHA256": "14dce717079e13fd2f50d1753932e726e9a141df9709f79d556a85f9d1a66b0c"
+          "expressionSHA256": "71f73523980b4bafed75fc6b51307612b764681850556491c97cede7146bc7c4"
         }
       ],
       "classification": "non-SQL",
