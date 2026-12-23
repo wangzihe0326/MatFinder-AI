@@ -27,11 +27,17 @@ Copy `.env.example` or `config/production.env.example` into your deployment plat
 | `PORT` | Platform-provided | `3000` | HTTP port. Render and Railway inject this automatically for web services. |
 | `MATFINDER_DB_PATH` | Prepared DB required | `matfinder.db` | Absolute path to a prepared formal-v1 SQLite database. The default tracked v0 source intentionally fails startup. |
 | `OPENAI_API_KEY` | Optional | none | Enables GPT material analysis and AI comparison. Local database features still work without it. |
-| `OPENAI_MODEL` | Optional | `gpt-4.1-mini` | Model used for AI analysis and comparison. |
+| `OPENAI_MODEL` | Optional | `gpt-6-luna` | Model used for AI analysis and comparison. |
 | `MATFINDER_ADMIN_TOKEN` | Audit access | none | Backend-only bearer credential for the `/audit` page and audit APIs. If absent, audit APIs remain closed. |
 | `MATFINDER_TRUST_PROXY` | Render only | empty | Set to exactly `render` on Render to derive client identity from a validated `X-Forwarded-For` chain. |
 | `MATFINDER_ALLOWED_ORIGINS` | Frontend-only deploys | empty | Comma-separated browser origins allowed to call `/api/*`, such as `https://matfinder-ai.vercel.app`. |
 | `MATFINDER_API_BASE_URL` | Frontend-only deploys | empty | Backend API origin for static frontend hosting, such as `https://matfinder-api.onrender.com`. |
+
+OpenAI [retires GPT-4.1 mini on January 14, 2027](https://developers.openai.com/api/docs/deprecations).
+Upgrade the backend before changing `OPENAI_MODEL` because the old backend rejects `gpt-6-luna`.
+Then remove the override or set `OPENAI_MODEL=gpt-6-luna`.
+The updated backend maps both `gpt-4.1-mini` and `gpt-4.1-mini-2025-04-14` to `gpt-6-luna`.
+Any other model identifier causes the AI routes to return HTTP 503.
 
 Do not commit `.env`, `.env.local`, actual admin tokens, or real API keys. Keep the admin token out of `public/config.js` and Vercel build variables.
 
@@ -182,7 +188,7 @@ Backend configuration reference after Phase-3 preparation:
 5. Add environment variables:
    - `NODE_ENV=production`
    - `MATFINDER_DB_PATH=<absolute-prepared-v1-db>`
-   - `OPENAI_MODEL=gpt-4.1-mini`
+   - `OPENAI_MODEL=gpt-6-luna`
    - `MATFINDER_TRUST_PROXY=render`
    - `MATFINDER_ADMIN_TOKEN=<long random backend-only token>` if audit access is needed
    - `MATFINDER_ALLOWED_ORIGINS=https://your-vercel-app.vercel.app` if using a separate Vercel frontend
@@ -207,7 +213,7 @@ Backend configuration reference after Phase-3 preparation:
 4. Add variables:
    - `NODE_ENV=production`
    - `MATFINDER_DB_PATH=<absolute-prepared-v1-db>`
-   - `OPENAI_MODEL=gpt-4.1-mini`
+   - `OPENAI_MODEL=gpt-6-luna`
    - `MATFINDER_ALLOWED_ORIGINS=https://your-vercel-app.vercel.app` if using a separate Vercel frontend
    - `OPENAI_API_KEY=<your key>` if AI explanations should be enabled
 5. Generate or attach a public domain.
@@ -261,10 +267,5 @@ curl http://localhost:3000/api/health
 curl http://localhost:3000/api/materials
 ```
 
-Optional OpenAI check:
-
-```bash
-npm run smoke:openai
-```
-
-The OpenAI check requires a valid `OPENAI_API_KEY` with available quota.
+For an offline check, run `npm run test:api-protection`. It simulates OpenAI responses.
+The optional `npm run smoke:openai` sends a billable request and requires a valid `OPENAI_API_KEY` with available quota.

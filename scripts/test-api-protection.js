@@ -38,6 +38,82 @@ if (process.argv.includes("--fake-server")) {
   });
 }
 
+function fixtureResult(kind) {
+  return kind === "analysis" ? {
+    overview: "Fixture analysis",
+    advantages: ["Supported by fixture"],
+    limitations: ["Fixture limitation"],
+    recommendedApplications: ["Fixture use"]
+  } : {
+    keyDifferences: ["Fixture difference"],
+    strengthsAndWeaknesses: ["Fixture strength"],
+    recommendedUseCases: ["Fixture use"],
+    selectionAdvice: "Fixture advice"
+  };
+}
+
+function assertResponsesRequest(body, kind) {
+  assert.equal(body.model, "gpt-6-luna");
+  assert.equal(body.store, false);
+  assert.equal(body.reasoning.effort, "none");
+  assert.equal(body.temperature, 0.2);
+  assert.equal(body.text.verbosity, "low");
+  assert.equal(body.max_output_tokens, kind === "analysis" ? 700 : 900);
+  assert.match(body.instructions, /\S/);
+  for (const legacy of ["messages", "max_completion_tokens", "max_tokens", "response_format"]) {
+    assert.ok(!Object.hasOwn(body, legacy), `Chat Completions field leaked: ${legacy}`);
+  }
+  const format = body.text.format;
+  assert.equal(format.type, "json_schema");
+  assert.equal(format.name, `material_${kind}`);
+  assert.equal(format.strict, true);
+  const schema = format.schema;
+  const expected = fixtureResult(kind);
+  assert.equal(schema.type, "object");
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(expected).sort());
+  assert.deepEqual([...schema.required].sort(), Object.keys(expected).sort());
+  for (const [field, value] of Object.entries(expected)) {
+    const property = schema.properties[field];
+    assert.equal(property.type, Array.isArray(value) ? "array" : "string");
+    if (Array.isArray(value)) assert.equal(property.items.type, "string");
+  }
+}
+
+function fixtureResponse(kind, mode) {
+  const result = fixtureResult(kind);
+  if (mode === "invalid-list") result.keyDifferences = [42];
+  const content = [{ type: "output_text", text: mode === "malformed" ? "{}" : JSON.stringify(result) }];
+  if (mode === "refusal") content.push({ type: "refusal", refusal: "fixture internal detail" });
+  // The HTTP response can contain reasoning before the message. A parseable
+  // message alone does not indicate success when the overall response failed.
+  const payload = {
+    status: "completed",
+    output: [
+      { type: "reasoning", summary: [] },
+      { type: "message", role: "assistant", status: "completed", content }
+    ]
+  };
+  if (mode === "incomplete") {
+    payload.status = "incomplete";
+    payload.incomplete_details = { reason: "max_output_tokens" };
+  } else if (mode === "unfinished-message") {
+    payload.output[1].status = "incomplete";
+  } else if (mode === "split-text") {
+    const text = content[0].text;
+    content[0].text = text.slice(0, 10);
+    content.push({ type: "output_text", text: text.slice(10) });
+    payload.output.unshift({
+      type: "message", role: "assistant", status: "completed", phase: "commentary",
+      content: [{ type: "output_text", text: "Preparing answer" }]
+    });
+  } else if (mode === "failed") {
+    payload.status = "failed";
+    payload.error = { message: "fixture internal detail" };
+  }
+  return Response.json(payload);
+}
+
 function runFakeServer() {
   // Test transport never loads developer env files or makes provider network calls.
   const exists = fs.existsSync;
@@ -56,44 +132,32 @@ function runFakeServer() {
     if (message.type === "release") pending.get(message.id)?.();
   });
   global.fetch = (url, options) => {
-    assert.equal(url, "https://api.openai.com/v1/chat/completions");
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    assert.equal(options.method, "POST");
+    const headers = new Headers(options.headers);
+    assert.equal(headers.get("authorization"), `Bearer ${openAiFixture}`);
+    assert.equal(headers.get("content-type"), "application/json");
     const providerBody = JSON.parse(options.body);
-    const prompt = JSON.parse(providerBody.messages[1].content);
+    const prompt = JSON.parse(providerBody.input);
     assertNoAuditState(prompt);
     const kind = prompt.materials ? "comparison" : "analysis";
+    assertResponsesRequest(providerBody, kind);
     const id = ++sequence;
     process.send({
       type: "provider-call",
       id,
       kind,
-      maxTokens: providerBody.max_completion_tokens,
+      model: providerBody.model,
+      maxTokens: providerBody.max_output_tokens,
       promptBytes: Buffer.byteLength(options.body)
     });
-    const success = () => new Response(JSON.stringify({
-      choices: [{ message: { content: JSON.stringify(kind === "analysis" ? {
-        overview: "Fixture analysis",
-        advantages: ["Supported by fixture"],
-        limitations: ["Fixture limitation"],
-        recommendedApplications: ["Fixture use"]
-      } : {
-        keyDifferences: ["Fixture difference"],
-        strengthsAndWeaknesses: ["Fixture strength"],
-        recommendedUseCases: ["Fixture use"],
-        selectionAdvice: "Fixture advice"
-      }) } }]
-    }), { status: 200, headers: { "Content-Type": "application/json" } });
     const selectedMode = mode;
-    if (selectedMode === "malformed") {
-      return Promise.resolve(new Response(JSON.stringify({
-        choices: [{ message: { content: "{}" } }]
-      }), { status: 200 }));
-    }
     if (selectedMode === "provider-error") {
       return Promise.resolve(new Response(JSON.stringify({ error: { message: "fixture internal detail" } }), {
         status: 500
       }));
     }
-    if (selectedMode !== "hold") return Promise.resolve(success());
+    if (selectedMode !== "hold") return Promise.resolve(fixtureResponse(kind, selectedMode));
     return new Promise((resolve, reject) => {
       const onAbort = () => {
         pending.delete(id);
@@ -104,7 +168,7 @@ function runFakeServer() {
       pending.set(id, () => {
         pending.delete(id);
         options.signal.removeEventListener("abort", onAbort);
-        resolve(success());
+        resolve(fixtureResponse(kind, "success"));
       });
       if (options.signal.aborted) onAbort();
     });
@@ -173,7 +237,42 @@ function runFakeServer() {
   require("../server");
 }
 
+async function testOfflineSmoke() {
+  const originalFetch = global.fetch;
+  const originalEnv = process.env;
+  const quotaFailure = new Response("fixture private detail", { status: 429 });
+  let calls = 0;
+  try {
+    process.env = { OPENAI_API_KEY: openAiFixture, OPENAI_MODEL: "gpt-4.1-mini" };
+    global.fetch = async (url, options) => {
+      calls++;
+      assert.equal(url, "https://api.openai.com/v1/responses");
+      assert.equal(options.headers.Authorization, `Bearer ${openAiFixture}`);
+      const body = JSON.parse(options.body);
+      assertResponsesRequest(body, "analysis");
+      assert.equal(JSON.parse(body.input).material.id, "synthetic-smoke");
+      return calls === 1 ? fixtureResponse("analysis", "split-text") : quotaFailure;
+    };
+    const { smokeOpenAI } = require("./smoke-openai-analysis");
+    assert.deepEqual(await smokeOpenAI(), {
+      ok: true, keys: Object.keys(fixtureResult("analysis")),
+      overviewLength: "Fixture analysis".length, advantages: 1
+    });
+    await assert.rejects(smokeOpenAI(), /OpenAI request failed/);
+    assert.equal(quotaFailure.bodyUsed, true, "Release failed HTTP response bodies.");
+    process.env.OPENAI_MODEL = "unknown";
+    await assert.rejects(smokeOpenAI(), /AI model is unavailable/);
+    delete process.env.OPENAI_API_KEY;
+    await assert.rejects(smokeOpenAI(), /OPENAI_API_KEY is not configured/);
+    assert.equal(calls, 2);
+  } finally {
+    global.fetch = originalFetch;
+    process.env = originalEnv;
+  }
+}
+
 async function main() {
+  await testOfflineSmoke();
   const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "matfinder-ad02-"));
   testDatabasePath = path.join(testDirectory, "fixture.db");
   let primaryError;
@@ -212,6 +311,7 @@ async function main() {
     await testPublicAndAuditRoutes(publicIds, auditOnly.id);
     await testFailClosedAudit();
     await testAiValidationAndCache(publicIds, auditOnly.id);
+    await testResponsesCompatibility(publicIds);
     await testAiClientLimit(publicIds);
     await testAiGlobalLimit(publicIds);
     await testComparisonOrder(publicIds);
@@ -1041,6 +1141,7 @@ async function testAiValidationAndCache(publicIds, auditOnlyId) {
     const analysis = { materialId: publicIds[0], language: "en" };
     const first = await sendAi(server, "/api/material-analysis", analysis, 1);
     assert.equal(first.status, 200);
+    assert.deepEqual(JSON.parse(first.body).analysis, fixtureResult("analysis"));
     const second = await sendAi(server, "/api/material-analysis", analysis, 1);
     assert.equal(second.status, 200);
     assert.equal(server.calls().length, 1, "Server cache avoids the duplicate provider call.");
@@ -1048,6 +1149,7 @@ async function testAiValidationAndCache(publicIds, auditOnlyId) {
       materialIds: [publicIds[0], publicIds[1]], language: "zh"
     }, 2);
     assert.equal(comparison.status, 200);
+    assert.deepEqual(JSON.parse(comparison.body).comparison, fixtureResult("comparison"));
     assert.equal(server.calls().length, 2);
     assert.equal(server.calls()[0].maxTokens, 700);
     assert.equal(server.calls()[1].maxTokens, 900);
@@ -1123,19 +1225,54 @@ async function testAiValidationAndCache(publicIds, auditOnlyId) {
     }, ip++);
     assert.equal(providerFailure.status, 502);
     assert.ok(!providerFailure.body.includes("fixture internal detail"), "Provider details stay server-side.");
+    assert.equal(server.calls().length, 5, "A provider failure does not trigger a second request.");
+  });
+}
+
+async function testResponsesCompatibility(publicIds) {
+  const analysis = { materialId: publicIds[0], language: "en" };
+  const comparison = { materialIds: publicIds.slice(0, 2), language: "zh" };
+  for (const model of ["gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"]) {
+    await withServer({ model }, async (server) => {
+      assert.equal((await sendAi(server, "/api/material-analysis", analysis, 40)).status, 200);
+      assert.equal((await sendAi(server, "/api/material-comparison", comparison, 41)).status, 200);
+      assert.deepEqual(server.calls().map(call => call.model), ["gpt-6-luna", "gpt-6-luna"],
+        "Legacy configuration must never send a retired model upstream.");
+    });
+  }
+
+  await withServer({ model: "gpt-6-luna" }, async (server) => {
+    const failures = ["incomplete", "unfinished-message", "failed", "refusal", "invalid-list"];
+    for (const [index, mode] of failures.entries()) {
+      await server.setMode(mode);
+      const result = await sendAi(server, "/api/material-comparison", comparison, 42 + index);
+      assert.equal(result.status, 502, mode);
+      assert.ok(!result.body.includes("fixture internal detail"), mode);
+      assert.equal(server.calls().length, index + 1, `${mode} must not trigger an automatic retry.`);
+    }
+    await server.setMode("success");
+    const recovered = await sendAi(server, "/api/material-comparison", comparison, 49);
+    assert.equal(recovered.status, 200);
+    assert.deepEqual(JSON.parse(recovered.body).comparison, fixtureResult("comparison"));
+    assert.equal(server.calls().length, failures.length + 1, "Failed responses must not populate the cache.");
   });
 
   await withServer({ model: "not-an-allowed-model" }, async (server) => {
     const rejected = await sendAi(server, "/api/material-analysis", {
-      materialId: publicIds[0], language: "en", model: "gpt-4.1-mini"
+      ...analysis, model: "gpt-6-luna"
     }, 50);
     assert.equal(rejected.status, 400, "Client model override is an unknown field.");
-    const unavailable = await sendAi(server, "/api/material-analysis", {
-      materialId: publicIds[0], language: "en"
-    }, 51);
-    assert.equal(unavailable.status, 503, "Disallowed server model fails safely.");
+    assert.equal((await sendAi(server, "/api/material-analysis", analysis, 51)).status, 503);
+    assert.equal((await sendAi(server, "/api/material-comparison", comparison, 52)).status, 503);
     assert.equal(server.calls().length, 0);
   });
+  await withServer({ openAiKey: "" }, async (server) => {
+    assert.equal((await sendAi(server, "/api/material-analysis", analysis, 53)).status, 503);
+    assert.equal((await sendAi(server, "/api/material-comparison", comparison, 54)).status, 503);
+    assert.equal((await send(server, "/api/materials?limit=1")).status, 200);
+    assert.equal(server.calls().length, 0);
+  });
+  console.log("Responses API model settings, failure handling and offline smoke check passed.");
 }
 
 async function testAiClientLimit(publicIds) {
@@ -1315,7 +1452,7 @@ async function withServer(options, callback) {
   }
 }
 
-async function startServer({ adminToken = adminFixture, model = "gpt-4.1-mini", trustProxy = "render" } = {}) {
+async function startServer({ adminToken = adminFixture, model, openAiKey = openAiFixture, trustProxy = "render" } = {}) {
   const port = await freePort();
   const child = spawn(process.execPath, [__filename, "--fake-server"], {
     cwd: root,
@@ -1328,8 +1465,8 @@ async function startServer({ adminToken = adminFixture, model = "gpt-4.1-mini", 
       MATFINDER_DB_PATH: testDatabasePath,
       MATFINDER_ADMIN_TOKEN: adminToken,
       MATFINDER_TRUST_PROXY: trustProxy,
-      OPENAI_API_KEY: openAiFixture,
-      OPENAI_MODEL: model,
+      OPENAI_API_KEY: openAiKey,
+      ...(model === undefined ? {} : { OPENAI_MODEL: model }),
       MATFINDER_ALLOWED_ORIGINS: "https://frontend.example.test"
     },
     stdio: ["ignore", "pipe", "pipe", "ipc"]

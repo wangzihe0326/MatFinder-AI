@@ -16,10 +16,10 @@ const {
   PERFORMANCE_IDS
 } = require("./material-repository");
 const { readPilotStatus } = require("./pilot-status");
+const { resolveAiModel, prepareAnalysis, prepareComparison } = require("./openai-responses");
 const {
   ApiError,
   AiCoordinator,
-  MAX_PROMPT_BYTES,
   createApiProtection,
   readJsonBody,
   validateAiBody
@@ -33,8 +33,7 @@ loadEnvFile(path.join(rootDir, ".env.local"));
 
 const nodeEnv = process.env.NODE_ENV || "development";
 const port = Number(process.env.PORT || 3000);
-const model = process.env.OPENAI_MODEL || "gpt-4.1-mini";
-const allowedAiModels = new Set(["gpt-4.1-mini"]);
+const model = resolveAiModel(process.env.OPENAI_MODEL);
 const databasePath = path.resolve(rootDir, process.env.MATFINDER_DB_PATH || "matfinder.db");
 const allowedOrigins = parseList(process.env.MATFINDER_ALLOWED_ORIGINS);
 
@@ -794,22 +793,13 @@ async function handleMaterialAnalysis(request, response, identity) {
     sendJson(response, 503, { error: "OPENAI_API_KEY is not configured" });
     return;
   }
-  if (!allowedAiModels.has(model)) {
-    sendJson(response, 503, { error: "AI model is unavailable" });
-    return;
-  }
 
-  const providerBody = buildProviderBody(buildAnalysisPrompt(material, language), 700);
   const key = JSON.stringify(["analysis", model, language, material.id]);
   const analysis = await aiCoordinator.run({
     key,
     identity,
     response,
-    task: async (signal) => {
-      const parsed = parseJsonObject(await requestOpenAIJson(providerBody, signal));
-      validateProviderResult("analysis", parsed);
-      return normalizeAnalysis(parsed);
-    }
+    task: prepareAnalysis(model, material, language)
   });
   if (response.destroyed) return;
   sendJson(response, 200, { materialId: material.id, materialName: material.name, analysis });
@@ -843,22 +833,13 @@ async function handleMaterialComparison(request, response, identity) {
     sendJson(response, 503, { error: "OPENAI_API_KEY is not configured" });
     return;
   }
-  if (!allowedAiModels.has(model)) {
-    sendJson(response, 503, { error: "AI model is unavailable" });
-    return;
-  }
 
-  const providerBody = buildProviderBody(buildComparisonPrompt(pair, language), 900);
   const key = JSON.stringify(["comparison", model, language, ...pair.map((item) => item.id)]);
   const comparison = await aiCoordinator.run({
     key,
     identity,
     response,
-    task: async (signal) => {
-      const parsed = parseJsonObject(await requestOpenAIJson(providerBody, signal));
-      validateProviderResult("comparison", parsed);
-      return normalizeComparison(parsed);
-    }
+    task: prepareComparison(model, pair, language)
   });
   if (response.destroyed) return;
   sendJson(response, 200, {
@@ -866,111 +847,6 @@ async function handleMaterialComparison(request, response, identity) {
     materialNames: pair.map((item) => item.name),
     comparison
   });
-}
-
-function buildAnalysisPrompt(material, language) {
-  return {
-    targetLanguage: language === "zh" ? "Simplified Chinese" : "English",
-    task: "Explain this polymer material using only the supplied local database fields. Do not invent properties, standards, certifications, numeric values, grades, or applications that are not supported by the provided object. If something is not specified, say so plainly.",
-    requiredJsonShape: {
-      overview: "one concise paragraph",
-      advantages: ["3 to 5 bullets grounded in provided fields"],
-      limitations: ["2 to 4 bullets grounded in provided fields or notes"],
-      recommendedApplications: ["3 to 5 applications supported by uses, tags, and properties"]
-    },
-    material
-  };
-}
-
-function buildComparisonPrompt(pair, language) {
-  return {
-    targetLanguage: language === "zh" ? "Simplified Chinese" : "English",
-    task: "Compare these two polymer materials using only the supplied local database profiles. Do not invent properties, standards, certifications, numeric values, grades, or applications that are not supported by the provided objects. If a difference is not supported by the fields, say it is not specified.",
-    requiredJsonShape: {
-      keyDifferences: ["3 to 5 bullets comparing provided properties or tags"],
-      strengthsAndWeaknesses: ["4 to 6 bullets covering both materials"],
-      recommendedUseCases: ["3 to 5 bullets mapping each material to supported uses"],
-      selectionAdvice: "one concise paragraph explaining when to choose each material"
-    },
-    materials: pair
-  };
-}
-
-function buildProviderBody(prompt, maxCompletionTokens) {
-  const body = JSON.stringify({
-    model,
-    temperature: 0.2,
-    max_completion_tokens: maxCompletionTokens,
-    messages: [
-      {
-        role: "system",
-        content:
-          "You are a cautious polymer materials assistant. Explain only from provided source data. Return strict JSON in the requested targetLanguage and do not include markdown."
-      },
-      {
-        role: "user",
-        content: JSON.stringify(prompt)
-      }
-    ]
-  });
-  if (Buffer.byteLength(body) > MAX_PROMPT_BYTES) {
-    throw new ApiError(422, "AI input exceeds size limit");
-  }
-  return body;
-}
-
-async function requestOpenAIJson(body, signal) {
-  const apiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${process.env.OPENAI_API_KEY}`
-    },
-    body
-  });
-
-  const payload = await apiResponse.json();
-
-  if (!apiResponse.ok) {
-    throw new Error("OpenAI request failed");
-  }
-
-  const content = payload.choices?.[0]?.message?.content;
-  if (typeof content !== "string" || !content.trim()) throw new Error("Malformed AI response");
-  return content;
-}
-
-function validateProviderResult(type, result) {
-  if (!result || typeof result !== "object" || Array.isArray(result)) {
-    throw new Error("Malformed AI response");
-  }
-  const textField = type === "analysis" ? "overview" : "selectionAdvice";
-  const listFields = type === "analysis"
-    ? ["advantages", "limitations", "recommendedApplications"]
-    : ["keyDifferences", "strengthsAndWeaknesses", "recommendedUseCases"];
-  if (typeof result[textField] !== "string" || !result[textField].trim() ||
-      listFields.some((field) => !Array.isArray(result[field]))) {
-    throw new Error("Malformed AI response");
-  }
-}
-
-function normalizeAnalysis(analysis) {
-  return {
-    overview: String(analysis.overview || "No overview returned."),
-    advantages: normalizeList(analysis.advantages),
-    limitations: normalizeList(analysis.limitations),
-    recommendedApplications: normalizeList(analysis.recommendedApplications)
-  };
-}
-
-function normalizeComparison(comparison) {
-  return {
-    keyDifferences: normalizeList(comparison.keyDifferences),
-    strengthsAndWeaknesses: normalizeList(comparison.strengthsAndWeaknesses),
-    recommendedUseCases: normalizeList(comparison.recommendedUseCases),
-    selectionAdvice: String(comparison.selectionAdvice || "No selection advice returned.")
-  };
 }
 
 function parseList(value) {
@@ -997,21 +873,6 @@ function attachCorsHeaders(request, response, requestPath) {
 
   response.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
   response.setHeader("Access-Control-Allow-Headers", "Content-Type");
-}
-
-function parseJsonObject(content) {
-  try {
-    return JSON.parse(content);
-  } catch (error) {
-    const match = content.match(/\{[\s\S]*\}/);
-    if (!match) throw error;
-    return JSON.parse(match[0]);
-  }
-}
-
-function normalizeList(value) {
-  if (!Array.isArray(value)) return [];
-  return value.map((item) => String(item)).filter(Boolean).slice(0, 6);
 }
 
 function serveStatic(request, response) {
