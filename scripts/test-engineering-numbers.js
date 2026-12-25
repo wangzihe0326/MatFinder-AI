@@ -1,0 +1,144 @@
+"use strict";
+
+// Offline regression pairs. All evidence below is synthetic and stays in memory.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const context = { window: {} };
+vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../public/recommendation-engine.js"), "utf8"), context);
+const engine = context.window.MatFinderAI;
+let checks = 0;
+function numbers(query) {
+  return engine.parseRequirement(query).numericConstraints;
+}
+function expectOne(query, propertyKey, op, value, upper) {
+  const list = numbers(query);
+  assert.equal(list.length, 1, query);
+  const [bound] = list;
+  assert.equal(bound.propertyKey, propertyKey, query);
+  assert.equal(bound.op, op, query);
+  assert.ok(Math.abs(bound.value - value) < 1e-6, query);
+  assert.equal(bound.upper, upper, query);
+  assert.ok(!bound.issue, query);
+  assert.ok(bound.raw, query);
+  checks++;
+  return bound;
+}
+function evaluate(query, propertyKey, value, unit, overrides = {}) {
+  const isHdt = propertyKey === "hdt";
+  const claim = {
+    propertyKey, value, unit, valueType: "typical", verificationStatus: "verified", confidenceLevel: "high",
+    testStandard: isHdt ? "ASTM D648" : "ASTM D638", testCondition: isHdt ? "1.8 MPa" : "23 degC",
+    source: { sourceType: "manufacturer", sourceTitle: "Fixture only", sourceUrl: "https://example.invalid/fixture" },
+    ...overrides
+  };
+  const fixture = {
+    id: "synthetic", name: "Synthetic",
+    data_quality: { level: "high", confidence_level: "high", verification_status: "verified", recommendation_eligible: true },
+    evidence: { properties: { [propertyKey]: [claim] } }
+  };
+  return engine.evaluateEvidenceRecommendation(fixture, engine.parseRequirement(query));
+}
+
+const strength = "tensile_strength";
+const heat = "continuous_use_temperature";
+for (const [op, zh, en, expected] of [
+  [">=", "不低于", "at least", [false, true, true]],
+  [">", "大于", "greater than", [false, false, true]],
+  ["=", "等于", "equal to", [false, true, false]],
+  ["<", "低于", "below", [true, false, false]],
+  ["<=", "不超过", "no more than", [true, true, false]]
+]) {
+  for (const query of [`拉伸强度${zh}50 MPa`, `tensile strength ${en} 50 MPa`, `TS ${op} 50 MPa`]) {
+    expectOne(query, strength, op, 50);
+    for (const [i, value] of [49.9, 50, 50.1].entries()) {
+      const entry = evaluate(query, strength, value, "MPa");
+      assert.equal(entry.bucket, expected[i] ? "verified" : "rejected", query + " @ " + value);
+      assert.equal(entry.requirementResults.find(r => r.propertyKey === strength).status,
+        expected[i] ? "satisfied" : "not_satisfied");
+      checks++;
+    }
+  }
+}
+for (const [query, key, op, value, upper] of [
+  ["TS ≥ 0.05 GPa", strength, ">=", 50],
+  ["TS [50, 80] MPa", strength, "range", 50, 80],
+  ["TS < = 50 MPa", strength, "<=", 50],
+  ["抗拉强度不低于60 兆帕", strength, ">=", 60],
+  ["must reach 50 MPa tensile strength", strength, ">=", 50],
+  ["tensile strength at least 8000 psi", strength, ">=", 55.1580583],
+  ["拉伸强度 50~80 MPa", strength, "range", 50, 80],
+  ["tensile strength between 0.05 GPa and 80 MPa", strength, "range", 50, 80],
+  ["密度不超过1300 kg/m³", "density", "<=", 1.3],
+  ["density < 1.25 g/cm3", "density", "<", 1.25],
+  ["连续使用温度 ≤ 90℃", heat, "<=", 90],
+  ["continuous use temperature 200°F", heat, ">=", 93.3333333],
+  ["长期使用温度 400K", heat, ">=", 126.85],
+  ["耐温100度以上", heat, ">=", 100],
+  ["一百度高温", heat, ">=", 100],
+  ["HDT at least 250 °F", "hdt", ">=", 121.1111111],
+  ["玻璃化转变温度高于140°C", "glass_transition_temperature", ">", 140],
+  ["Tg above 140 °C", "glass_transition_temperature", ">", 140],
+  ["熔点高于 220°C", "melting_temperature", ">", 220],
+  ["melting point above 220°C", "melting_temperature", ">", 220],
+  ["注塑加工温度 280°C", "processing_temperature", ">=", 280],
+  ["弯曲强度不低于 90 MPa", "flexural_strength", ">=", 90],
+  ["弯曲模量 2300 MPa", "flexural_modulus", ">=", 2300],
+  ["tensile modulus above 2000 MPa", "tensile_modulus", ">", 2000],
+  ["压缩强度 80 MPa", "compressive_strength", ">=", 80],
+  ["屈服强度 60 MPa", "yield_strength", ">=", 60],
+  ["冲击强度不低于 60 kJ/m²", "impact_strength", ">=", 60]
+]) expectOne(query, key, op, value, upper);
+for (const [query, low, high] of [
+  ["使用温度 80-120°C", 80, 120], ["工作温度范围 -40°C 到 120°C", -40, 120], ["operating from -20 to 80 °C", -20, 80]
+]) {
+  const [bound] = numbers(query);
+  assert.equal(bound.op, "range");
+  assert.equal(bound.value, low);
+  assert.equal(bound.upper, high);
+  assert.notEqual(evaluate(query, heat, 110, "degC").bucket, "verified");
+  checks++;
+}
+for (const query of [
+  "热变形温度在 1.8 MPa 载荷下不低于 120°C",
+  "HDT ≥ 120℃ at 1.8 MPa",
+  "HDT 1.8 MPa ≥ 120 °C",
+  "HDT under 1.8 MPa 120 °C",
+  "HDT at 1.8 MPa, 120 °C",
+  "热变形温度不低于 120°C，测试条件: 1.8 MPa"
+]) {
+  assert.equal(expectOne(query, "hdt", ">=", 120).loadMpa, 1.8);
+  assert.equal(evaluate(query, "hdt", 125, "degC").bucket, "verified", query);
+  assert.equal(evaluate(query, "hdt", 125, "degC", {testCondition: "0.45 MPa"}).bucket, "potential", query);
+}
+assert.equal(expectOne("HDT (1.82 MPa) at least 120 °C", "hdt", ">=", 120).loadMpa, 1.82);
+assert.equal(evaluate("HDT 1.8 MPa ≥150°C", "hdt", 125, "degC").bucket, "rejected");
+assert.equal(evaluate("拉伸强度大于63 MPa", strength, 63, "MPa").bucket, "rejected");
+assert.equal(evaluate("拉伸强度不低于50 MPa", strength, 0.06, "GPa").bucket, "verified");
+assert.equal(evaluate("拉伸强度不低于50 MPa", strength, 6000, "psi").bucket, "rejected");
+assert.equal(evaluate("连续使用温度不低于150°C", heat, 400, "K").bucket, "rejected");
+for (const unit of ["", "K", "MPa/m", "unlisted"]) {
+  assert.notEqual(evaluate("拉伸强度不低于50 MPa", strength, 70, unit).bucket, "verified", unit);
+}
+for (const query of [
+  "TS ≥50", "拉伸强度不低于50°C", "HDT 1.8 MPa", "拉伸强度 > 80-50 MPa", "TS >= 50 MPa以下",
+  "TS 50 MPa < ", "TS = x > 50 MPa", "HDT 120°C at 1.8 MPa and 0.45 MPa",
+  "拉伸强度 ≠ 50 MPa", "拉伸强度 ≥ 50 MPa 或 < 20 MPa", "TS 1.2.3 MPa", "TS 1e3 MPa"
+]) {
+  assert.ok(numbers(query).some(bound => bound.issue), query);
+  assert.notEqual(evaluate(query, strength, 70, "MPa").bucket, "verified", query);
+  checks++;
+}
+const pair = numbers("TS ≥ 60 MPa, 耐温100℃");
+assert.deepEqual(Array.from(pair, b => [b.propertyKey, b.value]), [[strength, 60], [heat, 100]]);
+const double = numbers("拉伸强度 > 50 MPa 且 ≤ 80 MPa");
+assert.deepEqual(Array.from(double, b => [b.op, b.value]), [[">", 50], ["<=", 80]]);
+assert.deepEqual(Array.from(numbers("50 MPa < TS ≤ 80 MPa"), b => [b.op, b.value]), [[">", 50], ["<=", 80]]);
+assert.equal(numbers("耐矿物油，矿物油密封，试验条件：23°C 24 h").length, 0);
+assert.equal(numbers("mineral oil resistant, seal for mineral oil, test condition: 23°C 24 h").length, 0);
+const contextPair = numbers("拉伸强度 60 MPa，ASTM D638，测试条件：23°C；HDT 120°C，ASTM D648，测试条件：1.8 MPa");
+assert.deepEqual(Array.from(contextPair, b => [b.testStandard, b.testCondition, b.loadMpa]),
+  [["ASTM D638", "23°C", undefined], ["ASTM D648", undefined, 1.8]]);
+assert.equal(evaluate("拉伸强度 > 50 MPa 且 ≤ 80 MPa", strength, 85, "MPa").bucket, "rejected");
+console.log(`Engineering numeric regressions PASS (${checks} boundary, parsing and refusal cases plus context and conversion pairs)`);

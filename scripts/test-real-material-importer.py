@@ -6,7 +6,13 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from real_material_importer import execute_import, rollback_import
+from real_material_importer import (
+    ImportValidationError,
+    execute_import,
+    normalize_record,
+    rollback_import,
+    validate_record,
+)
 from migrate import prepare_database
 
 
@@ -152,6 +158,61 @@ def counts(database):
         }
     finally:
         connection.close()
+
+
+def unit_fixture():
+    payload = fixture("TEST-ONLY-UNITS")
+    properties = payload["materials"][0]["properties"]
+    for group, value, unit in zip(
+        properties, (1200, 0.065, 403.15, 230), ("kg/m3", "GPa", "K", "°F")
+    ):
+        group["measurements"][0].update(value=value, unit=unit)
+    for index, (key, value, unit) in enumerate([
+        ("tensile_strength", 6000, "psi"),
+        ("flexural_strength", 80, "兆帕"),
+        ("melting_temperature", 250, "℃"),
+        ("glass_transition_temperature", 130, "°C"),
+        ("waterproof_sealing", "sealed", "1"),
+        ("electrical_insulation", "insulating", "1"),
+        ("electrical_conductivity", "not conductive", "1"),
+    ]):
+        properties.append({
+            "propertyKey": key,
+            "measurements": [{
+                **properties[1]["measurements"][0],
+                "sourceUrl": f"https://example.invalid/unit-fixture-{index}",
+                "value": value, "unit": unit,
+            }],
+        })
+    return payload
+
+
+for key, value, unit, code in [
+    ("tensile_strength", 65, "K", "unit_dimension_mismatch"),
+    ("tensile_strength", 65, "°F", "unit_dimension_mismatch"),
+    ("hdt", 125, "MPa", "unit_dimension_mismatch"),
+    ("density", 1.2, "psi", "unit_dimension_mismatch"),
+    ("dielectric_constant", 3, "kV/mm", "unit_dimension_mismatch"),
+    ("electrical_insulation", "insulating", "MPa", "unit_dimension_mismatch"),
+    ("electrical_conductivity", "conductive", "ohm.cm", "unit_dimension_mismatch"),
+    ("waterproof_sealing", "sealed", "%", "unit_dimension_mismatch"),
+    ("electrical_insulation", 12, "1", "property_value_invalid"),
+    ("electrical_conductivity", "12", "1", "property_value_invalid"),
+    ("glass_transition_temperature", -5, "K", "property_value_invalid"),
+    ("hdt", "unknown", "℃", "property_value_invalid"),
+    ("hdt", "NaN", "°F", "property_value_invalid"),
+    ("hdt", True, "degC", "property_value_invalid"),
+    ("hdt", 1000, "°F", "family_range_violation"),
+    ("tensile_strength", 0.5, "GPa", "family_range_violation"),
+    ("density", 4, "kg/m3", "family_range_violation"),
+    ("tensile_strength", 65, None, "unit_invalid"),
+]:
+    raw = fixture()["materials"][0]
+    group = raw["properties"][0]
+    group["propertyKey"] = key
+    group["measurements"][0].update(value=value, unit=unit)
+    errors, _ = validate_record(normalize_record(raw, 0), allow_test_fixtures=True)
+    assert code in {e["code"] for e in errors}, (key, unit, errors)
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -451,7 +512,102 @@ vm.runInContext(fs.readFileSync(process.argv[5], "utf8"), browserContext);
         counts(database) == before_failure
     ), "A severe in-transaction failure must roll back every database change."
 
+    # Preserve native units and archive conversions with their evidence and
+    # source identifiers. Neither dry runs nor bad dimensions may alter SQLite.
+    units_file = temp / "unit-fixtures.json"
+    payload = unit_fixture()
+    payload["materials"][0]["properties"][2]["measurements"][0]["unit"] = "MPa"
+    write_fixture(units_file, payload)
+    before_units = hashlib.sha256(database.read_bytes()).hexdigest()
+    try:
+        execute_import(database, units_file, allow_test_fixtures=True)
+        raise AssertionError("A wrong dimension must stop the batch.")
+    except ImportValidationError as error:
+        assert any(e["code"] == "unit_dimension_mismatch" for e in error.report["errors"])
+    write_fixture(units_file, unit_fixture())
+    plan = execute_import(database, units_file, dry_run=True, allow_test_fixtures=True)
+    assert plan["status"] == "ready", plan["errors"]
+    assert hashlib.sha256(database.read_bytes()).hexdigest() == before_units
+    result = execute_import(database, units_file, allow_test_fixtures=True)
+    assert execute_import(database, units_file, allow_test_fixtures=True)["status"] == "already_imported"
+    batch = result["importBatchId"]
+    connection = sqlite3.connect(database)
+    try:
+        stored = json.loads(connection.execute(
+            "SELECT report_json FROM import_batches WHERE import_batch_id = ?", (batch,)
+        ).fetchone()[0])
+        rows = connection.execute(
+            """SELECT p.property_key, p.value_numeric, p.value_text, p.unit,
+                      p.evidence_fingerprint, s.source_fingerprint
+                 FROM material_property_evidence p JOIN evidence_sources s ON p.source_id = s.source_id
+                WHERE p.import_batch_id = ?""", (batch,)
+        ).fetchall()
+    finally:
+        connection.close()
+    conversions = stored["unitConversions"]
+    assert conversions == plan["unitConversions"] == result["unitConversions"]
+    assert {(c["originalValue"], c["originalUnit"]) for c in conversions} == {
+        (230, "°F"), (6000, "psi"), (80, "兆帕"), (250, "℃"), (130, "°C")
+    }
+    assert len(rows) == 11
+    for c in conversions:
+        assert (c["propertyKey"], c["value"], None, c["unit"],
+                c["evidenceFingerprint"], c["sourceFingerprint"]) in rows
+    actual = {(key, unit): num if num is not None else text for key, num, text, unit, *_ in rows}
+    assert actual[("density", "kg/m3")] == 1200
+    assert actual[("tensile_strength", "GPa")] == 0.065
+    assert actual[("hdt", "K")] == 403.15
+    assert abs(actual[("tensile_strength", "MPa")] - 41.36854376) < 1e-7
+    assert actual[("continuous_use_temperature", "degC")] == 110
+    assert actual[("flexural_strength", "MPa")] == 80
+    assert actual[("melting_temperature", "degC")] == 250
+    assert actual[("glass_transition_temperature", "degC")] == 130
+    assert actual[("waterproof_sealing", "1")] == "sealed"
+    assert actual[("electrical_insulation", "1")] == "insulating"
+    assert actual[("electrical_conductivity", "1")] == "not conductive"
+    assert rollback_import(database, batch)["unitConversions"] == conversions
+    assert counts(database)["material_property_evidence"] == before_failure["material_property_evidence"]
+
 print(
     "Real-material import-to-reader-to-recommendation, dry-run, idempotency, "
-    "conflict, shared rollback, and transaction tests passed."
+    "conflict, shared rollback, transaction, dimension and source-unit audit tests passed."
 )
+
+# A single source document may describe two distinct grades. A certificate
+# scoped to the first must not qualify the second through a shared URL.
+with tempfile.TemporaryDirectory() as directory:
+    database = Path(directory) / "two-grades.db"
+    database.touch()
+    prepare_database(database)
+    records = [fixture("TEST-GRADE-A")["materials"][0], fixture("TEST-GRADE-B")["materials"][0]]
+    for record in records:
+        record["certifications"][0]["scope"] = "Grade: TEST-GRADE-A"
+    file_path = Path(directory) / "two-grades.json"
+    write_fixture(file_path, {"templateVersion": "TEST-ONLY", "materials": records})
+    result = execute_import(database, file_path, allow_test_fixtures=True)
+    assert result["counts"]["add"] == 2
+    subprocess.run(["node", "-e", r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const { MaterialRepository } = require("./material-repository.js");
+const repository = new MaterialRepository(process.argv[1]);
+try {
+  const items = repository.getRecommendationCandidates();
+  assert.equal(items.length, 2);
+  const context = { window: {} };
+  vm.runInNewContext(fs.readFileSync("public/recommendation-engine.js", "utf8"), context);
+  const engine = context.window.MatFinderAI;
+  for (const item of items) {
+    const detail = repository.getMaterialById(item.id, { audit: true });
+    assert.equal(item.name, item.commercialGrade);
+    assert.equal(item.commercialGrade, detail.evidence.identity.commercialGrade);
+    const expected = item.name === "TEST-GRADE-A" ? "verified" : "potential";
+    for (const form of [item, detail]) {
+      const checked = engine.evaluateEvidenceRecommendation(form, engine.parseRequirement("RoHS"));
+      assert.equal(checked.bucket, expected);
+    }
+  }
+} finally { repository.close(); }
+""", str(database)], cwd=ROOT, check=True)
+    print("Shared document, distinct grade identities and scoped certification PASS")

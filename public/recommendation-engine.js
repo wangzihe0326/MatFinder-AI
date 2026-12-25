@@ -1,17 +1,5 @@
 (function () {
-  const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
-  const normalize = (value, min, max) => {
-    if (value === null || value === undefined || Number.isNaN(Number(value))) return 0;
-    return clamp((Number(value) - min) / (max - min));
-  };
   const requirementParseCache = new Map();
-  const scoreCache = new Map();
-  const certificationRequirementDefinitions = [
-    { code: "FDA", label: "FDA", pattern: /\bfda\b/i },
-    { code: "UL 94", label: "UL 94", pattern: /\bul\s*94\b/i },
-    { code: "RoHS", label: "RoHS", pattern: /\brohs\b/i },
-    { code: "REACH", label: "REACH", pattern: /\breach\b/i }
-  ];
   const unsupportedConstraintDefinitions = [
     {
       code: "certification",
@@ -51,777 +39,773 @@
     }
   ];
 
-  const zh = {
-    lightweight: ["\u8f7b\u91cf", "\u4f4e\u5bc6\u5ea6", "\u8f7b\u8d28", "\u51cf\u91cd"],
-    heat: ["\u8010\u70ed", "\u9ad8\u6e29", "\u6e29\u5ea6", "\u70ed"],
-    hdt: ["\u70ed\u53d8\u5f62\u6e29\u5ea6"],
-    electrical: ["\u7535\u7edd\u7f18", "\u7edd\u7f18", "\u4ecb\u7535", "\u7535\u6c14", "\u7535\u5b50", "\u8fde\u63a5\u5668"],
-    strength: ["\u5f3a\u5ea6", "\u9ad8\u5f3a", "\u627f\u8f7d", "\u7ed3\u6784", "\u521a\u6027", "\u673a\u68b0"],
-    chemical: ["\u5316\u5b66", "\u8010\u8150\u8680", "\u6eb6\u5242", "\u9178", "\u78b1", "\u71c3\u6cb9"],
-    transparent: ["\u900f\u660e", "\u5149\u5b66", "\u900f\u5149", "\u7a97\u53e3", "\u955c\u7247"],
-    impact: ["\u6297\u51b2\u51fb", "\u51b2\u51fb", "\u97e7\u6027", "\u9632\u62a4", "\u8dcc\u843d"],
-    flexible: ["\u67d4\u6027", "\u67d4\u8f6f", "\u5f39\u6027", "\u6a61\u80f6", "\u5bc6\u5c01", "\u57ab\u5708"],
-    wear: ["\u8010\u78e8", "\u6469\u64e6", "\u8f74\u627f", "\u9f7f\u8f6e", "\u6ed1\u52a8"],
-    weather: ["\u8010\u5019", "\u6237\u5916", "\u81ed\u6c27", "\u9633\u5149"],
-    uv: ["\u7d2b\u5916", "\u6297\u7d2b\u5916", "\u8010\u7d2b\u5916", "\u9632\u7d2b\u5916", "\u9632\u6652"],
-    flame: ["\u963b\u71c3", "\u9632\u706b", "\u81ea\u7184"],
-    nonSolid: ["\u975e\u56fa\u4f53", "\u975e\u786c\u8d28", "\u8f6f\u8d28", "\u6db2\u6001", "\u6d41\u4f53", "\u53ef\u53d1\u6ce1"],
-    waterproof: ["\u9632\u6c34", "\u8010\u6c34", "\u4f4e\u5438\u6c34", "\u9632\u6f6e", "\u9632\u6e17"],
-    sealing: ["\u5bc6\u5c01", "\u5bc6\u5c01\u5708", "\u5bc6\u5c01\u4ef6", "\u57ab\u5708", "\u80f6\u5708", "O\u578b\u5708"],
-    sustainable: ["\u53ef\u6301\u7eed", "\u53ef\u56de\u6536", "\u751f\u7269\u57fa", "\u53ef\u5806\u80a5", "\u53ef\u518d\u751f"],
-    medical: ["\u533b\u7597", "\u690d\u5165", "\u751f\u7269\u76f8\u5bb9", "\u706d\u83cc", "\u65e0\u83cc"],
-    food: ["\u98df\u54c1", "\u98df\u54c1\u63a5\u89e6", "\u5305\u88c5", "\u74f6"]
-  };
 
-  const synonymGroups = [
-    {
-      id: "lightweight",
-      label: "lightweight",
-      weight: 1.15,
-      keywords: ["lightweight", "light weight", "low density", "weight saving", "light", "lighter", ...zh.lightweight],
-      evaluate: (item) => {
-        if (item.density === null || item.density === undefined) return positiveMaterialText(item).includes("lightweight") ? 0.55 : 0.15;
-        if (item.density <= 1) return 1;
-        if (item.density <= 1.25) return 0.85;
-        if (item.density <= 1.4) return 0.68;
-        if (item.density <= 1.8) return 0.35;
-        return 0.1;
-      },
-      reason: (item) =>
-        item.density === null || item.density === undefined ? "lightweight fit is indicated by tags or uses" : `low density (${item.density} g/cm3)`
-    },
-    {
-      id: "heat",
-      label: "heat resistant",
-      weight: 1.25,
-      keywords: ["heat", "hot", "thermal", "temperature", "high temp", "heat-resistant", "heat resistant", ...zh.heat],
-      evaluate: (item) => {
-        if (item.maxTemp === null || item.maxTemp === undefined) {
-          const text = positiveMaterialText(item);
-          return text.includes("heat resistant") || text.includes("high temperature") || text.includes("thermal") ? 0.6 : 0.15;
-        }
-        return normalize(item.maxTemp, 70, 300);
-      },
-      reason: (item) =>
-        item.maxTemp === null || item.maxTemp === undefined ? "heat resistance is indicated by tags or applications" : `continuous use up to ${item.maxTemp} deg C`
-    },
-    {
-      id: "hdt",
-      label: "heat deflection temperature",
-      weight: 1.25,
-      keywords: ["hdt", "heat deflection temperature", "heat distortion temperature", ...zh.hdt],
-      evaluate: () => 0,
-      reason: () => "heat deflection temperature evidence is required"
-    },
-    {
-      id: "electrical",
-      label: "electrical insulation",
-      weight: 1.1,
-      keywords: ["electrical", "electric", "insulating", "insulation", "dielectric", "electronics", "connector", ...zh.electrical],
-      evaluate: (item) => {
-        const text = materialText(item);
-        const explicitFit =
-          text.includes("electrical insulation") ||
-          text.includes("insulator") ||
-          text.includes("connector") ||
-          text.includes("electronic") ||
-          text.includes("cable");
-        return clamp(0.45 + (explicitFit ? 0.35 : 0) + normalize(item.dielectric ?? item.dielectric_constant, 2.1, 8.4) * 0.2);
-      },
-      reason: (item) =>
-        item.dielectric === null || item.dielectric === undefined
-          ? "electrical insulation fit is indicated by tags or uses"
-          : `electrical insulation fit with dielectric constant ${item.dielectric}`
-    },
-    {
-      id: "strength",
-      label: "high strength",
-      weight: 1.05,
-      keywords: ["strong", "strength", "load", "structural", "stiff", "rigid", "mechanical", "flexural", ...zh.strength],
-      evaluate: (item) => {
-        const strength = item.tensile ?? item.tensile_strength;
-        if (strength === null || strength === undefined) {
-          const text = positiveMaterialText(item);
-          return text.includes("high strength") || text.includes("structural") || text.includes("stiff") ? 0.6 : 0.15;
-        }
-        return normalize(strength, 10, 160);
-      },
-      reason: (item) => {
-        const strength = item.tensile ?? item.tensile_strength;
-        return strength === null || strength === undefined ? "strength fit is indicated by tags or applications" : `tensile strength of ${strength} MPa`;
+  // Normalize dimensions explicitly. An absent, unrelated or unfamiliar unit is never
+  // treated as an implicit unit on either side of an engineering comparison.
+  const engineeringUnits = [
+    ["degC", /°\s*c|deg(?:ree)?s?\s*c(?:elsius)?|celsius|c|摄氏度|度/i, value => value],
+    ["degC", /°\s*f|deg(?:ree)?s?\s*f(?:ahrenheit)?|fahrenheit|f|华氏度/i, value => (value - 32) * 5 / 9],
+    ["degC", /kelvin|k|开尔文/i, value => value - 273.15],
+    ["MPa", /mpa|兆帕(?:斯卡)?|n\s*\/\s*mm\^?2/i, value => value],
+    ["MPa", /gpa|吉帕(?:斯卡)?/i, value => value * 1000],
+    ["MPa", /kpa|千帕/i, value => value / 1000],
+    ["MPa", /psi/i, value => value * 0.006894757293168],
+    ["g/cm3", /g\s*\/\s*cm\^?3|g\s*\/\s*ml|克每立方厘米/i, value => value],
+    ["g/cm3", /kg\s*\/\s*m\^?3|(?:公斤|千克)每立方米/i, value => value / 1000],
+    ["kJ/m2", /kj\s*\/\s*m\^?2/i, value => value],
+    ["kJ/m2", /j\s*\/\s*m\^?2/i, value => value / 1000],
+    ["W/(m·K)", /w\s*\/\s*(?:\(\s*m[\s·*]*k\s*\)|m[\s·*]*k)/i, value => value],
+    ["%", /%|percent/i, value => value]
+  ];
+  const unitPatterns = engineeringUnits.map(([target, pattern, convert]) =>
+    [target, new RegExp("^(?:" + pattern.source + ")$", "i"), convert]
+  );
+
+  function convertEngineeringValue(value, unit, targetUnit) {
+    const text = String(value ?? "").trim();
+    if (typeof value !== "number" && (typeof value !== "string" || !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(text))) return null;
+    const normalized = String(unit ?? "").normalize("NFKC").trim();
+    const entry = unitPatterns.find(([target, pattern]) => target === targetUnit && pattern.test(normalized));
+    if (!entry) return null;
+    const [, , convert] = entry;
+    const converted = convert(Number(text));
+    if (!Number.isFinite(converted) || (targetUnit === "degC" && converted < -273.15)) return null;
+    return Number(converted.toPrecision(14));
+  }
+
+  // Specific tests precede generic service-temperature words. A pressure is not
+  // intrinsically a tensile strength, and a temperature is not intrinsically a CUT.
+  const engineeringProperties = [
+    ["hdt", "hdt", "heat deflection temperature", "degC", /热变形(?:温度)?|heat (?:deflection|distortion) temperature|(?<![a-z])hdt(?![a-z])/i],
+    ["tg", "glass_transition_temperature", "glass transition temperature", "degC", /玻璃化(?:转变)?温度|glass[- ]transition(?: temperature)?|(?<![a-z])tg(?![a-z])/i],
+    ["tm", "melting_temperature", "melting temperature", "degC", /熔点|熔融温度|melting (?:point|temperature)|(?<![a-z])tm(?![a-z])/i],
+    ["processTemperature", "processing_temperature", "processing temperature", "degC", /(?:注塑|成型|加工|模具|挤出|熔体)(?:加工)?温度|(?:processing|injection(?: molding)?|melt|mould|mold) temperature/i],
+    ["flexuralModulus", "flexural_modulus", "flexural modulus", "MPa", /(?:弯曲|抗弯)(?:弹性)?模量|(?:flexural|bending) modulus/i],
+    ["flexuralStrength", "flexural_strength", "flexural strength", "MPa", /(?:弯曲|抗弯)强度|(?:flexural|bending) strength/i],
+    ["tensileModulus", "tensile_modulus", "tensile modulus", "MPa", /拉伸(?:弹性)?模量|tensile modulus/i],
+    ["compressiveStrength", "compressive_strength", "compressive strength", "MPa", /(?:压缩|抗压)强度|compress(?:ive|ion) strength/i],
+    ["yieldStrength", "yield_strength", "yield strength", "MPa", /(?:拉伸)?屈服(?:应力|强度)|(?:tensile )?yield (?:stress|strength)|tensile (?:strength|stress) at yield/i],
+    ["strength", "tensile_strength", "tensile strength", "MPa", /(?:拉伸|抗拉)(?:应力|强度)|tensile (?:strength|stress)|(?<![a-z])ts(?![a-z])/i],
+    ["impact", "impact_strength", "impact strength", "kJ/m2", /抗?冲击(?:强度|韧性)|impact (?:strength|resistance)/i],
+    ["lightweight", "density", "density", "g/cm3", /密度|\bdensity\b/i],
+    ["elongation", "elongation", "elongation", "%", /(?:断裂)?伸长率|\belongation(?: at break)?\b/i],
+    ["waterAbsorption", "water_absorption", "water absorption", "%", /吸水率|\bwater absorption\b/i],
+    ["thermalConductivity", "thermal_conductivity", "thermal conductivity", "W/(m·K)", /(?:热导|导热)率|\bthermal conductivity\b/i],
+    ["heat", "continuous_use_temperature", "continuous use temperature", "degC",
+      /(?:长期|连续)(?:连续)?(?:使用|工作|服役|耐受|耐)?(?:温度|高温|温)?|(?:使用|工作|服役|运行)温度|耐温|耐热|高温|\b(?:(?:continuous|long[- ]term)(?:[- ](?:service|use|operating|working))?(?: temperature)?|(?:operating|working|service|use) temperature|operating(?= from)|heat[- ]resistant|cut)\b/i]
+  ];
+  const propertyPattern = new RegExp(engineeringProperties.map(entry => "(" + entry[4].source + ")").join("|"), "gi");
+  const standardPattern = /(?<![a-z0-9])(?:ASTM|ISO(?!\s*10993)|IEC|DIN|GB\/T|SAE|JIS|EN|UL(?!\s*94))\s*[a-z]?\s*\d+[a-z0-9]*(?:[-./:+]\w+)*/gi;
+  const numberToken = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
+  const unitToken = "(?:" + engineeringUnits.map(entry => entry[1].source).join("|") + ")(?![a-z0-9/^])";
+  const measurementPattern = new RegExp(
+    "(?<![a-z0-9.])(" + numberToken + ")\\s*(" + unitToken + ")?" +
+    "(?:\\s*(?:至|到|[~∼–—-]|\\bto\\b)\\s*(" + numberToken + ")\\s*(" + unitToken + ")?)?" +
+    "\\s*(以上|以下|以内|or more\\b|or less\\b)?", "gi"
+  );
+  const numericOperators = [
+    [">=", /大于(?:或)?等于|不(?:得|能|可|应|要)?(?:低于|少于|小于)|至少|最低|下限|(?:greater|more) than or equal(?: to)?|\b(?:no|not) (?:less than|lower than|below|under)\b|\bat least\b|\bmin(?:imum)?(?: of)?\b|≥|>=/i],
+    ["<=", /小于(?:或)?等于|不(?:得|能|可|应|要)?(?:超过?|高于|大于)|至多|最多|最高|上限|less than or equal(?: to)?|\b(?:no|not) (?:more than|greater than|higher than|above|over|exceed(?:ing)?)\b|\bat most\b|\bmax(?:imum)?(?: of)?\b|≤|<=/i],
+    [">", /超过|高于|大于|\b(?:above|over|greater than|higher than|more than|exceeds?)\b|>/i],
+    ["<", /不到|低于|小于|少于|\b(?:below|under|less than|lower than)\b|</i],
+    ["=", /等于|恰为|\b(?:equals?|equal to|exactly)\b|=/i]
+  ];
+  const comparatorPattern = new RegExp(numericOperators.map(([, re]) => "(" + re.source + ")").join("|"), "gi");
+  const inverseOp = { "<": ">", ">": "<", "<=": ">=", ">=": "<=", "≤": "≥", "≥": "≤", "=": "=" };
+
+  function engineeringNumberZh(text) {
+    const digits = "零一二三四五六七八九";
+    const places = { 十: 10, 百: 100, 千: 1000 };
+    let value = 0, last = 10000, digit = 0;
+    for (const ch of text) {
+      if (places[ch]) {
+        if (places[ch] >= last || (!digit && ch !== "十")) return "?";
+        value += (digit || 1) * places[ch];
+        last = places[ch];
+        digit = 0;
+      } else {
+        if (digit) return "?";
+        digit = digits.indexOf(ch);
       }
-    },
-    {
-      id: "chemical",
-      label: "chemical resistant",
-      weight: 1.15,
-      keywords: ["chemical", "solvent", "corrosion", "acid", "alkali", "fluid", "fuel", ...zh.chemical],
-      evaluate: (item) => {
-        const text = materialText(item);
-        return text.includes("chemical resistant") || text.includes("corrosion resistant") || text.includes("fluoropolymer") ? 1 : 0.35;
-      },
-      reason: () => "strong chemical resistance profile"
-    },
-    {
-      id: "transparent",
-      label: "transparent",
-      weight: 1,
-      keywords: ["transparent", "clear", "optical", "clarity", "window", "lens", ...zh.transparent],
-      evaluate: (item) => (positiveMaterialText(item).includes("transparent") || positiveMaterialText(item).includes("optical") ? 1 : 0.15),
-      reason: () => "transparent or optical-use material"
-    },
-    {
-      id: "impact",
-      label: "impact resistant",
-      weight: 1,
-      keywords: ["impact", "tough", "shock", "protective", "drop", "armor", "ballistic", ...zh.impact],
-      evaluate: (item) => {
-        const text = positiveMaterialText(item);
-        return text.includes("impact resistant") || text.includes("tough") || text.includes("protective") || text.includes("armor") ? 1 : 0.25;
-      },
-      reason: () => "good toughness or impact resistance"
-    },
-    {
-      id: "flexible",
-      label: "flexible",
-      weight: 0.95,
-      keywords: ["flexible", "soft", "elastic", "rubber", "elastomer", "stretch", "seal", "gasket", ...zh.flexible],
-      evaluate: (item) => {
-        const text = materialText(item);
-        const tagScore = text.includes("elastomer") || text.includes("flexible") || text.includes("rubber") ? 0.65 : 0.1;
-        return clamp(tagScore + normalize(item.elongation, 50, 750) * 0.35);
-      },
-      reason: (item) => (item.elongation === null || item.elongation === undefined ? "flexible behavior is indicated by tags or uses" : `flexible behavior with ${item.elongation}% elongation`)
-    },
-    {
-      id: "wear",
-      label: "wear resistance",
-      weight: 0.95,
-      keywords: ["wear", "abrasion", "friction", "bearing", "gear", "sliding", "hardness", ...zh.wear],
-      evaluate: (item) => {
-        const text = materialText(item);
-        if (text.includes("low friction") || text.includes("wear resistant") || text.includes("hard")) return 1;
-        if (text.includes("bearing") || text.includes("gear")) return 0.75;
-        return 0.2;
-      },
-      reason: () => "wear or low-friction use profile"
-    },
-    {
-      id: "weather",
-      label: "weather resistant",
-      weight: 0.9,
-      keywords: ["weather", "outdoor", "outdoor use", "outside", "exterior", "ozone", "weathering", ...zh.weather],
-      evaluate: (item) => {
-        const text = materialText(item);
-        return text.includes("weather resistant") || text.includes("ozone resistant") || text.includes("uv resistant") ? 1 : 0.25;
-      },
-      reason: () => "weathering resistance is represented in the dataset"
-    },
-    {
-      id: "uv",
-      label: "UV resistant",
-      weight: 0.9,
-      keywords: ["uv", "u.v.", "ultraviolet", "sunlight", "sun exposure", "uv resistant", "uv-resistant", "uv stabilized", "uv-stabilized", ...zh.uv],
-      evaluate: (item) => {
-        const text = materialText(item);
-        if (text.includes("uv resistant") || text.includes("uv stabilized") || text.includes("weather resistant") || text.includes("outdoor")) return 1;
-        if (text.includes("sunlight") || text.includes("ozone resistant") || text.includes("fluoropolymer")) return 0.75;
-        return 0.2;
-      },
-      reason: () => "UV or sunlight resistance is represented in the dataset"
-    },
-    {
-      id: "flame",
-      label: "flame resistance",
-      weight: 0.95,
-      keywords: ["flame", "fire", "self extinguishing", "flame retardant", "flammability", ...zh.flame],
-      evaluate: (item) => (materialText(item).includes("flame retardant") || materialText(item).includes("fire") ? 1 : 0.2),
-      reason: () => "flame-retardant profile"
-    },
-    {
-      id: "nonSolid",
-      label: "non-solid or soft form",
-      weight: 1.05,
-      keywords: ["non-solid", "not solid", "non solid", "soft", "liquid", "fluid", "foam", "foamable", "gel", ...zh.nonSolid],
-      evaluate: (item) => {
-        const text = materialText(item);
-        const category = String(item.category || "").toLowerCase();
-        const explicitSoft =
-          category.includes("elastomer") ||
-          category.includes("rubber") ||
-          text.includes("flexible") ||
-          text.includes("soft") ||
-          text.includes("elastomer") ||
-          text.includes("rubber") ||
-          text.includes("foam") ||
-          text.includes("film") ||
-          text.includes("seal") ||
-          text.includes("gasket");
-        const rigidPenalty = text.includes("rigid") && !text.includes("rigid or flexible") ? -0.2 : 0;
-        return clamp((explicitSoft ? 0.72 : 0.18) + normalize(item.elongation, 80, 750) * 0.3 + rigidPenalty);
-      },
-      reason: (item) =>
-        item.elongation === null || item.elongation === undefined
-          ? "soft or non-rigid behavior is indicated by category, tags, or applications"
-          : `soft or non-rigid fit with ${item.elongation}% elongation`,
-      warning: () => "non-solid or soft-form requirement is weakly supported by the local fields"
-    },
-    {
-      id: "waterproof",
-      label: "waterproof or low moisture",
-      weight: 1.05,
-      keywords: ["waterproof", "water resistant", "moisture resistant", "low moisture", "low water absorption", "hydrolysis resistant", ...zh.waterproof],
-      evaluate: (item) => {
-        const text = materialText(item);
-        const waterAbsorption = item.water_absorption ?? item.waterAbsorption;
-        const explicitWaterFit =
-          text.includes("water resistant") ||
-          text.includes("low moisture") ||
-          text.includes("low water") ||
-          text.includes("hydrolysis resistant") ||
-          text.includes("pipe") ||
-          text.includes("tank");
-
-        if (waterAbsorption !== null && waterAbsorption !== undefined && !Number.isNaN(Number(waterAbsorption))) {
-          return clamp((explicitWaterFit ? 0.45 : 0.15) + (1 - normalize(Number(waterAbsorption), 0.05, 2.5)) * 0.55);
-        }
-
-        return explicitWaterFit ? 0.82 : 0.25;
-      },
-      reason: (item) => {
-        const waterAbsorption = item.water_absorption ?? item.waterAbsorption;
-        return waterAbsorption === null || waterAbsorption === undefined
-          ? "waterproof fit is indicated by tags, uses, or description"
-          : `low water absorption (${waterAbsorption}%) supports waterproof use`;
-      },
-      warning: () => "waterproof requirement is weakly supported by the local fields"
-    },
-    {
-      id: "sealing",
-      label: "sealing",
-      weight: 1.1,
-      keywords: ["seal", "sealing", "sealed", "gasket", "o-ring", "o ring", "oring", "washer seal", "pack seal", ...zh.sealing],
-      evaluate: (item) => {
-        const text = materialText(item);
-        const category = String(item.category || "").toLowerCase();
-        const flexibleFit = category.includes("elastomer") || category.includes("rubber") || text.includes("flexible") || text.includes("elastomer") || text.includes("rubber");
-        const sealFit = text.includes("seal") || text.includes("gasket") || text.includes("o-ring") || text.includes("o ring") || text.includes("密封");
-        const chemicalFit = text.includes("chemical resistant") || text.includes("oil resistant") || text.includes("fuel resistant") || text.includes("耐化学") || text.includes("耐油");
-        return clamp((sealFit ? 0.55 : 0.15) + (flexibleFit ? 0.3 : 0) + (chemicalFit ? 0.15 : 0));
-      },
-      reason: () => "sealing fit is indicated by elastomer, gasket, or seal applications",
-      warning: () => "sealing requirement is weakly supported by the local fields"
-    },
-    {
-      id: "sustainable",
-      label: "sustainability",
-      weight: 0.85,
-      keywords: ["sustainable", "recyclable", "recycled", "bio", "compostable", "renewable", ...zh.sustainable],
-      evaluate: (item) => (item.recyclable ? 0.75 : 0.15) + (materialText(item).includes("bio-based") ? 0.25 : 0),
-      reason: (item) => (item.recyclable ? "recyclable material family" : "bio-based or specialty sustainability fit")
-    },
-    {
-      id: "medical",
-      label: "medical suitability",
-      weight: 0.85,
-      keywords: ["medical", "implant", "biocompatible", "sterilizable", "sterile", ...zh.medical],
-      evaluate: (item) => {
-        const text = materialText(item);
-        return text.includes("medical") || text.includes("biocompatible") || text.includes("sterilizable") || text.includes("implant") ? 1 : 0.2;
-      },
-      reason: () => "medical-related uses are present in the local dataset"
-    },
-    {
-      id: "food",
-      label: "food contact",
-      weight: 0.75,
-      keywords: ["food", "food contact", "packaging", "bottle", ...zh.food],
-      evaluate: (item) => {
-        const text = materialText(item);
-        return text.includes("food") || text.includes("packaging") || text.includes("bottle") ? 1 : 0.25;
-      },
-      reason: () => "common food or packaging applications"
     }
+    return String(value + digit);
+  }
+
+  function parseNumericRequirements(query) {
+    const bounds = [];
+    const clarify = "Please specify the property, unit, comparator and test conditions.";
+    const service = "A continuous-use rating alone cannot establish a service-temperature range or low-temperature suitability.";
+    const unbound = ["unbound", null, "unidentified quantity", ""];
+    const groups = [];
+    let pending = "";
+    let current;
+    const input = String(query ?? "").trim();
+    // Comma-separated groups may continue a prior test with an explicit condition
+    // or a second bound. Keep numbers, grade labels and method IDs distinct.
+    const conditionPrefix = /(?:test (?:conditions?|temperature)|测试条件|试验条件|试验温度|测试温度)\s*[:：]?/i;
+    const contextOnly = /^(?:测试条件|试验条件|测试温度|试验温度|test (?:conditions?|temperature)|干态|调湿态|dry\b|conditioned\b|载荷|负荷|(?:at|under) [+-]?\d)/i;
+    for (const raw of input.split(/[，;；。\n]|,(?!\d{3}(?:\D|$)|\s*[+-]?[\d.]+\s*\])/)) {
+      const fragment = raw.trim();
+      if (!fragment) continue;
+      const anchors = [...fragment.matchAll(propertyPattern)];
+      if (anchors.length) {
+        for (const [i, anchor] of anchors.entries()) {
+          const property = engineeringProperties[anchor.slice(1).findIndex(Boolean)];
+          const piece = fragment.slice(i ? anchor.index : 0, anchors[i + 1]?.index);
+          current = { property, raw: [pending, piece].filter(Boolean).join(" ") };
+          groups.push(current);
+          pending = "";
+        }
+        continue;
+      }
+      if (contextOnly.test(fragment) || fragment.match(standardPattern) ||
+          (current?.property[0] === "hdt" && /^[-+.\d]+\s*(?:°|deg|℃|℉|K|C|MPa)/i.test(fragment)) ||
+          (current && /^(?:[-+.\d]+\s*(?:°\s*C|degC|℃|C)\s*(?:dry|conditioned|干态|调湿态)|[-+.\d]+\s*MPa\s*(?:负荷|载荷))/i.test(fragment))) {
+        if (current) current.raw += ", " + fragment;
+        else pending += " " + fragment;
+      } else if (current && /^(?:[≥≤<>=]|[不大小高低]|至少|至多|(?:and )?(?:at|no|less|greater|above|below)\b)/i.test(fragment) && /\d/.test(fragment)) {
+        current.raw += ", " + fragment;
+      } else {
+        // Do not silently infer tensile strength from pressure or CUT from a
+        // temperature. Thickness on a flame rating belongs to the UL criterion.
+        const normalized = fragment.normalize("NFKC");
+        if ([...normalized.matchAll(measurementPattern)].some(m => m[2] || m[4])) {
+          groups.push({ property: unbound, raw: fragment });
+        }
+        current = undefined;
+        pending = "";
+      }
+    }
+
+    for (const { property, raw } of groups) {
+      const [id, propertyKey, label, unit, namePattern] = property;
+      const context = { id, propertyKey, label, unit, raw: raw.trim() };
+      const assign = (key, value) => {
+        if (key in context && context[key] !== value) context.issue = clarify;
+        context[key] = value;
+      };
+      let text = raw.normalize("NFKC").replace(/−/g, "-")
+        .replace(/\[\s*([+-]?[\d.]+)\s*,\s*([+-]?[\d.]+)\s*\]/g, "$1~$2")
+        .replace(/([<>])\s+=/g, "$1=")
+        .replace(/([零一二三四五六七八九十百千]+)(?=(?:摄氏)?度)/g, (_, n) => engineeringNumberZh(n))
+        .replace(standardPattern, match => {
+          assign("testStandard", match.trim());
+          return " ";
+        })
+        .replace(/(?<![a-z0-9])(?:ul\s*94|(?:hb|v[- ]?[012])\b)|\d+(?:\.\d+)?\s*mm\b/gi, " ");
+      // Normalize reversed bounds such as "50 MPa < TS <= 80 MPa".
+      const name = namePattern && text.match(namePattern);
+      if (name) {
+        const before = text.slice(0, name.index);
+        const reversed = before.match(/^(.+?)\s*([<>]=?|[≥≤=])\s*$/);
+        const left = reversed && /\d/.test(reversed[1])
+          ? inverseOp[reversed[2]] + " " + reversed[1] + " and "
+          : before;
+        text = left + " " + text.slice(name.index + name[0].length);
+      }
+      if (/\bguaranteed\b|保证值|保证下限|保证上限/i.test(text)) context.guaranteed = true;
+      if (!propertyKey || /\d(?:[eE][+-]?\d|\.\d*\.|,\d{1,2}(?!\d))|0x[\da-f]|[±≠]|!=|不等于|(?:不得|不能|不可|不要|禁止|not)\s*[<>≤≥=]|(?:[<>]=?|[≥≤=])\s*[<>≤≥]|约为?|大约|\b(?:about|roughly|approximately)\b/i.test(text)) {
+        context.issue = clarify;
+      }
+      text = text.replace(/(?<![\d.])\d{1,3}(?:,\d{3})+(?!\d)/g, v => v.replaceAll(",", ""))
+        .replace(/\bbetween\s+([^,;]{1,32}?)\s+and\s+(?=[-+.\d])/gi, "$1 to ");
+      if (/(?:不要|别选|不考虑|禁止|排除|excluded?|except)\s*$/i.test(text)) context.issue = clarify;
+      if (/(?:\bor\b|或)/i.test(text.replace(/(?:大于|小于)或等于|or (?:equal|more|less)/gi, ""))) context.issue = clarify;
+
+      // Consume context readings before interpreting the remaining values.
+      // A load in HDT is in MPa even if it precedes the temperature.
+      if (id === "hdt") {
+        text = text.replace(measurementPattern, (match, num, sourceUnit, upper) => {
+          const load = convertEngineeringValue(num, sourceUnit, "MPa");
+          if (load === null) return match;
+          if (upper || load <= 0) context.issue = clarify;
+          assign("loadMpa", load);
+          return "#load#";
+        }).replace(/(?:\bunder\s+)?#load#/gi, " ");
+      }
+      const explicitTest = text.match(conditionPrefix);
+      if (explicitTest) {
+        const before = text.slice(0, explicitTest.index);
+        const after = text.slice(explicitTest.index + explicitTest[0].length);
+        const [test] = after.split(/[,;]|(?=[<>≤≥=]|不低于|不超过|至少|at least)/i);
+        if (test.trim()) assign("testCondition", test.trim());
+        else if (!context.loadMpa) context.issue = clarify;
+        text = before + " " + after.slice(test.length);
+      }
+      if (unit !== "degC" && propertyKey) {
+        text = text.replace(measurementPattern, (match, num, sourceUnit, upper, _, suffix, offset, source) => {
+          const temp = convertEngineeringValue(num, sourceUnit, "degC");
+          if (temp === null || upper || suffix || !/(?:\bat|在|,)\s*$/i.test(source.slice(0, offset)) &&
+            !/^\s*(?:下|时|干态|调湿态|dry\b|conditioned\b)/i.test(source.slice(offset + match.length))) return match;
+          assign("testCondition", match.trim());
+          return " ";
+        });
+        const state = text.match(/干态|调湿态|\bdry\b|\bconditioned\b/gi);
+        if (state) context.testCondition = [context.testCondition, ...state].filter(Boolean).join(" ");
+      }
+      // Grade and family codes and independent certifications are not bounds.
+      text = text.replace(/(?<![a-z0-9/])(?:pa|pc|abs|pbt|pp|pe|pet|pom|ps|tpe|ptfe)[- ]?\d+[a-z0-9-]*\b/gi, " ");
+      const quantities = [...text.matchAll(measurementPattern)];
+      if (!quantities.length) {
+        if (context.loadMpa || /[<>≤≥=≠]|[?]\s*度/.test(text)) bounds.push({ ...context, issue: clarify, value: null, op: null });
+        continue;
+      }
+      const local = [];
+      for (const [i, match] of quantities.entries()) {
+        const [, num, firstUnit, end, endUnit, suffix] = match;
+        const previous = quantities[i - 1];
+        const prefix = text.slice(previous ? previous.index + previous[0].length : 0, match.index);
+        const operators = [...prefix.matchAll(comparatorPattern)];
+        const recognized = operators.length && numericOperators[operators[0].slice(1).findIndex(Boolean)][0];
+        const post = suffix && (/以上|more/i.test(suffix) ? ">=" : "<=");
+        const op = end ? "range" : recognized || post || ">=";
+        const originalUnit = firstUnit || endUnit;
+        const value = convertEngineeringValue(num, originalUnit, unit);
+        const bound = { ...context, op, value, originalValue: Number(num), originalUnit };
+        if (value === null || operators.length > 1 || (recognized && post && recognized !== post) ||
+            (i && !recognized && !post) || (i === quantities.length - 1 && /[≥≤<>=]/.test(text.slice(match.index + match[0].length)))) {
+          bound.issue = clarify;
+        }
+        if (end) {
+          bound.upper = convertEngineeringValue(end, endUnit || firstUnit, unit);
+          bound.originalUpper = Number(end);
+          bound.originalUpperUnit = endUnit || firstUnit;
+          if (bound.upper === null || bound.upper < value || recognized || post) bound.issue = clarify;
+        }
+        if (id === "heat" && (value < 0 || end)) bound.issue = service;
+        local.push(bound);
+      }
+      bounds.push(...local);
+    }
+    return bounds;
+  }
+
+
+  // Each certificate must identify a scheme, an applicable scope and an explicit status.
+  // The normalised scheme token is never matched by a substring of the supplied name.
+  const certificationSchemes = [
+    ["RoHS", /\brohs\b/gi],
+    ["REACH", /\breach\b/gi],
+    ["FDA", /\bfda\b/gi],
+    ["UL 94", /\bul[\s-]*94(?=\b|v|hb|5v)/gi],
+    ["ISO 10993", /\biso\s*10993\b/gi]
   ];
 
-  function materialText(item) {
-    return [
-      item.name,
-      item.name_en,
-      item.name_zh,
-      item.abbr,
-      item.abbreviation,
-      item.category,
-      item.category_en,
-      item.category_zh,
-      item.family,
-      item.manufacturer,
-      item.trade_name,
-      item.summary,
-      item.description,
-      item.description_en,
-      item.description_zh,
-      item.notes,
-      item.chemical_resistance,
-      item.flammability,
-      item.recyclability,
-      item.cost_level,
-      ...(item.tags || []),
-      ...(item.tags_en || []),
-      ...(item.tags_zh || []),
-      ...(item.uses || []),
-      ...(item.applications || []),
-      ...(item.applications_en || []),
-      ...(item.applications_zh || []),
-      ...(item.processing_methods || []),
-      ...(item.typical_applications || []),
-      ...(item.advantages || []),
-      ...(item.disadvantages || [])
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
+  function evidenceText(value) {
+    return String(value ?? "").normalize("NFKC").toLowerCase().trim()
+      .replace(/[‐‑‒–—−]/g, "-").replace(/\s+/g, " ");
   }
 
-  function positiveMaterialText(item) {
-    return [
-      item.name,
-      item.name_en,
-      item.name_zh,
-      item.abbr,
-      item.abbreviation,
-      item.category,
-      item.category_en,
-      item.category_zh,
-      item.family,
-      item.summary,
-      item.description,
-      item.description_en,
-      item.description_zh,
-      item.chemical_resistance,
-      item.flammability,
-      ...(item.tags || []),
-      ...(item.tags_en || []),
-      ...(item.tags_zh || []),
-      ...(item.uses || []),
-      ...(item.applications || []),
-      ...(item.applications_en || []),
-      ...(item.applications_zh || []),
-      ...(item.processing_methods || []),
-      ...(item.typical_applications || []),
-      ...(item.advantages || [])
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
+  function flameConditions(text) {
+    const normalized = evidenceText(text).replace(/\bul[\s-]*94/g, " ");
+    const grades = [...new Set(Array.from(normalized.matchAll(/\b(?:v(?:tm)?[- ]?[012]|hb|5v[ab]|hf[- ]?[12]|hbf)\b/g),
+      (match) => match[0].replace(/[ -]/g, "").replace(/^(v(?:tm)?|hf)(\d)$/, "$1-$2").toUpperCase()))];
+    const thicknesses = [...new Set(Array.from(normalized.matchAll(/(\d*\.?\d+)\s*(?:mm\b|毫米)/g),
+      (match) => Number(match[1])))];
+    return {
+      grade: grades[0], thickness: thicknesses[0],
+      ambiguous: grades.length > 1 || thicknesses.length > 1 || thicknesses.includes(0) ||
+        /\bv(?:tm)?[- ]?(?:[3-9]|\d{2,})\b|\d\s*(?:in(?:ch(?:es)?)?\b|英寸|mil\b|厘米|cm\b)/.test(normalized) ||
+        /(?:[<>≤≥~/]|[-\d.]+\s*-\s*)\s*\d*\.?\d+\s*(?:mm\b|毫米)/.test(normalized)
+    };
   }
 
-  function tokenize(text) {
-    return text
-      .toLowerCase()
-      .replace(/[^a-z0-9.+\-\s]/g, " ")
-      .split(/\s+/)
-      .filter((token) => token.length > 2);
+  function certificationDetail(code, text) {
+    const pattern = {
+      FDA: /\b(?:21\s*cfr\s*)?\d{3}\.\d+\b/,
+      RoHS: /\brohs\s*([23](?:\.0)?\b|\d{4}\/\d+\/eu\b)/,
+      "ISO 10993": /10993\s*[-:]\s*(\d+)\b/
+    }[code];
+    const match = pattern && evidenceText(text).match(pattern);
+    return match ? (match[1] || match[0]).replace(/^21\s*cfr\s*/, "").replace(/\.0$/, "") : null;
   }
 
-  function criterionWarning(criterion) {
-    return `${criterion.label} requirement is weakly supported by the local fields`;
-  }
-
-  function matchesAny(text, patterns) {
-    return patterns.some((pattern) => (pattern instanceof RegExp ? pattern.test(text) : text.includes(pattern)));
-  }
-
-  function addCriterion(matches, id, source = "inferred") {
-    const criterion = synonymGroups.find((group) => group.id === id);
-    if (!criterion || matches.has(id)) return;
-    matches.set(id, { criterion, source });
-  }
-
-  function applyRequirementInference(text, matches) {
-    const hasBattery = matchesAny(text, [/\b(ev|electric vehicle|new energy vehicle|nev)\b/, "新能源汽车", "新能源车", "电动车", "电动汽车", "电池", "battery", "battery pack", "cell pack"]);
-    const hasSeal = matchesAny(text, ["密封", "密封圈", "密封件", "胶圈", "垫圈", "seal", "sealing", "gasket", "o-ring", "o ring", "oring"]);
-    const hasOutdoor = matchesAny(text, ["户外", "室外", "露天", "外部", "outdoor", "outside", "exterior", "sunlight", "weather exposure"]);
-    const hasTransparent = matchesAny(text, ["透明", "透光", "光学", "transparent", "clear", "optical", "see-through"]);
-    const hasProtectiveCover = matchesAny(text, ["防护罩", "保护罩", "护罩", "外罩", "罩壳", "protective cover", "protective housing", "cover", "guard", "shield", "window"]);
-    const hasElectricalContext = matchesAny(text, ["电池", "电气", "电控", "电子", "连接器", "battery", "electrical", "electronics", "connector", "busbar"]);
-    const hasFluidOrChemicalContext = matchesAny(text, ["电解液", "冷却液", "燃油", "油", "酸", "碱", "化学", "electrolyte", "coolant", "fuel", "oil", "acid", "alkali", "chemical"]);
-
-    if (hasBattery && hasSeal) {
-      ["heat", "electrical", "chemical", "sealing", "flexible"].forEach((id) => addCriterion(matches, id, "battery-seal inference"));
-    } else if (hasSeal) {
-      ["sealing", "flexible"].forEach((id) => addCriterion(matches, id, "seal inference"));
-      if (hasElectricalContext) addCriterion(matches, "electrical", "seal electrical-context inference");
-      if (hasFluidOrChemicalContext) addCriterion(matches, "chemical", "seal fluid-context inference");
+  function extractCertificationRequirements(query) {
+    const text = String(query ?? "").normalize("NFKC");
+    const requirements = [];
+    for (const [code, pattern] of certificationSchemes) {
+      for (const match of text.matchAll(pattern)) {
+        const before = text.slice(0, match.index);
+        const after = text.slice(match.index + match[0].length);
+        if (/(?:无需|不需要|不要求|不用|免除|无须|\bno|\bwithout|\bdo not require)\s*$/i.test(before) ||
+            /^\s*(?:认证|合规|certification|compliance)?\s*(?:无需|非必需|不要求|(?:is\s+)?not (?:required|needed|necessary))/i.test(after)) continue;
+        // "must reach 50 MPa" is a verb, even in an all-caps query.
+        if (code === "REACH" && (/^\s*(?:[<>=≥≤\d]|at least\b)/i.test(after) ||
+            (match[0] !== "REACH" && !/^\s*[- ]?(?:complian[ct]|certif|regulation|svhc|required|合规|认证|法规)/i.test(after) &&
+             !/(?:comply with|conform to|符合|满足|遵守)\s*$/i.test(before)))) continue;
+        const flame = code === "UL 94" ? flameConditions(text) : null;
+        const detail = certificationDetail(code, match[0] + after.split(/[,;，；]/, 1)[0]);
+        const label = [code, detail, flame?.grade, flame?.thickness && flame.thickness + " mm"].filter(Boolean).join(" ");
+        if (!requirements.some((r) => r.label === label)) requirements.push({ code, label, flame, detail });
+      }
     }
+    return requirements;
+  }
 
-    if (hasBattery && !hasSeal) {
-      ["heat", "electrical", "chemical"].forEach((id) => addCriterion(matches, id, "battery inference"));
-    }
+  function qualitativeDecision(status, explanation) {
+    return { status, explanation };
+  }
 
-    if (hasOutdoor) {
-      ["weather", "uv"].forEach((id) => addCriterion(matches, id, "outdoor inference"));
+  function flameDecision(requested, evidence) {
+    const actual = flameConditions(evidence);
+    if (requested.ambiguous || actual.ambiguous ||
+        (requested.thickness !== undefined && requested.thickness !== actual.thickness)) {
+      return qualitativeDecision("unverifiable", "Confirm the flame class and specimen thickness under matching conditions.");
     }
+    if (!actual.grade) return qualitativeDecision("unverifiable", "The flame class is missing.");
+    if (requested.grade && requested.grade !== actual.grade) {
+      return qualitativeDecision("not_satisfied", "The reported flame class differs from the requested class.");
+    }
+    if (!requested.grade && actual.grade === "HB") {
+      return qualitativeDecision("unverifiable", "HB alone does not establish the requested flame performance.");
+    }
+    return qualitativeDecision("satisfied", "The reported flame class matches the request.");
+  }
 
-    if (hasTransparent) {
-      addCriterion(matches, "transparent", "transparent inference");
-    }
+  function applicableCertificateScope(item, value) {
+    const scope = evidenceText(value);
+    if (!scope || /^(?:n\/a|none|unspecified|unknown|pending|未定|未知|不明|无)$/.test(scope) ||
+        /\b(?:other grades?|not (?:applicable|valid|for)|excluded?|excluding|except|invalid)\b|其他牌号|其它牌号|不适用|不包括|不含/.test(scope)) return false;
+    const grade = evidenceText(item.evidence?.identity?.commercialGrade || item.commercialGrade);
+    const target = scope.match(/(?:\bgrade\b|牌号)\s*[:=]?\s*([a-z0-9][\w./-]*)/) ||
+      (!flameConditions(scope).grade && scope.match(/^(?:only\s+|for\s+|仅限\s*)?([a-z][\w.-]*\d[\w.-]*)(?:\s*only)?$/));
+    if (target && (!grade || target[1] !== grade)) return false;
+    return !/\b(?:color|colour|region|black|white|red|blue|green)\b|限定地区|颜色|黑色|白色/.test(scope);
+  }
 
-    if (hasProtectiveCover) {
-      addCriterion(matches, "impact", "protective-cover inference");
-      if (hasTransparent) addCriterion(matches, "transparent", "transparent-cover inference");
-      if (hasOutdoor) ["weather", "uv"].forEach((id) => addCriterion(matches, id, "outdoor-cover inference"));
+  function certificateDecision(item, requirement, proof) {
+    const source = proof.source || proof;
+    const trusted = proof.verificationStatus === "verified" && ["high", "medium"].includes(proof.confidenceLevel) &&
+      ["manufacturer", "official_datasheet"].includes(source.sourceType) &&
+      Boolean(String(source.sourceTitle || "").trim()) && /^https?:\/\/\S+$/i.test(String(source.sourceUrl || ""));
+    if (!trusted || !applicableCertificateScope(item, proof.scope) ||
+        /\b(?:not|non[- ]?compliant|expired|revoked|pending|failed)\b|不符合|不合规|待定|未通过/.test(evidenceText(proof.certificationName)) ||
+        (requirement.detail && requirement.detail !== certificationDetail(requirement.code, proof.certificationName))) {
+      return qualitativeDecision("unverifiable", "Confirm the certificate source, grade, scope and requested edition.");
     }
+    const status = evidenceText(proof.certificationStatus).replace(/[-_]/g, " ").replace(/\s+/g, " ");
+    if (/^(?:non ?compliant|not (?:compliant|certified|approved|listed)|uncertified|expired|withdrawn|revoked|failed|rejected|不合规|不符合|未通过|未认证|已过期|过期|已撤销)$/.test(status)) {
+      return qualitativeDecision("not_satisfied", "The verified certification record reports a negative or expired status.");
+    }
+    if (!/^(?:certified|compliant|approved|listed|meets|passed|合规|符合|已认证|已批准|已通过|通过)$/.test(status)) {
+      return qualitativeDecision("unverifiable", "Certification is pending or its status is inconclusive.");
+    }
+    if (requirement.flame) return flameDecision(requirement.flame, proof.certificationName + " " + proof.scope);
+    return qualitativeDecision("satisfied", "Verified certification evidence supports this requirement.");
+  }
+
+  function evaluateCertificationEvidence(item, requirement) {
+    const [, pattern] = certificationSchemes.find(([code]) => code === requirement.code);
+    const proofs = (item.evidence?.certifications || []).filter((proof) => {
+      const name = evidenceText(proof.certificationName);
+      const match = name.matchAll(pattern).next().value;
+      return match && /^(?:eu |us )?$/.test(name.slice(0, match.index));
+    }).map((proof) => ({
+      ...certificateDecision(item, requirement, proof),
+      value: [proof.certificationName, proof.certificationStatus, proof.scope].filter(Boolean).join(" — "),
+      source: evidenceSourceFor({ source: proof.source || proof })
+    })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    const base = {
+      requirement: requirement.label, detectedConstraint: requirement.label + " certification",
+      materialValue: proofs.map((p) => p.value).join(" / ") || null,
+      evidenceSource: proofs.length === 1 ? proofs[0].source : null,
+      evidenceSources: proofs.map((p) => p.source).filter(Boolean),
+      critical: true, propertyKey: null
+    };
+    if (!proofs.length) return { ...base, status: "unknown", explanation: "Independent certification evidence is unavailable." };
+    if (proofs.some((p) => p.status !== proofs[0].status) ||
+        (requirement.flame && proofs.length > 1 && flameConditions(base.materialValue).ambiguous)) {
+      return { ...base, status: "unverifiable", explanation: "Certification evidence conflicts or differs in scope. Review all listed records." };
+    }
+    return { ...base, status: proofs[0].status, explanation: proofs[0].explanation };
+  }
+
+  // A qualitative claim about a medium is useful only for a matching exposure.
+  function exposureContext(text) {
+    const normalized = evidenceText(text);
+    const media = [
+      /\bmineral oil\b|矿物油/, /\bwater\b|水/, /\b(?:acid|acids)\b|酸/, /\balkali\b|碱/,
+      /\bcoolant\b|冷却液/, /\b(?:solvent|solvents)\b|溶剂/, /\belectrolyte\b|电解液/
+    ].flatMap((pattern, index) => pattern.test(normalized) ? [index] : []);
+    const values = (pattern) => [...new Set(Array.from(normalized.matchAll(pattern), (m) => Number(m[1])))];
+    const temperatures = values(/(-?\d+(?:\.\d+)?)\s*(?:°|deg)\s*c\b/g);
+    const hours = values(/(\d+(?:\.\d+)?)\s*(?:h(?:ours?)?\b|小时)/g);
+    if (media.length !== 1 || temperatures.length !== 1 || hours.length !== 1 ||
+        /[%<>≥≤~]|浓度|concentration|压力|pressure|[kmg]?pa\b/.test(normalized)) return null;
+    return [media[0], temperatures[0], hours[0]].join("|");
+  }
+
+  function exposureDecision(id, claim, query) {
+    const value = evidenceText(claim.value);
+    const chemical = id === "chemical";
+    const negative = chemical
+      ? /\b(?:not resistant|poor|incompatible|limited)\b|不耐|耐受性差|不相容/.test(value)
+      : /\b(?:leaks?|leaking|failed|not sealed)\b|泄漏|渗漏|密封失败/.test(value);
+    const outcome = value.replace(/ (?:in|against|to) (?:mineral oil|water|coolant|electrolyte)$/, "");
+    const positive = chemical
+      ? /^(?:good(?: resistance)?|excellent|resistant|耐受|相容|耐矿物油)$/.test(outcome)
+      : /^(?:leak test passed|leak[- ]free|sealed|密封试验通过|无泄漏)$/.test(outcome);
+    const requested = exposureContext(query);
+    const actual = exposureContext(value + " " + claim.testCondition);
+    if (requested && requested !== actual) {
+      return qualitativeDecision("unverifiable", "No matching exposure test was supplied for this requirement.");
+    }
+    if (negative && !positive && !/\b(?:good|excellent|passed)\b|良好|通过/.test(value)) {
+      return qualitativeDecision("not_satisfied", chemical
+        ? "The chemical resistance evidence reports incompatibility."
+        : "The sealing evidence reports leakage or a failed test.");
+    }
+    if (!positive || !requested || !claim.testStandard || !claim.testCondition) {
+      return qualitativeDecision("unverifiable", "Specify and match the medium, test temperature, duration and test result.");
+    }
+    return qualitativeDecision("satisfied", chemical
+      ? "Chemical resistance is supported for the specified exposure."
+      : "A separate sealing test supports the specified exposure.");
+  }
+
+  function evaluateQualitativeClaim(criterionId, claim, parsedRequirement) {
+    const text = evidenceText(claim.value);
+    const query = parsedRequirement.query;
+    if (criterionId === "chemical" || criterionId === "sealing") return exposureDecision(criterionId, claim, query);
+    if (criterionId === "flame") {
+      if (/\b(?:not (?:rated|flame[- ]retardant)|combustible|failed|unrated)\b|不阻燃|非阻燃|易燃/.test(text)) {
+        return qualitativeDecision("not_satisfied", "Verified evidence does not support the requested flame performance.");
+      }
+      if (/\b(?:not|no|pending|target|estimated|unverified|unknown|failed)\b|未通过|不符合|目标|待定/.test(text)) {
+        return qualitativeDecision("unverifiable", "Confirm the flame class before selection.");
+      }
+      return flameDecision(flameConditions(query), text + " " + (claim.testCondition || ""));
+    }
+    const rules = {
+      transparent: [/^(?:transparent|clear|optically clear|透明|全透明)$/, /^(?:opaque|not transparent|non[- ]?transparent|不透明|非透明)$/],
+      flexible: [/^(?:flexible|柔性|柔软|可弯曲)$/, /^(?:not flexible|inflexible|rigid|brittle|不柔软|非柔性|刚性|脆性)$/],
+      electrical: [/^(?:(?:electrically )?insulating|non[- ]?conductive|绝缘|电绝缘|不导电)$/, /^(?:conductive|not insulating|导电|不绝缘)$/],
+      conductive: [/^(?:(?:electrically )?conductive|导电)$/, /^(?:insulating|non[- ]?conductive|not conductive|绝缘|电绝缘|不导电)$/]
+    };
+    const rule = rules[criterionId];
+    if (rule?.[1].test(text)) return qualitativeDecision("not_satisfied", "The verified property contradicts this requirement.");
+    if (rule?.[0].test(text)) {
+      if (["electrical", "conductive"].includes(criterionId) &&
+          (!claim.testCondition || !claim.testStandard || /\bESD\b|静电|\d\s*(?:[km]?v|Ω|ohm)/i.test(query))) {
+        return qualitativeDecision("unverifiable", "Confirm the electrical test conditions and required performance.");
+      }
+      return qualitativeDecision("satisfied", "The verified property explicitly supports this requirement.");
+    }
+    return qualitativeDecision("unverifiable", "The requirement has no explicit threshold or decisive verified property value.");
+  }
+
+
+  // Explicit terms only. Product names (battery, bottle, connector, cover) are
+  // not evidence that the user specified a particular test or rating.
+  const propertyTerms = [
+    ["heat", "heat resistant", "continuous_use_temperature", /耐高?温|耐热|高温|长期使用温度|连续使用温度|\b(?:heat[- ]resistant|heat resistance|high temp(?:erature)?|continuous (?:use|service) temperature)\b/i],
+    ["hdt", "heat deflection temperature", "hdt", /热变形温度|\b(?:hdt|heat (?:deflection|distortion) temperature)\b/i],
+    ["electrical", "electrical insulation", "electrical_insulation", /绝缘|非导电|不导电|\b(?:non[- ]?conductive|insulat(?:ing|ion|or)|dielectric strength)\b/i],
+    ["conductive", "electrical conductivity", "electrical_conductivity", /(?<![不非])导电|\b(?:electrically conductive|electrical conductivity|(?<!non[- ])(?<!thermally )conductive)\b/i],
+    ["chemical", "chemical resistant", "chemical_resistance", /耐(?:化学|腐蚀|溶剂|燃油|矿物油|油|酸|碱|介质)|抗腐蚀|\b(?:chemical(?:ly)?|solvent|corrosion|acid|alkali|(?:mineral )?oil)[- ](?:corrosion[- ])?resistan(?:t|ce)\b|\bresistant to (?:chemicals?|oil|acids?|alkali|solvents?|mineral oil)\b/i],
+    ["sealing", "sealing", "waterproof_sealing", /密封|胶圈|垫圈|[oO]型圈|\b(?:seals?|sealing|sealed|gaskets?|o[- ]?rings?)\b/i],
+    ["flexible", "flexible", "flexibility", /柔性|柔软|弹性|\b(?:flexible|flexibility|elastic|elastomer|soft|rubber)\b/i],
+    ["transparent", "transparent", "transparency", /透明|透光|光学透明|\b(?:transparent|transparency|see[- ]through|clear|optical clarity)\b/i],
+    ["uv", "UV resistant", "uv_resistance", /紫外|防晒|\b(?:uv|ultraviolet|sunlight)\b/i],
+    ["impact", "impact resistant", "impact_strength", /冲击|抗跌落|\b(?:impact|toughness|shock[- ]resistant)\b/i],
+    ["weather", "weather resistant", "weather_resistance", /耐候|户外|室外|\b(?:weather(?:ing)?|outdoor|outside|ozone)\b/i],
+    ["waterproof", "waterproof or low moisture", "water_absorption", /防水|耐水|低吸水|防潮|\b(?:waterproof|water[- ]resistant|low moisture|low water absorption)\b/i],
+    ["lightweight", "lightweight", "density", /轻量|低密度|轻质|减重|\b(?:light[- ]?weight|low density|weight saving|lighter)\b/i],
+    ["strength", "high strength", "tensile_strength", /高强|拉伸强度|抗拉强度|\b(?:high[- ]strength|strong|tensile strength)\b/i],
+    ["wear", "wear resistance", "wear_resistance", /耐磨|抗磨|\b(?:wear|abrasion|friction)\b/i],
+    ["flame", "flame resistance", "flame_rating", /阻燃|耐燃|防火|自熄|\b(?:flame|fire[- ]resistant|self[- ]extinguishing|flammability|v[- ]?[012])\b/i],
+    ["nonSolid", "non-solid or soft form", "physical_form", /非固体|液态|发泡|\b(?:non[- ]solid|liquid|foamable|foam|gel)\b/i],
+    ["sustainable", "sustainability", "sustainability", /可持续|可回收|生物基|可堆肥|可再生|\b(?:sustainable|recyclable|recycled|bio[- ]based|compostable|renewable)\b/i],
+    ["medical", "medical suitability", "medical_suitability", /医疗|植入|生物相容|灭菌|无菌|\b(?:medical|implant|biocompatible|sterile)\b/i],
+    ["food", "food contact", "food_contact", /食品|食品接触|\bfood(?:[- ]contact)?\b/i]
+  ].map(([id, label, propertyKey, pattern]) => ({ id, label, propertyKey, pattern }));
+
+  const familyAliases = {
+    PC: /聚碳酸酯|\bpolycarbonate\b/gi, ABS: /丙烯腈[- ]丁二烯[- ]苯乙烯/gi,
+    PA66: /(?:尼龙|nylon|PA)[- ]?6[,.]?6(?!\d)/gi, PA6: /(?:尼龙|nylon|PA)[- ]?6(?!\d)/gi,
+    PA: /聚酰胺|尼龙|\b(?:nylon|polyamide)\b/gi, PP: /聚丙烯|\bpolypropylene\b/gi,
+    PE: /聚乙烯|\bpolyethylene\b/gi, PVC: /聚氯乙烯|\bpolyvinyl chloride\b/gi,
+    PTFE: /聚四氟乙烯|\bpolytetrafluoroethylene\b/gi
+  };
+  function familyTokens(value) {
+    let text = String(value || "").toUpperCase();
+    for (const [token, alias] of Object.entries(familyAliases)) text = text.replace(alias, " " + token + " ");
+    return [...new Set(text.match(/(?<![A-Z0-9])(?:PA(?:6(?:6|10|12)?|11|12|46|9T|6T)?|ABS|PC|PP|PE|PETG?|PBT|PS|PPS|PPO|PPE|PMMA|PVC|PU|TPU|TPE|PEEK|PTFE|POM|HDPE|LDPE|PVDF|PFA|FEP|EPDM|FKM|NBR|SILICONE)(?![A-Z0-9])/g) || [])];
+  }
+
+  // Keep opt-outs and preferences out of every downstream hard parser.
+  function requirementIntent(query) {
+    const required = [], preferences = [], waived = [], exclusions = [], requiredFamilies = [], unresolved = [];
+    const waive = /无需|不需要|不要求|不作要求|无要求|无须|不必|不用考虑|\b(?:no need (?:for|to)|not (?:required|needed|necessary)|optional|does not (?:require|need))\b/i;
+    const prefer = /优先|偏好|尽量|最好|\b(?:prefer(?:red|ably)?|ideally|nice to have)\b/i;
+    const ban = /禁(?:用|止(?:使用)?)|排除|不要(?!超过|高于|低于|小于|大于)|不(?:允许|得(?!超过|高于|低于|小于|大于)|使用|含|用|透明|柔性|耐化学|阻燃)|避免|不可使用|不能(?:使用|选用|含有)|不选用|不得含有|不选|不接受|严禁|(?<![a-z])(?:pc|pa\d*|abs|pp|pe|pbt|pet|pvc)[- ]free\b|\b(?:banned|prohibited|forbidden|not allowed|cannot use|must exclude|avoid|excluding|exclude|without|never use|do not use|must not (?:use|contain|include|be)|no(?! more| less| greater| lower| higher)|not (?=flexible|transparent|conductive|flammable))\b/i;
+    let previous = "";
+    const clauses = query
+      .replace(/(?:但是?|然而|\bbut\b)/gi, ";")
+      .replace(/([，,、;；。]|并且|且|同时|以及|\band\b|和|或)\s*(?=(?:不要求|不需要|无需|禁|排除|不要|必须|需要|要求|优先|avoid|no need|exclude|must|prefer|without))/gi, ";")
+      .split(/([，;；。\n]|,(?!\d)|(?<=\S)\s+(?:but|with)\s+(?=(?:tensile|density|hdt|thermal|must)\b))/i);
+    for (let i = 0; i < clauses.length; i += 2) {
+      let part = clauses[i].trim();
+      if (!part) continue;
+      if (/[;；。\n]/.test(clauses[i - 1])) previous = "";
+      const fam = familyTokens(part);
+      const listItem = fam.length && !/[\d.]\s*(?:MPa|GPa|°|℃)|[<>≤≥=]|要求|必须|强度|温度|密度|\brequir/i.test(part);
+      const noRequirement = waive.test(part);
+      const isBan = !noRequirement && (ban.test(part) || (previous === "ban" && listItem));
+      const optional = !isBan && prefer.test(part);
+      if (!noRequirement && !isBan && !optional) {
+        if (fam.length && /必须(?:选用|使用|为|是)|只(?:能|限|允许|可)|仅限|指定(?:为|使用)|\b(?:only|must (?:use|be)|restricted to)\b/i.test(part)) {
+          if (fam.length === 1) requiredFamilies.push(fam[0]);
+          else unresolved.push(part);
+        }
+        required.push(part);
+        previous = "";
+        continue;
+      }
+      // A separately named quantitative requirement stays required even if
+      // there was no punctuation between it and a rejected material.
+      const tail = part.match(/(?:\s+|且|并且|且要求|但|和|、|\band\b)*(?=(?:拉伸强度|抗拉强度|热变形温度|连续使用温度|密度|tensile strength|HDT|density)\s*(?:必须|至少|不低于|不超过|大于|小于|at least|at most|[<>≤≥=]|\d))/i);
+      if (tail?.index > 0 && (fam.length || propertyTerms.some(t => t.pattern.test(part.slice(0, tail.index))))) {
+        required.push(part.slice(tail.index));
+        part = part.slice(0, tail.index).trim();
+      }
+      previous = isBan ? "ban" : "";
+      if (noRequirement) waived.push(part);
+      else if (optional) preferences.push(part);
+      else if (fam.length) {
+        for (const family of fam) if (!exclusions.includes(family)) exclusions.push(family);
+        const other = part.split(/[、/和或与]|\b(?:and|or)\b/i).filter(t => t.trim() && !familyTokens(t).length);
+        if (other.length || /含氟|含卤|重金属|含铅/.test(part)) unresolved.push(part);
+      } else unresolved.push(part);
+    }
+    return { required: required.join(", "), exclusions, requiredFamilies, preferences, waived, unresolved };
+  }
+
+  function unsupportedRequirements(intent, certifications, numericConstraints) {
+    const constraints = unsupportedConstraintDefinitions
+      .filter(def => def.patterns.some(pattern => pattern.test(intent.required)))
+      .filter(def => !(def.code === "certification" && certifications.length && !/食品接触|food contact|其他认证/i.test(intent.required)))
+      .map(({ code, label, zh }) => ({ code, label, zh }));
+    for (const part of intent.unresolved) {
+      constraints.push({ code: "exclusion", label: "Confirm exclusion: " + part, zh: "请明确禁用范围 · " + part });
+    }
+    for (const part of intent.required.split(/[,，;；]/)) {
+      // A known criterion in another clause does not account for a hard
+      // requirement here. In particular, digits in IP codes are not limits.
+      const explicit = /(?:必须|务必|仅限|须符合|需通过|需要满足|\bmust\b|\brequired\b)/i.test(part);
+      const recognized = propertyTerms.some(t => t.pattern.test(part)) ||
+        extractCertificationRequirements(part).length || familyTokens(part).some(f => intent.requiredFamilies.includes(f)) ||
+        numericConstraints.some(bound => bound.raw.includes(part.trim()) || part.includes(bound.raw));
+      if (/无卤|无氟|无铅|无石棉|(?:halogen|fluorine|lead|asbestos)[- ]free|未知规范|\bIP\s*\d{2}\b/i.test(part) ||
+          (explicit && !recognized)) {
+        constraints.push({ code: "unresolved", label: "Confirm requirement: " + part.trim(), zh: "请确认未识别的限制 · " + part.trim() });
+      }
+    }
+    return constraints;
+  }
+
+  function describeNumeric(bound) {
+    if (bound.value == null || bound.issue) return bound.raw;
+    const op = ({ ">=": "≥", "<=": "≤" })[bound.op] || bound.op;
+    const limit = op === "range" ? bound.value + " – " + bound.upper : op + " " + bound.value;
+    return [limit + " " + (bound.unit === "degC" ? "°C" : bound.unit),
+      bound.loadMpa != null ? "@ " + bound.loadMpa + " MPa" : null,
+      bound.testStandard, bound.testCondition].filter(Boolean).join(" · ");
   }
 
   function parseRequirement(description) {
     const query = String(description || "").trim();
     if (requirementParseCache.has(query)) return requirementParseCache.get(query);
-    const text = query.toLowerCase();
-    const matches = new Map();
-    const priority = [
-      "heat",
-      "hdt",
-      "electrical",
-      "chemical",
-      "sealing",
-      "flexible",
-      "transparent",
-      "uv",
-      "impact",
-      "weather",
-      "waterproof",
-      "lightweight",
-      "strength",
-      "wear",
-      "flame",
-      "nonSolid",
-      "sustainable",
-      "medical",
-      "food"
-    ];
-
-    synonymGroups.forEach((group) => {
-      if (group.keywords.some((keyword) => text.includes(String(keyword).toLowerCase()))) {
-        addCriterion(matches, group.id, "keyword");
+    const intent = requirementIntent(query);
+    const text = intent.required;
+    const numericConstraints = parseNumericRequirements(text);
+    const certificationRequirements = extractCertificationRequirements(text);
+    const criteria = numericConstraints.map(bound => ({
+      id: bound.id, propertyKey: bound.propertyKey, label: bound.label, bound
+    }));
+    for (const { id, label, propertyKey, pattern } of propertyTerms) {
+      const yieldOnly = id === "strength" && criteria.some(c => c.id === "yieldStrength") && !/高强|high[- ]strength/i.test(text);
+      if (!yieldOnly && pattern.test(text) && !criteria.some(c => c.propertyKey === propertyKey)) {
+        criteria.push({ id, label, propertyKey });
       }
-    });
-
-    applyRequirementInference(text, matches);
-    const hardConstraints = extractHardConstraints(query);
-    const certificationRequirements = extractCertificationRequirements(query);
-    const evidenceContext = extractRequestedEvidenceContext(query);
-    if (hardConstraints.minimumTemperatureC !== null) addCriterion(matches, "heat", "numeric temperature");
-    if (hardConstraints.minimumHdtC !== null) addCriterion(matches, "hdt", "numeric hdt");
-    if (hardConstraints.minimumTensileMpa !== null) addCriterion(matches, "strength", "numeric tensile strength");
-
-    const parsed = [...matches.values()].sort((a, b) => {
-      const aIndex = priority.indexOf(a.criterion.id);
-      const bIndex = priority.indexOf(b.criterion.id);
-      return (aIndex === -1 ? 999 : aIndex) - (bIndex === -1 ? 999 : bIndex);
-    });
-    const criteria = parsed.map((entry) => entry.criterion);
-    const parsedRequirement = {
-      query,
-      requirements: [
-        ...criteria.map((criterion) => criterion.label),
-        ...certificationRequirements.map((requirement) => requirement.label)
-      ],
-      criteria,
-      sources: parsed.map((entry) => ({ id: entry.criterion.id, label: entry.criterion.label, source: entry.source })),
-      hardConstraints,
-      certificationRequirements,
-      evidenceContext,
-      unsupportedConstraints: extractUnsupportedConstraints(query)
-    };
-    requirementParseCache.set(query, parsedRequirement);
-    return parsedRequirement;
-  }
-
-  function extractCriteria(description) {
-    return parseRequirement(description).criteria;
-  }
-
-  function textSimilarity(description, item) {
-    const queryTokens = tokenize(description);
-    if (!queryTokens.length) return 0;
-    const searchable = materialText(item);
-    const hits = queryTokens.filter((token) => searchable.includes(token)).length;
-    return hits / queryTokens.length;
-  }
-
-  function scoreMaterial(description, item) {
-    const cacheKey = `${description}::${item.id}`;
-    if (scoreCache.has(cacheKey)) return scoreCache.get(cacheKey);
-    const parsedRequirement = parseRequirement(description);
-    if (
-      !parsedRequirement.criteria.length &&
-      !parsedRequirement.certificationRequirements?.length
-    ) {
-      const fallbackResult = {
-        material: item,
-        score: 0,
-        reasons: [],
-        warnings: ["no recognized engineering requirement; recommendation withheld"],
-        matchedCriteria: [],
-        requirementResults: [],
-        bucket: "rejected"
-      };
-      scoreCache.set(cacheKey, fallbackResult);
-      return fallbackResult;
     }
-    const result = evaluateEvidenceRecommendation(item, parsedRequirement);
-    scoreCache.set(cacheKey, result);
+    const unsupportedConstraints = unsupportedRequirements(intent, certificationRequirements, numericConstraints);
+    // Retain legacy minimum fields for read-only clients. Never use them to
+    // compare values, display strict operators or represent upper bounds.
+    const minimum = id => numericConstraints.find(c =>
+      c.id === id && [">=", ">", "range"].includes(c.op) && c.value >= 0 && !c.issue)?.value ?? null;
+    const hardConstraints = {
+      minimumTemperatureC: minimum("heat"), minimumHdtC: minimum("hdt"), minimumTensileMpa: minimum("strength"),
+      unsupportedLowTemperatureC: numericConstraints.find(c => c.id === "heat" && c.value < 0)?.value ?? null
+    };
+    const result = {
+      query, ...intent, numericConstraints, certificationRequirements, unsupportedConstraints,
+      criteria, hardConstraints,
+      requirements: [...criteria.map(c => c.label), ...certificationRequirements.map(c => c.label)],
+      sources: criteria.map(c => ({ id: c.id, label: c.label, source: c.bound ? "numeric" : "keyword" })),
+      evidenceContext: numericConstraints[0] || {}
+    };
+    if (requirementParseCache.size >= 100) requirementParseCache.delete(requirementParseCache.keys().next().value);
+    requirementParseCache.set(query, result);
     return result;
   }
 
-  const criterionPropertyMap = {
-    heat: "continuous_use_temperature",
-    hdt: "hdt",
-    strength: "tensile_strength",
-    impact: "impact_strength",
-    lightweight: "density",
-    transparent: "transparency",
-    chemical: "chemical_resistance",
-    flexible: "flexibility",
-    sealing: "flexibility",
-    flame: "flame_rating",
-    electrical: "dielectric_constant",
-    waterproof: "water_absorption"
-  };
+  function extractCriteria(description) { return parseRequirement(description).criteria; }
+  function scoreMaterial(description, item) {
+    return evaluateEvidenceRecommendation(item, parseRequirement(description));
+  }
+
+
+  function familyRequirement(item, family, prohibited) {
+    const identity = [item.family, item.material_family, item.evidence?.identity?.materialFamily, item.abbr,
+      item.name, item.name_en, item.name_zh, item.commercialGrade].filter(Boolean);
+    const tokens = familyTokens(identity.join(" "));
+    const matches = tokens.some(t => t === family ||
+      (family === "PA" && t.startsWith("PA")) || (family === "PE" && ["HDPE", "LDPE"].includes(t)));
+    const label = (prohibited ? "Exclude " : "Require ") + family;
+    const unconfirmed = !tokens.length || (!prohibited && tokens.length > 1);
+    const fails = prohibited ? matches : !matches;
+    return {
+      requirement: label, detectedConstraint: label,
+      materialValue: tokens.join(" / ") || null, evidenceSource: null, critical: true, propertyKey: "material_family",
+      status: unconfirmed ? "unverifiable" : fails ? "not_satisfied" : "satisfied",
+      explanation: unconfirmed ? "Confirm the material family before selection." : prohibited
+        ? matches ? "This family is explicitly excluded." : "The identified family is outside the exclusion."
+        : matches ? "The requested material family is confirmed." : "The required material family does not match."
+    };
+  }
 
   function evaluateEvidenceRecommendation(item, parsedRequirement) {
-    const requirementResults = parsedRequirement.criteria.map((criterion) =>
-      evaluateRequirementEvidence(item, criterion, parsedRequirement)
-    );
-    (parsedRequirement.certificationRequirements || []).forEach((requirement) => {
-      requirementResults.push(evaluateCertificationEvidence(item, requirement));
-    });
-    parsedRequirement.unsupportedConstraints.forEach((constraint) => {
-      requirementResults.push({
-        requirement: constraint.label,
-        detectedConstraint: constraint.label,
-        materialValue: null,
-        status: "unverifiable",
-        evidenceSource: null,
-        explanation: "The local evidence model does not contain verified data for this constraint.",
-        critical: true,
-        propertyKey: null
-      });
-    });
-
-    const hardFailure = requirementResults.some((result) =>
-      result.critical && result.status === "not_satisfied"
-    );
-    const hardEvidenceGap = requirementResults.some((result) =>
-      result.critical && ["unknown", "unverifiable"].includes(result.status)
-    );
+    const requirementResults = [
+      ...parsedRequirement.criteria.map(criterion => evaluateRequirementEvidence(item, criterion, parsedRequirement)),
+      ...parsedRequirement.certificationRequirements.map(requirement => evaluateCertificationEvidence(item, requirement)),
+      ...parsedRequirement.exclusions.map(family => familyRequirement(item, family, true)),
+      ...parsedRequirement.requiredFamilies.map(family => familyRequirement(item, family, false)),
+      ...parsedRequirement.unsupportedConstraints.map(constraint => ({
+        requirement: constraint.label, detectedConstraint: constraint.label, materialValue: null, status: "unverifiable",
+        evidenceSource: null, critical: true, propertyKey: null,
+        explanation: "Confirm the scope or supply verified evidence before selection."
+      }))
+    ];
     const confidence = item.data_quality?.confidence_level || item.data_quality?.level || "quarantined";
     const quarantined = confidence === "quarantined" || item.data_quality?.verification_status === "quarantined";
     const score = calculateEvidenceScore(requirementResults, confidence);
-    const reasons = requirementResults
-      .filter((result) => result.status === "satisfied")
-      .map((result) => `${result.requirement}: ${result.explanation}`)
-      .slice(0, 3);
-    const warnings = requirementResults
-      .filter((result) => result.status !== "satisfied")
-      .map((result) => `${result.requirement}: ${result.status} - ${result.explanation}`)
-      .slice(0, 5);
-
+    const reasons = requirementResults.filter(r => r.status === "satisfied")
+      .map(r => r.requirement + ": " + r.explanation).slice(0, 3);
+    const warnings = requirementResults.filter(r => r.status !== "satisfied")
+      .map(r => r.requirement + ": " + r.status + " - " + r.explanation).slice(0, 5);
     let bucket = "potential";
-    if (quarantined || hardFailure) {
+    if (quarantined || requirementResults.some(r => r.status === "not_satisfied")) {
       bucket = "rejected";
-    } else if (
-      ["high", "medium"].includes(confidence) &&
-      !hardEvidenceGap &&
-      requirementResults.every((result) => result.status === "satisfied")
-    ) {
+    } else if (["high", "medium"].includes(confidence) &&
+      item.data_quality?.recommendation_eligible !== false && !item.data_quality?.reference_only &&
+      (parsedRequirement.criteria.length || parsedRequirement.certificationRequirements.length) &&
+      requirementResults.every(r => r.status === "satisfied")) {
       bucket = "verified";
     }
-
     return {
-      material: item,
-      score,
-      evidenceScore: score,
-      confidenceLevel: confidence,
+      material: item, score, evidenceScore: score, confidenceLevel: confidence,
       verificationStatus: item.data_quality?.verification_status || "unverified",
-      referenceOnly: confidence === "low",
-      bucket,
-      reasons,
-      warnings,
-      requirementResults,
-      matchedCriteria: parsedRequirement.requirements
+      referenceOnly: confidence === "low" || !!item.data_quality?.reference_only,
+      bucket, reasons, warnings, requirementResults, matchedCriteria: parsedRequirement.requirements
     };
   }
 
-  function evaluateRequirementEvidence(item, criterion, parsedRequirement) {
-    const propertyKey = criterionPropertyMap[criterion.id] || null;
-    const selection = bestEvidenceClaim(
-      item,
-      propertyKey,
-      parsedRequirement.evidenceContext?.propertyKey === propertyKey
-        ? parsedRequirement.evidenceContext
-        : {}
-    );
-    const claim = selection.claim;
-    const critical = isCriticalCriterion(criterion.id, parsedRequirement);
-    const numericConstraint = numericConstraintFor(criterion.id, parsedRequirement.hardConstraints);
+  function standardKey(text) {
+    // Whitespace is insignificant, but a part number or edition is not.
+    return String(text || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+  }
+
+  function conditionKey(text) {
+    return String(text || "").normalize("NFKC").toLowerCase()
+      .replace(/(-?\d+(?:\.\d+)?)\s*(?:°\s*|deg\s*)?c\b/g, "$1c")
+      .replace(/(\d)\s+(mpa|mm|h|%)\b/g, "$1$2")
+      .replace(/[,;，；]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  function matchingCondition(claim, bound) {
+    if (!bound) return true;
+    if (bound.testStandard && standardKey(bound.testStandard) !== standardKey(claim.testStandard)) return false;
+    const actual = conditionKey(claim.testCondition);
+    if (bound.loadMpa != null) {
+      const loads = Array.from(actual.matchAll(/(\d+(?:\.\d+)?)mpa\b/g), m => Number(m[1]));
+      if (loads.length !== 1 || loads[0] !== bound.loadMpa) return false;
+    }
+    if (bound.testCondition) {
+      const requested = conditionKey(bound.testCondition);
+      if (!requested || !(" " + actual + " ").includes(" " + requested + " ")) return false;
+    }
+    return true;
+  }
+
+  function compareMeasurement(claim, bound) {
+    const actual = convertEngineeringValue(claim.value, claim.unit, bound.unit);
+    const kind = claim.valueType;
+    if (!Number.isFinite(actual) || !Number.isFinite(bound.value)) {
+      return { status: "unverifiable", explanation: "Check the value, unit and physical dimension." };
+    }
+    const detail = { comparisonValue: actual, comparisonUnit: bound.unit, valueType: kind };
+    if (!["typical", "minimum", "maximum"].includes(kind) ||
+        (bound.guaranteed && kind === "typical") ||
+        (kind === "minimum" && ![">", ">="].includes(bound.op)) ||
+        (kind === "maximum" && !["<", "<="].includes(bound.op))) {
+      return { ...detail, status: "unverifiable", explanation: "The value type cannot prove the requested bound." };
+    }
+    const comparisons = {
+      ">": actual > bound.value, ">=": actual >= bound.value, "=": actual === bound.value,
+      "<": actual < bound.value, "<=": actual <= bound.value,
+      range: actual >= bound.value && actual <= bound.upper
+    };
+    const pass = comparisons[bound.op];
+    if (typeof pass !== "boolean") return { status: "unverifiable", explanation: "Confirm the comparison operator." };
+    return { ...detail, status: pass ? "satisfied" : "not_satisfied",
+      explanation: kind + " " + actual + " " + bound.unit + (pass ? " meets " : " does not meet ") + describeNumeric(bound) + "." };
+  }
+
+  function evaluateRequirementEvidence(item, criterion, parsed) {
+    const { id, label, propertyKey, bound } = criterion;
     const base = {
-      requirement: criterion.label,
-      detectedConstraint: numericConstraint !== null
-        ? `${criterion.label} >= ${numericConstraint}${["heat", "hdt"].includes(criterion.id) ? " degC" : " MPa"}`
-        : criterion.label,
-      materialValue: formatClaimValue(claim),
-      evidenceSource: evidenceSourceFor(claim),
-      critical,
-      propertyKey
+      requirement: label, detectedConstraint: bound ? label + " " + describeNumeric(bound) : label,
+      materialValue: null, evidenceSource: null, critical: true, propertyKey, bound
     };
-
-    if (selection.status === "unverifiable") {
-      return {
-        ...base,
-        status: "unverifiable",
-        explanation: selection.explanation
-      };
+    const gap = (explanation, status = "unverifiable") => ({ ...base, status, explanation });
+    if (bound?.issue) return gap(bound.issue);
+    if (!bound && ["heat", "hdt", "strength", "lightweight", "impact", "waterproof"].includes(id)) {
+      return gap("The requirement has no explicit threshold. Specify a measurable limit and test conditions.");
     }
-
-    if (!propertyKey || !claim || claim.value === null || claim.value === undefined || claim.value === "") {
-      return {
-        ...base,
-        status: "unknown",
-        explanation: "Property data unavailable."
-      };
+    const claims = item.evidence?.properties?.[propertyKey];
+    if (!Array.isArray(claims) || !claims.length) return gap("Property data unavailable.", "unknown");
+    const applicable = claims.filter(c => c && (!c.propertyKey || c.propertyKey === propertyKey) &&
+      matchingCondition(c, bound)).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    if (!applicable.length) return gap("No evidence matches the requested standard, load and test conditions.");
+    base.evidenceSources = applicable.map(evidenceSourceFor).filter(Boolean);
+    base.materialValue = applicable.map(formatClaimValue).filter(Boolean).join(" / ") || null;
+    base.evidenceDetails = applicable.map(c => ({
+      value: formatClaimValue(c), standard: c.testStandard, condition: c.testCondition,
+      valueType: c.valueType, source: evidenceSourceFor(c)
+    }));
+    if (applicable.length === 1) base.evidenceSource = evidenceSourceFor(applicable[0]);
+    if (applicable.some(c => c.conflictStatus && c.conflictStatus !== "none")) return gap("Source evidence is marked conflicting.");
+    if (applicable.some(c => c.value == null || String(c.value).trim() === "")) return gap("Property data unavailable.", "unknown");
+    const incomplete = applicable.find(c => !claimIsVerifiable(c, propertyKey) ||
+      ["low", "quarantined"].includes(c.confidenceLevel) || (bound && !(standardKey(c.testStandard) && conditionKey(c.testCondition))));
+    if (incomplete) return gap(evidenceGapExplanation(incomplete, propertyKey));
+    // A requested standard alone cannot select among different temperatures,
+    // specimens or states. Normalise units before comparing like-for-like data.
+    const contexts = new Set(applicable.map(c => JSON.stringify([
+      standardKey(c.testStandard), conditionKey(c.testCondition), conditionKey(c.specimen),
+      conditionKey(c.state), conditionKey(c.valueType)
+    ])));
+    if (contexts.size > 1) return gap("Specify the test standard, temperature, specimen, state and value type.");
+    const decisions = applicable.map(c => bound ? compareMeasurement(c, bound) :
+      evaluateQualitativeClaim(id, c, { query: parsed.required }));
+    if (decisions.some(d => d.status !== decisions[0].status)) {
+      return gap("Conflicting evidence for this condition. Review all listed values and sources.");
     }
-
-    if (!claimIsVerifiable(claim, propertyKey)) {
-      return {
-        ...base,
-        status: "unverifiable",
-        explanation: evidenceGapExplanation(claim, propertyKey)
-      };
+    if (decisions.length > 1 && decisions[0].status !== "unverifiable") {
+      return { ...base, status: decisions[0].status, explanation: [...new Set(decisions.map(d => d.explanation))].join(" ") };
     }
-
-    if (numericConstraint !== null) {
-      const value = finiteNumber(claim.value);
-      if (value === null) {
-        return {
-          ...base,
-          status: "unknown",
-          explanation: "The material value is not numeric."
-        };
-      }
-      return value >= numericConstraint
-        ? {
-            ...base,
-            status: "satisfied",
-            explanation: `${value} ${claim.unit || ""} meets the required minimum of ${numericConstraint}.`.trim()
-          }
-        : {
-            ...base,
-            status: "not_satisfied",
-            explanation: `${value} ${claim.unit || ""} is below the required minimum of ${numericConstraint}.`.trim()
-          };
-    }
-
-    const qualitative = evaluateQualitativeClaim(criterion.id, claim);
-    return { ...base, ...qualitative };
-  }
-
-  function evaluateQualitativeClaim(criterionId, claim) {
-    const text = String(claim.value || "").toLowerCase();
-    if (criterionId === "transparent") {
-      if (/transparent|clear|optical/.test(text)) return { status: "satisfied", explanation: "Verified property evidence indicates transparency." };
-      if (/opaque|not transparent/.test(text)) return { status: "not_satisfied", explanation: "Verified property evidence indicates an opaque material." };
-    }
-    if (criterionId === "chemical") {
-      if (/excellent|good|resistant/.test(text)) return { status: "satisfied", explanation: "Verified evidence indicates chemical resistance." };
-      if (/poor|limited|not resistant/.test(text)) return { status: "not_satisfied", explanation: "Verified evidence indicates limited chemical resistance." };
-    }
-    if (criterionId === "flexible" || criterionId === "sealing") {
-      if (/flexible|elastomer|rubber/.test(text)) return { status: "satisfied", explanation: "Verified evidence indicates flexible behavior." };
-      if (/rigid|brittle/.test(text)) return { status: "not_satisfied", explanation: "Verified evidence indicates rigid behavior." };
-    }
-    if (criterionId === "flame") {
-      if (/v-0|v0|v-1|v1|flame retardant|self extinguish/.test(text)) return { status: "satisfied", explanation: "Verified evidence indicates a flame-rated grade." };
-      if (/not rated|combustible/.test(text)) return { status: "not_satisfied", explanation: "Verified evidence does not support the requested flame performance." };
-    }
-    if (criterionId === "electrical" && finiteNumber(claim.value) !== null) {
-      return { status: "satisfied", explanation: "Verified dielectric property evidence is available." };
-    }
-    return {
-      status: "unverifiable",
-      explanation: "The requirement has no explicit threshold or decisive verified property value."
-    };
-  }
-
-  function bestEvidenceClaim(item, propertyKey, evidenceContext = {}) {
-    if (!propertyKey) return { claim: null, status: "unknown" };
-    const claims = item.evidence?.properties?.[propertyKey] || [];
-    if (!claims.length) return { claim: null, status: "unknown" };
-    const requestedStandard = normalizeContext(evidenceContext?.testStandard);
-    const requestedCondition = normalizeContext(evidenceContext?.testCondition);
-    let applicable = [...claims];
-    if (requestedStandard) {
-      applicable = applicable.filter((claim) =>
-        normalizeContext(claim.testStandard) === requestedStandard
-      );
-    }
-    if (requestedCondition) {
-      applicable = applicable.filter((claim) => {
-        const claimCondition = normalizeContext(claim.testCondition);
-        return claimCondition &&
-          (claimCondition.includes(requestedCondition) ||
-            requestedCondition.includes(claimCondition));
-      });
-    }
-    if (!applicable.length && (requestedStandard || requestedCondition)) {
-      return {
-        claim: null,
-        status: "unverifiable",
-        explanation: "No property evidence matches the requested test standard and condition."
-      };
-    }
-
-    const completeContexts = new Set(
-      applicable
-        .filter((claim) => claim.testStandard && claim.testCondition)
-        .map((claim) => [
-          normalizeContext(claim.testStandard),
-          normalizeContext(claim.testCondition),
-          normalizeContext(claim.unit),
-          normalizeContext(claim.valueType)
-        ].join("|"))
-    );
-    if (!requestedStandard && !requestedCondition && completeContexts.size > 1) {
-      return {
-        claim: null,
-        status: "unverifiable",
-        explanation: "Multiple test conditions are available and the requested condition is not specific enough."
-      };
-    }
-    if (applicable.some((claim) => claim.conflictStatus === "conflicting")) {
-      return {
-        claim: null,
-        status: "unverifiable",
-        explanation: "Conflicting property evidence exists under the same stated test context."
-      };
-    }
-    const claim = applicable.sort((left, right) =>
-      claimRank(right) - claimRank(left)
-    )[0] || null;
-    return { claim, status: claim ? "selected" : "unknown" };
-  }
-
-  function normalizeContext(value) {
-    return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
-  }
-
-  function claimRank(claim) {
-    const confidenceRank = { high: 4, medium: 3, low: 2, quarantined: 0 };
-    const verificationRank = { verified: 4, partially_verified: 3, unverified: 1, quarantined: 0 };
-    return (confidenceRank[claim.confidenceLevel] || 0) * 10 +
-      (verificationRank[claim.verificationStatus] || 0) +
-      (claim.source?.sourceUrl ? 1 : 0);
+    return { ...base, ...decisions[0] };
   }
 
   function claimIsVerifiable(claim, propertyKey) {
@@ -875,20 +859,6 @@
     return `${claim.value}${claim.unit ? ` ${claim.unit}` : ""}`;
   }
 
-  function isCriticalCriterion(criterionId, parsedRequirement) {
-    if (["heat", "strength"].includes(criterionId) && numericConstraintFor(criterionId, parsedRequirement.hardConstraints) !== null) return true;
-    return (parsedRequirement.sources || []).some((source) =>
-      source.id === criterionId &&
-      (source.source === "keyword" || String(source.source || "").startsWith("numeric"))
-    );
-  }
-
-  function numericConstraintFor(criterionId, hardConstraints) {
-    if (criterionId === "heat") return hardConstraints.minimumTemperatureC;
-    if (criterionId === "hdt") return hardConstraints.minimumHdtC;
-    if (criterionId === "strength") return hardConstraints.minimumTensileMpa;
-    return null;
-  }
 
   function calculateEvidenceScore(results, confidence) {
     if (!results.length || confidence === "quarantined") return 0;
@@ -928,7 +898,7 @@
           return {
             provider: this.id,
             query: "",
-            criteria: [],
+            criteria: parsedRequirement.requirements,
             parsedRequirement,
             recommendations: [],
             groups: emptyGroups,
@@ -944,7 +914,7 @@
           return {
             provider: this.id,
             query: trimmed,
-            criteria: [],
+            criteria: parsedRequirement.requirements,
             parsedRequirement,
             recommendations: [],
             groups: emptyGroups,
@@ -955,13 +925,14 @@
 
         const evaluated = gradeMaterials
           .map((item) => evaluateEvidenceRecommendation(item, parsedRequirement))
-          .sort((left, right) => right.score - left.score || left.material.name.localeCompare(right.material.name));
+          .sort((left, right) => right.score - left.score || String(left.material.name).localeCompare(String(right.material.name)) || String(left.material.id).localeCompare(String(right.material.id)));
         const groups = {
           verifiedMatches: evaluated.filter((entry) => entry.bucket === "verified").slice(0, limit),
           potentialMatches: evaluated.filter((entry) => entry.bucket === "potential").slice(0, limit),
           rejectedMaterials: evaluated.filter((entry) => entry.bucket === "rejected").slice(0, limit)
         };
         const recommendations = [...groups.verifiedMatches, ...groups.potentialMatches];
+        const verifiedTotal = evaluated.filter(entry => entry.bucket === "verified").length;
 
         return {
           provider: this.id,
@@ -970,6 +941,12 @@
           parsedRequirement,
           recommendations,
           groups,
+          verifiedTotal,
+          totals: {
+            verified: verifiedTotal,
+            potential: evaluated.filter(entry => entry.bucket === "potential").length,
+            rejected: evaluated.filter(entry => entry.bucket === "rejected").length
+          },
           // AI eligibility follows the full result, even beyond the five visible cards.
           rejectedMaterialIds: evaluated.filter((entry) => entry.bucket === "rejected").map((entry) => entry.material.id),
           status: groups.verifiedMatches.length
@@ -1012,215 +989,11 @@
     createOpenAIRecommendationProviderPlaceholder,
     createRecommendationService,
     parseRequirement,
+    describeNumeric,
     scoreMaterial,
     extractCriteria,
     evaluateEvidenceRecommendation
   };
 
-  function extractCertificationRequirements(query) {
-    const text = String(query || "");
-    return certificationRequirementDefinitions
-      .filter((definition) => definition.pattern.test(text))
-      .map(({ code, label }) => ({ code, label }));
-  }
 
-  function extractRequestedEvidenceContext(query) {
-    const text = String(query || "");
-    const standard = text.match(
-      /\b(?:ASTM|ISO|IEC|DIN|GB\/T|UL|SAE|JIS|EN)\s+[A-Z0-9][A-Z0-9./:+-]*/i
-    );
-    const condition = text.match(
-      /(?:test condition|测试条件)\s*[:：]\s*([^,;，。]+)/i
-    );
-    const propertyKey = /tensile strength|拉伸强度|抗拉强度/i.test(text)
-      ? "tensile_strength"
-      : /\bhdt\b|heat (?:deflection|distortion) temperature|热变形温度/i.test(text)
-        ? "hdt"
-        : /\bdensity\b|密度/i.test(text)
-          ? "density"
-          : /continuous (?:use|service) temperature|连续使用温度|长期使用温度/i.test(text)
-            ? "continuous_use_temperature"
-            : null;
-    return {
-      testStandard: standard ? standard[0].trim() : null,
-      testCondition: condition ? condition[1].trim() : null,
-      propertyKey
-    };
-  }
-
-  function evaluateCertificationEvidence(item, requirement) {
-    const expected = normalizeCertificationName(requirement.code);
-    const certifications = (item.evidence?.certifications || [])
-      .filter((certification) => {
-        const actual = normalizeCertificationName(certification.certificationName);
-        return Boolean(actual) &&
-          (actual === expected || actual.includes(expected) || expected.includes(actual));
-      })
-      .sort((left, right) => claimRank(right) - claimRank(left));
-    const certification = certifications[0] || null;
-    const source = certification?.source || certification || {};
-    const base = {
-      requirement: requirement.label,
-      detectedConstraint: `${requirement.label} certification`,
-      materialValue: certification
-        ? [
-            certification.certificationName,
-            certification.certificationStatus,
-            certification.scope
-          ].filter(Boolean).join(" — ")
-        : null,
-      evidenceSource: certification ? evidenceSourceFor({ source }) : null,
-      critical: true,
-      propertyKey: null
-    };
-    if (!certification) {
-      return {
-        ...base,
-        status: "unknown",
-        explanation: "Independent certification evidence is unavailable."
-      };
-    }
-
-    const status = String(certification.certificationStatus || "").toLowerCase();
-    if (/not compliant|not certified|expired|withdrawn|failed|rejected/.test(status)) {
-      return {
-        ...base,
-        status: "not_satisfied",
-        explanation: "Independent certification evidence explicitly indicates the requirement is not met."
-      };
-    }
-    const positiveStatus = /certified|compliant|approved|listed|meets|passed/.test(status);
-    const independentlyVerified =
-      certification.verificationStatus === "verified" &&
-      ["high", "medium"].includes(certification.confidenceLevel) &&
-      ["manufacturer", "official_datasheet"].includes(source.sourceType) &&
-      Boolean(source.sourceTitle) &&
-      /^https?:\/\/\S+$/i.test(String(source.sourceUrl || ""));
-    if (!positiveStatus || !independentlyVerified) {
-      return {
-        ...base,
-        status: "unverifiable",
-        explanation: "A certification claim exists, but independent verified certification evidence is incomplete."
-      };
-    }
-    return {
-      ...base,
-      status: "satisfied",
-      explanation: "Independent verified certification evidence supports this requirement."
-    };
-  }
-
-  function normalizeCertificationName(value) {
-    return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  }
-
-  function extractHardConstraints(query) {
-    const text = String(query || "");
-    const constraintText = text.replace(
-      /(?:test condition|测试条件)\s*[:：]\s*[^,;，。]+/gi,
-      ""
-    );
-    const hdtMatch =
-      constraintText.match(/(?:\bhdt\b|heat (?:deflection|distortion) temperature|热变形温度)[^\d-]{0,16}(-?\d+(?:\.\d+)?)\s*(?:°\s*c|℃|deg(?:rees?)?\s*c|度)?/i);
-    const continuousMatch =
-      constraintText.match(/(?:continuous use temperature|continuous service temperature|长期使用温度|连续使用温度)[^\d-]{0,16}(-?\d+(?:\.\d+)?)\s*(?:°\s*c|℃|deg(?:rees?)?\s*c|度)?/i);
-    const genericCelsiusMatch =
-      constraintText.match(/(-?\d+(?:\.\d+)?)\s*(?:°\s*c|℃|deg(?:rees?)?\s*c)\b/i) ||
-      constraintText.match(/(-?\d+(?:\.\d+)?)\s*度(?:\s*(?:高温|温度|长期|连续))?/);
-    const tensileMatch = constraintText.match(/(?:拉伸强度|抗拉强度|tensile strength)[^\d]{0,12}(\d+(?:\.\d+)?)\s*mpa/i)
-      || constraintText.match(/(\d+(?:\.\d+)?)\s*mpa/i);
-    const temperature = continuousMatch
-      ? Number(continuousMatch[1])
-      : hdtMatch
-        ? null
-        : genericCelsiusMatch
-          ? Number(genericCelsiusMatch[1])
-          : null;
-    const hdt = hdtMatch ? Number(hdtMatch[1]) : null;
-    const minimumTemperatureC = temperature !== null && temperature >= 0 ? temperature : null;
-    const minimumHdtC = hdt !== null && hdt >= 0 ? hdt : null;
-    const unsupportedLowTemperatureC = temperature !== null && temperature < 0 ? temperature : null;
-
-    return {
-      minimumTemperatureC,
-      minimumHdtC,
-      minimumTensileMpa: tensileMatch ? Number(tensileMatch[1]) : null,
-      unsupportedLowTemperatureC
-    };
-  }
-
-  function extractUnsupportedConstraints(query) {
-    const text = String(query || "");
-    const constraints = unsupportedConstraintDefinitions
-      .filter((definition) => definition.patterns.some((pattern) => pattern.test(text)))
-      .map(({ code, label, zh }) => ({ code, label, zh }));
-    const hardConstraints = extractHardConstraints(text);
-    if (hardConstraints.unsupportedLowTemperatureC !== null) {
-      constraints.push({
-        code: "low_temperature",
-        label: `minimum low-temperature service (${hardConstraints.unsupportedLowTemperatureC} deg C)`,
-        zh: `最低低温使用要求（${hardConstraints.unsupportedLowTemperatureC}°C）`
-      });
-    }
-    return constraints;
-  }
-
-  function evaluateHardConstraints(item, parsedRequirement) {
-    const failures = [];
-    const constraints = parsedRequirement.hardConstraints || {};
-    const maxTemperature = finiteNumber(item.maxTemp ?? item.max_temperature ?? item.continuous_use_temperature);
-    const tensile = finiteNumber(item.tensile ?? item.tensile_strength);
-
-    if (constraints.minimumTemperatureC !== null) {
-      if (maxTemperature === null) {
-        failures.push("continuous use temperature is missing");
-      } else if (maxTemperature < constraints.minimumTemperatureC) {
-        failures.push(`continuous use temperature ${maxTemperature} deg C is below required ${constraints.minimumTemperatureC} deg C`);
-      }
-    }
-    if (constraints.minimumTensileMpa !== null) {
-      if (tensile === null) {
-        failures.push("tensile strength is missing");
-      } else if (tensile < constraints.minimumTensileMpa) {
-        failures.push(`tensile strength ${tensile} MPa is below required ${constraints.minimumTensileMpa} MPa`);
-      }
-    }
-
-    const criterionIds = new Set(parsedRequirement.criteria.map((criterion) => criterion.id));
-    const directlyRequestedCriteria = new Set(
-      (parsedRequirement.sources || [])
-        .filter((source) => source.source === "keyword" || String(source.source || "").startsWith("numeric"))
-        .map((source) => source.id)
-    );
-    parsedRequirement.criteria.forEach((criterion) => {
-      if (!directlyRequestedCriteria.has(criterion.id)) return;
-      const fit = clamp(criterion.evaluate(item));
-      if (fit < 0.5) {
-        failures.push(`${criterion.label} does not meet the minimum directly requested fit`);
-      }
-    });
-
-    if (criterionIds.has("sealing") || criterionIds.has("flexible")) {
-      const text = materialText(item);
-      const category = String(item.category || "").toLowerCase();
-      const elongation = finiteNumber(item.elongation);
-      const sealingFit =
-        category.includes("elastomer") ||
-        category.includes("sealant") ||
-        text.includes("gasket") ||
-        text.includes("o-ring") ||
-        text.includes("sealing") ||
-        text.includes("seal ") ||
-        (elongation !== null && elongation >= 50);
-      if (!sealingFit) failures.push("material does not meet the minimum flexible/sealing form check");
-    }
-
-    return failures;
-  }
-
-  function finiteNumber(value) {
-    if (value === null || value === undefined || value === "") return null;
-    const number = Number(value);
-    return Number.isFinite(number) ? number : null;
-  }
 })();

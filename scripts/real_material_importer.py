@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import re
 import sqlite3
 import unicodedata
@@ -48,23 +49,37 @@ VALID_UNITS = {
     "J/m",
     "1",
 }
-PROPERTY_KEYS = {
-    "density",
-    "tensile_strength",
-    "flexural_strength",
-    "impact_strength",
-    "elongation",
-    "glass_transition_temperature",
-    "melting_temperature",
-    "hdt",
-    "continuous_use_temperature",
-    "thermal_conductivity",
-    "dielectric_constant",
-    "water_absorption",
+NUMERIC_UNITS = {
+    "density": {"g/cm3", "kg/m3"},
+    "tensile_strength": {"MPa", "GPa"},
+    "flexural_strength": {"MPa", "GPa"},
+    # A line-based result cannot be converted to an area without the specimen.
+    "impact_strength": {"kJ/m2", "J/m"},
+    "elongation": {"%"},
+    "glass_transition_temperature": {"degC", "K"},
+    "melting_temperature": {"degC", "K"},
+    "hdt": {"degC", "K"},
+    "continuous_use_temperature": {"degC", "K"},
+    "thermal_conductivity": {"W/mK"},
+    "dielectric_constant": {"1"},
+    "water_absorption": {"%"},
+}
+TEXT_PROPERTIES = {
     "flame_rating",
     "chemical_resistance",
     "transparency",
     "flexibility",
+    "waterproof_sealing",
+    "electrical_insulation",
+    "electrical_conductivity",
+}
+PROPERTY_KEYS = set(NUMERIC_UNITS) | TEXT_PROPERTIES
+IMPORT_ALIASES = {
+    "℃": ("degC", None),
+    "°C": ("degC", None),
+    "°F": ("degC", lambda value: (value - 32) * 5 / 9),
+    "兆帕": ("MPa", None),
+    "psi": ("MPa", lambda value: value * 0.006894757293168),
 }
 TEST_STANDARD_PATTERN = re.compile(
     r"^(ASTM|ISO|IEC|DIN|GB/T|UL|SAE|JIS|EN)"
@@ -244,6 +259,31 @@ def normalize_source(raw, identity):
     }
 
 
+def finite_value(value):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def normalize_measurement_value(measurement):
+    value = measurement.get("value")
+    unit = clean_text(measurement.get("unit"))
+    if unit not in IMPORT_ALIASES:
+        return {"value": value, "unit": unit}
+    target, convert = IMPORT_ALIASES[unit]
+    original = {"originalValue": value, "originalUnit": unit}
+    number = finite_value(value)
+    if convert and number is not None:
+        value = convert(number)
+        if value.is_integer():
+            value = int(value)
+    return {"value": value, "unit": target, "_original": original}
+
+
 def normalize_record(raw, index):
     identity = {
         "manufacturer": clean_text(raw.get("manufacturer")),
@@ -271,8 +311,7 @@ def normalize_record(raw, index):
             measurements.append(
                 {
                     "propertyKey": property_key,
-                    "value": measurement.get("value"),
-                    "unit": clean_text(measurement.get("unit")),
+                    **normalize_measurement_value(measurement),
                     "testStandard": clean_text(
                         measurement.get("testStandard")
                     ),
@@ -505,11 +544,21 @@ def validate_record(record, allow_test_fixtures=False):
                     f"{measurement_path}.value",
                 )
             )
-        if not measurement["unit"] or measurement["unit"] not in VALID_UNITS:
+        unit = measurement["unit"]
+        allowed = NUMERIC_UNITS.get(property_key, {"1"})
+        if not unit or unit not in VALID_UNITS:
             errors.append(
                 issue(
                     "unit_invalid",
                     f"Unsupported or missing unit: {measurement['unit']}.",
+                    f"{measurement_path}.unit",
+                )
+            )
+        elif property_key in PROPERTY_KEYS and unit not in allowed:
+            errors.append(
+                issue(
+                    "unit_dimension_mismatch",
+                    f"{unit} is not a supported unit for {property_key}.",
                     f"{measurement_path}.unit",
                 )
             )
@@ -605,10 +654,38 @@ def validate_record(record, allow_test_fixtures=False):
                     measurement_path,
                 )
             )
-        try:
-            numeric = float(measurement["value"])
-        except (TypeError, ValueError):
-            numeric = None
+        numeric = finite_value(measurement["value"])
+        if property_key in NUMERIC_UNITS and numeric is None:
+            errors.append(issue(
+                "property_value_invalid",
+                "Expected a finite numeric measurement.",
+                f"{measurement_path}.value",
+            ))
+        if property_key in TEXT_PROPERTIES and (
+            not isinstance(measurement["value"], str)
+            or not measurement["value"].strip()
+            or numeric is not None
+        ):
+            errors.append(issue(
+                "property_value_invalid",
+                "Expected an explicit qualitative claim.",
+                f"{measurement_path}.value",
+            ))
+        # Family limits use g/cm3, MPa and degC. Preserve the original K, GPa
+        # and kg/m3 in storage and their existing evidence fingerprints.
+        if numeric is not None:
+            if unit == "K":
+                numeric -= 273.15
+            elif unit == "GPa":
+                numeric *= 1000
+            elif unit == "kg/m3":
+                numeric /= 1000
+            if not math.isfinite(numeric) or (unit in {"K", "degC"} and numeric < -273.15):
+                errors.append(issue(
+                    "property_value_invalid",
+                    "The converted measurement is outside its physical or numeric domain.",
+                    f"{measurement_path}.value",
+                ))
         family = (record["materialFamily"] or "").upper().replace(" ", "")
         plausible = FAMILY_RANGES.get(family, {}).get(property_key)
         if numeric is not None and plausible and not (
@@ -808,6 +885,7 @@ def plan_import(
     warnings = []
     seen_identities = set()
     actions = []
+    conversions = []
     entity_counts = CounterLike()
     for record in records:
         error_count_before_record = len(errors)
@@ -857,10 +935,23 @@ def plan_import(
                 new_entities += 1
                 entity_counts["identityEvidence"] += 1
         for measurement in record["measurements"]:
+            fingerprint = property_evidence_fingerprint(material_id, measurement)
+            if "_original" in measurement:
+                # The property table has no notes column. The persisted import
+                # report ties the source reading to the normalized evidence row.
+                conversions.append({
+                    **measurement["_original"],
+                    "propertyKey": measurement["propertyKey"],
+                    "value": measurement["value"],
+                    "unit": measurement["unit"],
+                    "path": measurement["_path"],
+                    "sourceFingerprint": source_fingerprint(measurement["source"]),
+                    "evidenceFingerprint": fingerprint,
+                })
             if not fingerprint_exists(
                 connection,
                 "material_property_evidence",
-                property_evidence_fingerprint(material_id, measurement),
+                fingerprint,
             ):
                 new_entities += 1
                 entity_counts["propertyEvidence"] += 1
@@ -905,6 +996,7 @@ def plan_import(
         "counts": counts,
         "entityCounts": dict(entity_counts),
         "actions": actions,
+        **({"unitConversions": conversions} if conversions else {}),
         "errors": errors,
         "warnings": warnings,
     }
@@ -1717,6 +1809,13 @@ def rollback_import(database_path, batch_id, operator=None):
             "deleted": dict(deleted),
             "retainedBecauseSharedOrPreexisting": dict(retained),
         }
+        # Missing or non-JSON legacy metadata must not prevent a rollback.
+        try:
+            prior_report = json.loads(batch["report_json"] or "{}")
+        except (TypeError, ValueError):
+            prior_report = {}
+        if isinstance(prior_report, dict) and prior_report.get("unitConversions"):
+            report["unitConversions"] = prior_report["unitConversions"]
         connection.execute(
             """
             UPDATE import_batches

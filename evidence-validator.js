@@ -5,7 +5,9 @@ const {
   CONFIDENCE_LEVELS,
   VALUE_TYPES,
   VALID_UNITS,
-  finiteNumber
+  PROPERTY_UNITS,
+  numericEvidenceKey,
+  comparisonReading
 } = require("./evidence-model");
 
 // These are deliberately broad anomaly gates, not substitute datasheet values.
@@ -114,14 +116,21 @@ function validatePropertyClaim(claim, materialFamily, path, errors, warnings) {
   validateEnum(claim.verificationStatus, VERIFICATION_STATUSES, `${path}.verificationStatus`, errors);
   validateEnum(claim.confidenceLevel, CONFIDENCE_LEVELS, `${path}.confidenceLevel`, errors);
 
-  if (claim.unit && !VALID_UNITS.includes(claim.unit)) {
+  const propertyKey = path.split("[")[0];
+  const allowed = PROPERTY_UNITS[propertyKey];
+  if (claim.propertyKey && claim.propertyKey !== propertyKey) {
+    errors.push(problem("property_key_mismatch", "Evidence does not match its property.", path));
+  }
+  const hasValue = claim.value !== null && claim.value !== undefined && claim.value !== "";
+  const requiresUnit = Array.isArray(allowed) && !["dielectric_constant", "transparency", "flexibility", "chemical_resistance", "flame_rating"].includes(propertyKey);
+  if ((hasValue && requiresUnit && !claim.unit) || (claim.unit && (!VALID_UNITS.includes(claim.unit) ||
+    (Array.isArray(allowed) && !allowed.includes(claim.unit))))) {
     errors.push(problem("unit_invalid", `Unsupported unit: ${claim.unit}.`, path));
   }
   if (claim.testStandard && !TEST_STANDARD_PATTERN.test(claim.testStandard)) {
     errors.push(problem("test_standard_invalid", `Invalid test standard format: ${claim.testStandard}.`, path));
   }
 
-  const hasValue = claim.value !== null && claim.value !== undefined && claim.value !== "";
   if (hasValue && !claim.testStandard) {
     warnings.push(problem("test_standard_missing", "Test standard is unavailable.", path));
   }
@@ -131,8 +140,10 @@ function validatePropertyClaim(claim, materialFamily, path, errors, warnings) {
 
   validateSource(claim.source || {}, `${path}.source`, errors, warnings, hasValue);
 
-  const numeric = finiteNumber(claim.value);
-  const propertyKey = claim.propertyKey || path.split("[")[0];
+  const numeric = comparisonReading(propertyKey, claim);
+  if (hasValue && numericEvidenceKey(propertyKey) && numeric === null) {
+    errors.push(problem("property_value_invalid", "Expected a finite measurement with compatible units.", path));
+  }
   const range = familyRange(materialFamily, propertyKey);
   if (numeric !== null && range && (numeric < range[0] || numeric > range[1])) {
     errors.push(problem(

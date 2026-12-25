@@ -180,6 +180,156 @@ async function main() {
     assert.equal(await result.locator("[data-export-report]").count(), 1);
     assert.deepEqual(errors, []);
     console.log("F18 request failure, empty candidates, unmet requirements, missing evidence and success PASS");
+
+    // Phase B. Keep all responses on the synthetic origin, including catalog
+    // records that might otherwise leak back into alternatives in the report.
+    console.log("Offline Chromium version " + browser.version());
+    const claims = result.locator(".requirement-evidence-row");
+    const exportButton = result.locator("[data-export-report]");
+    const sample = envelope([50]).items[0].evidence.properties.tensile_strength[0];
+    function proof(propertyKey, value, unit = null, testCondition = "23 °C") {
+      return { ...sample, propertyKey, value, unit, testStandard: "Fixture", testCondition };
+    }
+    async function runFixture(data, trigger) {
+      candidates = data;
+      const before = count("recommendation-candidates");
+      await page.evaluate(() => state.recommendationCache.clear());
+      if (typeof trigger === "number") {
+        // Use the real translated examples, never a test replacement for the query.
+        await page.locator("[data-example]").nth(trigger).click();
+        await page.waitForFunction(() => !state.recommendationLoading);
+      } else {
+        await input.fill(trigger);
+        await submit();
+      }
+      assert.equal(count("recommendation-candidates"), before + 1);
+      assert.equal(await page.evaluate(() => state.recommendationResult?.query), await input.inputValue());
+      assert.deepEqual(errors, []);
+    }
+    const oil = "mineral oil; 23°C; 24 h";
+    const examples = [
+      [proof("flexibility", "flexible"), proof("continuous_use_temperature", 110, "degC")],
+      [proof("transparency", "transparent"), proof("impact_strength", 25, "kJ/m2")],
+      [proof("chemical_resistance", "resistant to mineral oil", null, oil),
+        proof("waterproof_sealing", "leak test passed in mineral oil", null, oil)]
+    ];
+    assert.equal(await page.locator("[data-example]").count(), examples.length);
+    for (const code of ["zh", "en"]) {
+      await language(code);
+      for (const [i, pair] of examples.entries()) {
+        // Drop one property at a time. A verified match requires both proofs.
+        for (const missing of [null, ...pair]) {
+          const data = envelope([null]);
+          data.items[0].evidence.properties = Object.fromEntries(
+            pair.filter(p => p !== missing).map(p => [p.propertyKey, [p]]));
+          await runFixture(data, i);
+          const label = code + " example " + (i + 1) + " missing " + (missing?.propertyKey || "none");
+          assert.equal(/[\u4e00-\u9fff]/.test(await input.inputValue()), code === "zh", label);
+          assert.equal(await result.locator(".recommendation-card.is-verified").count(), missing ? 0 : 1, label);
+          assert.equal(await exportButton.count(), missing ? 0 : 1, label);
+          const rows = await page.evaluate(() => state.recommendations[0]?.requirementResults || []);
+          for (const p of pair) {
+            const status = rows.find(row => row.propertyKey === p.propertyKey)?.status;
+            assert.ok(p === missing ? ["unknown", "unverifiable"].includes(status) : status === "satisfied",
+              label + " / " + p.propertyKey + " -> " + status);
+          }
+          assert.equal(await result.locator(".requirement-evidence-row.is-satisfied").count(), missing ? 1 : 2, label);
+          if (missing) {
+            assert.equal(await result.locator('[data-result-state="pending-evidence"]').count(), 1, label);
+          }
+        }
+      }
+    }
+    console.log("F08 bilingual examples PASS (6 complete, 12 missing one independent property)");
+
+    await language("zh");
+    await runFixture(envelope([70]), "拉伸强度不超过 50 MPa");
+    assert.match(await claims.innerText(), /≤\s*50\s*MPa/);
+    assert.doesNotMatch(await claims.innerText(), /≥\s*50\s*MPa/);
+    assert.equal(await result.locator(".recommendation-card.is-rejected").count(), 1);
+    assert.equal(await exportButton.count(), 0);
+    const thermal = envelope([null]);
+    thermal.items[0].evidence.properties = { hdt: [proof("hdt", 125, "degC", "1.8 MPa")] };
+    await runFixture(thermal, "HDT 1.8 MPa ≥ 150°C");
+    assert.equal(await claims.count(), 1);
+    assert.match(await claims.innerText(), /1\.8\s*MPa/);
+    assert.match(await claims.innerText(), /≥\s*150\s*°C/);
+    assert.doesNotMatch(await claims.innerText(), /拉伸|tensile/i);
+    assert.equal(await result.locator(".recommendation-card.is-rejected").count(), 1);
+    assert.equal(await exportButton.count(), 0);
+    for (const values of [[55, 45], [45, 55]]) {
+      const data = envelope([null]);
+      data.items[0].evidence.properties.tensile_strength = values.map(value => ({
+        ...sample, value, source: { ...sample.source, sourceTitle: "TEST " + value,
+          sourceUrl: "https://example.invalid/claim-" + value }
+      }));
+      await runFixture(data, query);
+      assert.equal(await result.locator(".recommendation-card.is-potential").count(), 1);
+      assert.equal(await exportButton.count(), 0);
+      assert.match(await claims.innerText(), /冲突|conflict/i);
+      for (const value of values) {
+        assert.match(await claims.innerText(), new RegExp(value + "\\s*MPa"));
+        const link = claims.locator('a[href="https://example.invalid/claim-' + value + '"]');
+        assert.equal(await link.isVisible(), true);
+        assert.match(await link.innerText(), new RegExp("TEST " + value));
+      }
+    }
+    console.log("F04/F06/F19 upper bound, HDT load, two-source conflict and export blocking PASS");
+
+    // The workbench occupies only part of a wide viewport. Check its actual
+    // available width, including the sources column and the action controls.
+    for (const width of [360, 768, 1024, 1366, 1600]) {
+      await page.setViewportSize({ width, height: 880 });
+      const geometry = await result.evaluate(node => {
+        const card = node.querySelector(".recommendation-card");
+        const bounds = card.getBoundingClientRect();
+        const actions = card.querySelector(".score-box").getBoundingClientRect();
+        const rows = [...card.querySelectorAll(".requirement-evidence-row")].map(e => e.getBoundingClientRect());
+        return {
+          within: rows.every(r => r.left >= bounds.left - 1 && r.right <= bounds.right + 1),
+          separate: rows.every(r => r.right <= actions.left + 1 || r.bottom <= actions.top + 1 || r.top >= actions.bottom - 1),
+          overflow: card.scrollWidth - card.clientWidth
+        };
+      });
+      assert.ok(geometry.within && geometry.separate && geometry.overflow <= 1, width + "px " + JSON.stringify(geometry));
+    }
+    await page.setViewportSize({ width: 1366, height: 850 });
+    console.log("F19 source columns and action controls remain separate at 360/768/1024/1366/1600px");
+    const mixed = envelope([70, 65, 60]);
+    for (const [i, family] of ["PC", "PP", "PA66"].entries()) {
+      Object.assign(mixed.items[i], {
+        id: "GRADE-" + i, name: "Synthetic grade " + i, abbr: family, family,
+        maxTemp: 100, density: 1.2, uses: ["fixture"], tags: ["fixture"]
+      });
+    }
+    // Keep the rejected PC grade in the current catalog and give it the same
+    // similarity features as both allowed records, so omission is meaningful.
+    Object.assign(catalog, { items: mixed.items, total: mixed.total });
+    await page.evaluate(() => loadPublicMaterialPage(1));
+    assert.equal(await page.evaluate(() => materials.some(item => item.id === "GRADE-0")), true);
+    for (const [code, prompt] of [
+      ["zh", "禁止使用 PC，拉伸强度不低于 50 MPa"],
+      ["en", "Exclude PC, tensile strength at least 50 MPa"]
+    ]) {
+      await language(code);
+      await runFixture(mixed, prompt);
+      assert.equal(await exportButton.count(), 1);
+      assert.equal(await result.locator('.is-rejected [data-detail-id="GRADE-0"]').count(), 1);
+      const output = await page.evaluate(() => ({
+        ids: state.recommendations.map(entry => entry.material.id).sort(),
+        alternatives: state.recommendations.map(entry => renderRankedAlternatives(entry.material)),
+        report: buildMaterialSelectionReportHtml()
+      }));
+      assert.deepEqual(output.ids, ["GRADE-1", "GRADE-2"]);
+      for (const html of [...output.alternatives, output.report]) {
+        assert.doesNotMatch(html, /GRADE-0|Synthetic grade 0/);
+        assert.match(html, /Synthetic grade [12]/);
+      }
+      assert.match(output.report, /Synthetic grade 1/);
+      assert.match(output.report, /Synthetic grade 2/);
+    }
+    assert.deepEqual(errors, []);
+    console.log("F07/F28 excluded material absent from recommendations, alternatives and reports PASS");
   } finally {
     await browser.close();
   }

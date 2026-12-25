@@ -1,5 +1,8 @@
 const {
   PROPERTY_DEFINITIONS,
+  comparisonReading,
+  numericEvidenceKey,
+  PROPERTY_UNITS,
   buildLegacyEvidence,
   finiteNumber
 } = require("./evidence-model");
@@ -185,12 +188,24 @@ function annotateMaterialQuality(material) {
 
 function physicalConflictIssues(material, evidence) {
   const issues = [];
+  for (const [key, claims] of Object.entries(evidence.properties || {})) {
+    // A missing unit withholds that measurement in the property and selection
+    // gates. A dimensionally incompatible value is an explicit contradiction.
+    if (numericEvidenceKey(key) && claims.some(claim => hasValue(claim.value) &&
+        ((hasValue(claim.unit) && comparisonReading(key, claim) === null) ||
+         (!hasValue(claim.unit) && finiteNumber(claim.value) === null) ||
+         (claim.propertyKey && claim.propertyKey !== key)))) {
+      issues.push(issue("invalid_measurement:" + key,
+        propertyLabel(key) + " has an invalid value or incompatible unit.",
+        propertyLabel(key) + " 含无效数值或单位不相容。"));
+    }
+  }
   const limits = CATEGORY_LIMITS[material.category];
   if (limits) {
     Object.entries(limits).forEach(([propertyKey, range]) => {
       if (!range) return;
-      const value = numericProperty(evidence, propertyKey);
-      if (value !== null && (value < range[0] || value > range[1])) {
+      const value = numericReadings(evidence, propertyKey).find(n => n < range[0] || n > range[1]);
+      if (value !== undefined) {
         issues.push(issue(
           `${propertyKey}_out_of_range`,
           `${propertyLabel(propertyKey)} (${value}) is outside the plausible range for ${material.category}.`,
@@ -200,13 +215,12 @@ function physicalConflictIssues(material, evidence) {
     });
   }
 
-  const continuous = numericProperty(evidence, "continuous_use_temperature");
-  const melting = numericProperty(evidence, "melting_temperature");
+  const continuous = numericReadings(evidence, "continuous_use_temperature");
+  const melting = numericReadings(evidence, "melting_temperature");
   if (
     ["Plastics", "Elastomers", "Foams"].includes(material.category) &&
-    continuous !== null &&
-    melting !== null &&
-    continuous > melting + 25
+    continuous.length && melting.length &&
+    continuous[continuous.length - 1] > melting[0] + 25
   ) {
     issues.push(issue(
       "temperature_inconsistency",
@@ -215,10 +229,10 @@ function physicalConflictIssues(material, evidence) {
     ));
   }
 
-  const flameClaim = firstClaim(evidence, "flame_rating");
+  const flameClaims = evidence.properties?.flame_rating || [];
   if (
     ["Plastics", "Elastomers"].includes(material.category) &&
-    /noncombustible/i.test(String(flameClaim?.value || ""))
+    flameClaims.some(claim => /noncombustible/i.test(String(claim.value || "")))
   ) {
     issues.push(issue(
       "flammability_inconsistency",
@@ -269,10 +283,12 @@ function evidenceConflictIssues(evidence) {
     }
     const grouped = new Map();
     claims.forEach((claim) => {
-      const number = finiteNumber(claim.value);
+      const numeric = numericEvidenceKey(propertyKey);
+      const number = numeric ? comparisonReading(propertyKey, claim) : finiteNumber(claim.value);
       if (number === null) return;
+      // Impact energy per unit length cannot be compared with energy per area.
       const key = [
-        claim.unit || "unknown",
+        numeric && propertyKey !== "impact_strength" ? PROPERTY_UNITS[propertyKey][0] : claim.unit || "unknown",
         normalizeText(claim.testStandard),
         normalizeText(claim.testCondition)
       ].join("|");
@@ -316,17 +332,11 @@ function isReliablySourcedPropertyClaim(claim) {
     ["verified", "partially_verified"].includes(claim.verificationStatus);
 }
 
-function numericProperty(evidence, propertyKey) {
-  const claims = evidence.properties?.[propertyKey] || [];
-  for (const claim of claims) {
-    const number = finiteNumber(claim.value);
-    if (number !== null) return number;
-  }
-  return null;
-}
-
-function firstClaim(evidence, propertyKey) {
-  return evidence.properties?.[propertyKey]?.[0] || null;
+function numericReadings(evidence, propertyKey) {
+  return (evidence.properties?.[propertyKey] || [])
+    .map(claim => comparisonReading(propertyKey, claim))
+    .filter(value => value !== null)
+    .sort((a, b) => a - b);
 }
 
 function propertyLabel(propertyKey) {

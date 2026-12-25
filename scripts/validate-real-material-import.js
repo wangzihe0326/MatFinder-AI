@@ -23,7 +23,7 @@ const results = records.map((record) => {
     commercialGrade: record.commercialGrade || null,
     valid: validation.valid,
     confidenceLevel: quality.level,
-    recommendationEligible: quality.recommendation_eligible,
+    recommendationEligible: validation.valid && quality.recommendation_eligible,
     errors: validation.errors,
     warnings: validation.warnings,
     qualityIssues: quality.issues
@@ -43,10 +43,10 @@ if (invalid.length) process.exitCode = 1;
 
 function normalizeImportRecord(record) {
   const identitySources = Array.isArray(record.identitySources) ? record.identitySources : [];
-  const properties = {};
+  const properties = Object.create(null);
   for (const property of record.properties || []) {
     if (!property.propertyKey) continue;
-    properties[property.propertyKey] = (property.measurements || []).map((measurement) => ({
+    const group = (property.measurements || []).map((measurement) => ({
       propertyKey: property.propertyKey,
       value: measurement.value ?? null,
       unit: measurement.unit ?? null,
@@ -63,6 +63,7 @@ function normalizeImportRecord(record) {
         sourceDate: measurement.sourceDate ?? null
       }
     }));
+    properties[property.propertyKey] = (properties[property.propertyKey] || []).concat(group);
   }
 
   return {

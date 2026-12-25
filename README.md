@@ -193,6 +193,29 @@ Run `npm run test:phase-a` for the offline explorer, API, frontend and browser
 regressions. Install Playwright Chromium or set `PLAYWRIGHT_CHANNEL=chrome`
 to use installed Chrome. The tests use local fixtures and require no API key.
 
+### Engineering rule checks
+
+Run `npm run test:engineering` for the fast offline rule checks and
+`npm run test:phase-b` for the rules, explorer, workbench and print regressions.
+Run `npm test` for the full acceptance suite, including database isolation and
+the shared-source, two-grade certification test. Run `npm run test:sec-01`
+for the source guard and browser safety checks.
+
+The workbench shows the detected requirements before selection. Check the
+property, operator, units and test conditions. Service temperature, HDT at a
+given load, glass transition and melting temperature are separate properties.
+Typical values only support screening. Guaranteed limits require appropriately
+typed evidence. Missing conditions, unsupported restrictions and conflicting
+results stay unverified. A preference is optional. Explicitly excluded grades
+cannot be selected as alternatives or printed as matches.
+
+For import, use independent evidence rows for `waterproof_sealing`,
+`electrical_insulation` and `electrical_conductivity` with text results and
+unit `1`. The importer records conversions for °F, °C, ℃, psi and 兆帕 in
+`unitConversions` in the batch report, including the input value, source and
+evidence fingerprints. Existing K, GPa and kg/m3 measurements keep their
+original units. No demo fixture changes catalog eligibility or readiness.
+
 ## Database Workflow
 
 ### Canonical offline lifecycle

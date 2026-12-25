@@ -158,7 +158,7 @@ const i18n = {
     keyDifferences: "关键差异",
     strengthsWeaknesses: "强项与弱项",
     recommendedUseCases: "推荐使用场景",
-    examples: ["轻量耐热绝缘", "透明抗冲击件", "耐化学高温密封"],
+    examples: ["柔性与耐温初筛", "透明抗冲击件", "矿物油密封试验"],
     propertyOptions: {
       all: "综合",
       "high-temp": "耐热",
@@ -313,9 +313,7 @@ const i18n = {
     noRecommendations: "Describe your application to generate recommendations.",
     emptyStateTitle: "Start with a real material challenge",
     emptyStateBody: "Try one of these use cases or write your own requirement in natural language.",
-    emptyUseCaseOne: "EV battery sealing ring",
-    emptyUseCaseTwo: "Transparent impact-resistant cover",
-    emptyUseCaseThree: "Chemical corrosion-resistant seal",
+
     matchScore: "Match score",
     matchStatusTitle: "Match status",
     matchStatusPendingValue: "Waiting for requirement",
@@ -447,7 +445,7 @@ const i18n = {
     keyDifferences: "Key differences",
     strengthsWeaknesses: "Strengths and weaknesses",
     recommendedUseCases: "Recommended use cases",
-    examples: ["EV battery seal", "Transparent impact cover", "Chemical-resistant seal"],
+    examples: ["Flexibility and service temperature", "Transparent impact cover", "Mineral oil seal test"],
     propertyOptions: {
       all: "Balanced",
       "high-temp": "Heat resistant",
@@ -567,9 +565,7 @@ const zhDetailLabels = {
   noRecommendations: "\u8f93\u5165\u5e94\u7528\u9700\u6c42\u540e\u751f\u6210\u63a8\u8350\u6750\u6599\u3002",
   emptyStateTitle: "\u4ece\u4e00\u4e2a\u771f\u5b9e\u9009\u6750\u95ee\u9898\u5f00\u59cb",
   emptyStateBody: "\u9009\u62e9\u4e0b\u65b9\u7528\u4f8b\uff0c\u6216\u76f4\u63a5\u7528\u81ea\u7136\u8bed\u8a00\u5199\u4e0b\u4f60\u7684\u9700\u6c42\u3002",
-  emptyUseCaseOne: "\u65b0\u80fd\u6e90\u6c7d\u8f66\u7535\u6c60\u5bc6\u5c01\u5708",
-  emptyUseCaseTwo: "\u900f\u660e\u6297\u51b2\u51fb\u9632\u62a4\u7f69",
-  emptyUseCaseThree: "\u8010\u5316\u5b66\u8150\u8680\u5bc6\u5c01\u6750\u6599",
+
   matchScore: "\u5339\u914d\u5206",
   matchStatusTitle: "\u5339\u914d\u72b6\u6001",
   matchStatusPendingValue: "\u5f85\u8f93\u5165\u9700\u6c42",
@@ -776,6 +772,14 @@ const zhNames = {
 };
 
 const zhTerms = {
+  "electrical conductivity": "导电性", "tensile strength": "拉伸强度", "heat deflection temperature": "热变形温度",
+  "continuous use temperature": "连续使用温度", "glass transition temperature": "玻璃化转变温度",
+  "melting temperature": "熔点", "processing temperature": "加工温度", "impact strength": "冲击强度",
+  "flexural modulus": "弯曲模量", "flexural strength": "弯曲强度", "tensile modulus": "拉伸模量",
+  "compressive strength": "压缩强度", "yield strength": "屈服强度", "water absorption": "吸水率",
+  "thermal conductivity": "导热率", "density": "密度", "elongation": "伸长率", "unidentified quantity": "待确认数值",
+  "heat resistant": "耐热", "impact resistant": "抗冲击", "chemical resistant": "耐化学性",
+  "flexible": "柔性", "transparent": "透明", "lightweight": "轻量化",
   "Commodity plastic": "通用塑料",
   "Engineering plastic": "工程塑料",
   Fluoropolymer: "氟塑料",
@@ -2212,7 +2216,7 @@ function bindEvents() {
   elements.exampleButtons.forEach((button, index) => {
     button.addEventListener("click", () => {
       const useCase = getOnboardingUseCases()[index];
-      elements.requirementInput.value = useCase?.query || (state.language === "zh" ? button.dataset.exampleZh : button.dataset.exampleEn);
+      elements.requirementInput.value = useCase.query;
       runRecommendation();
     });
   });
@@ -3034,7 +3038,10 @@ function buildRecommendationSummary(item, candidate, language) {
 }
 
 function rankSimilarMaterials(item, limit = 5) {
-  return materials
+  // A catalog page is not a safe source of alternatives to a constrained result.
+  const active = state.recommendationResult;
+  const candidates = active?.query ? (active.groups?.verifiedMatches || []).map(entry => entry.material) : materials;
+  return candidates
     .filter((candidate) => candidate.id !== item.id && candidate.data_quality?.recommendation_eligible !== false)
     .map((candidate) => {
       const sharedTags = candidate.tags.filter((tag) => item.tags.includes(tag)).length;
@@ -3841,10 +3848,11 @@ function renderRecommendations(result = state.recommendationResult) {
     : t("localDatasetMatch");
   elements.recommendationResults.innerHTML = `
     ${renderRecommendationSafetyBanner(result)}
+    ${renderRequirementReview(result)}
     <div class="recommendation-results-header">
       <div>
         <p class="result-label">${t("recommendedMaterials")}</p>
-        <h2>${criteriaText}</h2>
+        <h2>${escapeHtml(criteriaText)}</h2>
       </div>
       ${groups.verifiedMatches?.length ? `<button class="report-export-button" type="button" data-export-report>${t("exportReport")}</button>` : ""}
     </div>
@@ -3887,7 +3895,8 @@ function renderRecommendationGroup(title, candidates, bucket) {
     <section class="recommendation-group is-${bucket}">
       <div class="recommendation-group-heading">
         <h3>${escapeHtml(title)}</h3>
-        <span>${candidates.length}</span>
+        <span>${candidates.length}${state.recommendationResult?.totals?.[bucket] > candidates.length
+          ? " / " + escapeHtml(state.recommendationResult.totals[bucket]) : ""}</span>
       </div>
       ${candidates.length
         ? candidates.map((candidate, index) => renderRecommendationCard(candidate, index, bucket)).join("")
@@ -3896,27 +3905,78 @@ function renderRecommendationGroup(title, candidates, bucket) {
   `;
 }
 
-function getOnboardingUseCases() {
+function getOnboardingUseCases(language = state.language) {
+  const zh = language === "zh";
   return [
     {
-      label: t("emptyUseCaseOne"),
-      query: state.language === "zh"
-        ? "\u6211\u9700\u8981\u4e00\u79cd\u9002\u5408\u65b0\u80fd\u6e90\u6c7d\u8f66\u7535\u6c60\u5305\u5bc6\u5c01\u5708\u7684\u8010\u70ed\u3001\u8010\u5316\u5b66\u8150\u8680\u5f39\u6027\u4f53\u6750\u6599\u3002"
-        : "I need a heat-resistant, chemically corrosion-resistant elastomer for an EV battery pack sealing ring."
+      label: t("examples")[0],
+      query: zh ? "柔性，连续使用温度 ≥ 100°C" : "Flexible, continuous use temperature ≥ 100°C",
+      hint: zh ? "仅核对柔性和连续使用温度。用于电池密封圈前，还需指定介质、压力和密封试验。"
+        : "This screen checks flexibility and continuous use temperature. Specify medium, pressure and sealing tests before selecting a battery seal."
     },
     {
-      label: t("emptyUseCaseTwo"),
-      query: state.language === "zh"
-        ? "\u6211\u9700\u8981\u4e00\u79cd\u900f\u660e\u3001\u6297\u51b2\u51fb\u7684\u5de5\u7a0b\u5851\u6599\uff0c\u7528\u4e8e\u6237\u5916\u9632\u62a4\u7f69\u3002"
-        : "I need a transparent, impact-resistant engineering plastic for an outdoor protective cover."
+      label: t("examples")[1],
+      query: zh ? "透明，冲击强度 ≥ 20 kJ/m²" : "Transparent, impact strength ≥ 20 kJ/m²",
+      hint: zh ? "请核对透明性、冲击试验方法和缺口条件。户外使用还需耐候和紫外线试验。"
+        : "Confirm transparency, impact method and notch conditions. Outdoor use also needs weathering and UV tests."
     },
     {
-      label: t("emptyUseCaseThree"),
-      query: state.language === "zh"
-        ? "\u63a8\u8350\u4e00\u79cd\u9002\u5408\u8150\u8680\u6027\u4ecb\u8d28\u5bc6\u5c01\u4ef6\u7684\u8010\u5316\u5b66\u8150\u8680\u6750\u6599\u3002"
-        : "Recommend a chemically corrosion-resistant material for seals exposed to aggressive media."
+      label: t("examples")[2],
+      query: zh ? "耐矿物油，矿物油密封，试验条件：23°C 24 h"
+        : "Mineral oil resistant, seal for mineral oil, test condition: 23°C 24 h",
+      hint: zh ? "分别核对矿物油耐受性和密封试验，两项均须匹配 23°C、24 h。实际工况还需确认油品、压力和泄漏限值。"
+        : "Check mineral oil resistance and sealing separately at 23°C for 24 h. Confirm oil grade, pressure and leakage limits for actual use."
     }
   ];
+}
+
+function requirementSummary(parsed) {
+  if (!parsed) return [];
+  const zh = state.language === "zh";
+  return [
+    ...(parsed.criteria || []).map(c => c.bound
+      ? localizeTerm(c.label) + " " + window.MatFinderAI.describeNumeric(c.bound)
+      : localizeTerm(c.label)),
+    ...(parsed.certificationRequirements || []).map(c => c.label),
+    ...(parsed.requiredFamilies || []).map(family => (zh ? "指定 " : "Require ") + family),
+    ...(parsed.exclusions || []).map(family => (zh ? "禁用 " : "Exclude ") + family),
+    ...(parsed.unsupportedConstraints || []).map(c => (zh ? "待确认 · " + c.zh : "Confirm · " + c.label))
+  ];
+}
+
+function renderRequirementReview(result) {
+  const p = result?.parsedRequirement;
+  if (!p) return "";
+  const zh = state.language === "zh";
+  const notes = [];
+  const required = requirementSummary(p);
+  if (required.length) notes.push((zh ? "识别的条件 · " : "Detected requirements · ") + required.join(zh ? "、" : ", "));
+  if (p.preferences?.length) notes.push((zh ? "偏好（不作硬性筛选） · " : "Preferences (optional) · ") + p.preferences.join(", "));
+  if (p.waived?.length) notes.push((zh ? "不限制 · " : "No constraint · ") + p.waived.join(", "));
+  const hints = {
+    heat: ["请指定连续使用温度及单位。", "Specify the continuous use temperature and unit."],
+    hdt: ["请补充热变形温度和试验载荷。", "Specify the HDT and test load."],
+    strength: ["请指定拉伸强度限值、单位和试验标准。", "Specify a tensile strength limit, unit and method."],
+    impact: ["请指定冲击强度、单位、缺口和试验方法。", "Specify impact strength, unit, notch and test method."],
+    lightweight: ["请指定密度上限和单位。", "Specify the maximum density and unit."],
+    waterproof: ["请指定吸水率上限或防水试验条件。", "Specify a water absorption limit or waterproofing test."],
+    electrical: ["请提供绝缘试验证明，介电常数不能单独证明绝缘。", "Supply insulation test evidence. Dielectric constant alone is insufficient."],
+    chemical: ["请确认介质、温度和接触时长。", "Confirm the medium, temperature and exposure duration."],
+    sealing: ["请提供相应工况的独立密封试验。", "Supply a sealing test under the stated conditions."]
+  };
+  const example = [...getOnboardingUseCases("en"), ...getOnboardingUseCases("zh")].findIndex(c => c.query === result.query);
+  if (example !== -1) notes.push(getOnboardingUseCases()[example % 3].hint);
+  for (const c of p.criteria || []) {
+    if (c.bound?.issue) {
+      notes.push(zh ? (c.id === "heat" && (c.bound.op === "range" || c.bound.value < 0)
+        ? "连续使用温度不能证明整个工作温区或低温适用性，请提供对应试验。"
+        : "请确认属性、比较方向、单位及试验条件，当前数值无法判定。") : c.bound.issue);
+    } else if (!c.bound && hints[c.id] && example === -1 && !result.groups?.verifiedMatches?.length) {
+      notes.push(hints[c.id][zh ? 0 : 1]);
+    }
+  }
+  if (!notes.length) return "";
+  return '<section class="requirement-review">' + [...new Set(notes)].map(note => "<p>" + escapeHtml(note) + "</p>").join("") + "</section>";
 }
 
 function renderBomClarificationGuide(languageIsZh) {
@@ -3975,14 +4035,13 @@ function renderRecommendationEmptyState(result = null) {
         <h2>${zh ? "暂无可供选型的公开牌号" : "No public grades are available for selection yet"}</h2>
         <p>${zh ? "牌号资料仍待审核。已保留你的需求，可先在新窗口探索通用材料类型。"
           : "Grade data is pending review. Your requirements are preserved here. Explore material families in a new tab."}</p>
+        ${renderRequirementReview(result)}
         <a class="explorer-link" href="/" target="_blank" rel="noopener noreferrer">${zh ? "探索通用材料" : "Explore general materials"} ↗</a>
       </section>`;
     return;
   }
   if (result?.query && result.status && result.status !== "empty") {
     const unsupported = result.parsedRequirement?.unsupportedConstraints || [];
-    const hard = result.parsedRequirement?.hardConstraints || {};
-    const detected = result.criteria || [];
     const languageIsZh = state.language === "zh";
     const title = result.status === "no_safe_match"
       ? (languageIsZh ? "\u6ca1\u6709\u901a\u8fc7\u786c\u6027\u6761\u4ef6\u7684\u53ef\u4fe1\u5019\u9009" : "No trustworthy candidate passed the hard constraints")
@@ -3994,17 +4053,6 @@ function renderRecommendationEmptyState(result = null) {
       : (languageIsZh
           ? "\u53ef\u4fe1\u6570\u636e\u4e2d\u6ca1\u6709\u540c\u65f6\u6ee1\u8db3\u5df2\u8bc6\u522b\u786c\u6761\u4ef6\u7684\u8bb0\u5f55\u3002\u8bf7\u653e\u5bbd\u6761\u4ef6\u6216\u8865\u5145\u5b98\u65b9\u4f9b\u5e94\u5546\u6570\u636e\u3002"
           : "No trustworthy record satisfies every detected hard constraint. Relax the requirement or add official supplier data.");
-    const hardItems = [
-      hard.minimumTemperatureC !== null && hard.minimumTemperatureC !== undefined
-        ? (languageIsZh ? `\u8fde\u7eed\u4f7f\u7528\u6e29\u5ea6 \u2265 ${hard.minimumTemperatureC}\u00b0C` : `Continuous use temperature \u2265 ${hard.minimumTemperatureC}\u00b0C`)
-        : null,
-      hard.minimumTensileMpa !== null && hard.minimumTensileMpa !== undefined
-        ? (languageIsZh ? `\u62c9\u4f38\u5f3a\u5ea6 \u2265 ${hard.minimumTensileMpa} MPa` : `Tensile strength \u2265 ${hard.minimumTensileMpa} MPa`)
-        : null,
-      hard.minimumHdtC !== null && hard.minimumHdtC !== undefined
-        ? (languageIsZh ? `热变形温度 \u2265 ${hard.minimumHdtC}°C` : `Heat deflection temperature \u2265 ${hard.minimumHdtC}°C`)
-        : null
-    ].filter(Boolean);
     const unsupportedItems = unsupported.map((entry) => languageIsZh ? entry.zh : entry.label);
     const hasBomRequest = unsupported.some((entry) => entry.code === "bom");
 
@@ -4014,8 +4062,7 @@ function renderRecommendationEmptyState(result = null) {
           <p class="result-label">${languageIsZh ? "\u5b89\u5168\u62e6\u622a" : "Safety stop"}</p>
           <h2>${escapeHtml(title)}</h2>
           <p>${escapeHtml(body)}</p>
-          ${detected.length ? `<p><strong>${t("matchedRequirements")}:</strong> ${escapeHtml(detected.map(localizeTerm).join(languageIsZh ? "\u3001" : ", "))}</p>` : ""}
-          ${hardItems.length ? `<p><strong>${languageIsZh ? "\u786c\u6027\u6761\u4ef6" : "Hard constraints"}:</strong> ${escapeHtml(hardItems.join(languageIsZh ? "\u3001" : ", "))}</p>` : ""}
+          ${renderRequirementReview(result)}
           ${unsupportedItems.length ? `<p><strong>${languageIsZh ? "\u4ecd\u9700\u5916\u90e8\u9a8c\u8bc1" : "External verification still required"}:</strong> ${escapeHtml(unsupportedItems.join(languageIsZh ? "\u3001" : ", "))}</p>` : ""}
         </div>
         ${hasBomRequest ? renderBomClarificationGuide(languageIsZh) : ""}
@@ -4112,6 +4159,30 @@ function renderRecommendationCard(candidate, index, bucket = candidate.bucket ||
   `;
 }
 
+function requirementExplanation(row) {
+  const text = row.explanation || "Property data unavailable.";
+  if (state.language !== "zh") return text;
+  if (row.bound?.issue) return "请核对属性、量纲、比较方向、工作温区和试验条件。";
+  if (row.comparisonValue != null && ["satisfied", "not_satisfied"].includes(row.status)) {
+    const comparison = row.comparisonValue + " " + (row.comparisonUnit === "degC" ? "°C" : row.comparisonUnit);
+    return comparison + (row.status === "satisfied" ? " 满足 " : " 不满足 ") + window.MatFinderAI.describeNumeric(row.bound);
+  }
+  if (/conflict/i.test(text)) return "证据冲突，请逐项核对数值、条件和来源。";
+  if (/^Specify the test standard/.test(text)) return "有多组试验数据，请指定标准、温度、试样状态和取值类型。";
+  if (/^The value type/.test(text)) return "此取值类型无法证明要求的界限，请核对典型值和保证值。";
+  if (/^No evidence matches/.test(text)) return "未找到符合指定标准、载荷和试验条件的数据。";
+  if (/^Check the value/.test(text)) return "数值或单位无法安全换算，请核对物性和量纲。";
+  if (/^Property data unavailable/.test(text)) return "缺少对应物性数据，请补充独立的试验记录。";
+  if (/^Specify and match|exposure test/.test(text)) return "请核对介质、温度、接触时长及对应试验结果。";
+  if (/^The requested material family/.test(text)) return "所属材料类别符合要求。";
+  if (/^The required material family/.test(text)) return "所属材料类别不符合要求。";
+  if (/^This family/.test(text)) return "该牌号所属材料类别已被明确禁用。";
+  if (/^The identified family/.test(text)) return "已识别的材料类别不在禁用清单内。";
+  if (/^Confirm the material family/.test(text)) return "材料类别尚未明确，无法排除禁用项。";
+  if (/^The requirement has no/.test(text)) return "缺少可验证的门槛或具体试验结论。";
+  return text;
+}
+
 function renderRequirementEvidenceTable(requirementResults) {
   const languageIsZh = state.language === "zh";
   if (!requirementResults.length) {
@@ -4126,22 +4197,31 @@ function renderRequirementEvidenceTable(requirementResults) {
   return `
     <div class="requirement-evidence-table">
       ${requirementResults.map((result) => {
-        const source = result.evidenceSource;
-        const sourceUrl = parseExternalSourceUrl(source?.sourceUrl);
-        const verifiedLink = source?.sourceTitle && sourceUrl;
-        const sourceMarkup = verifiedLink
-          ? `<a href="${escapeAttribute(sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.sourceTitle)}</a>`
-          : `<span class="property-missing">Source not verified</span>`;
+        const evidence = result.evidenceDetails?.length ? result.evidenceDetails :
+          (result.evidenceSources?.length ? result.evidenceSources : [result.evidenceSource]).map(source => ({ source }));
+        const sourceMarkup = evidence.map(entry => {
+          const source = entry.source;
+          const url = parseExternalSourceUrl(source?.sourceUrl);
+          const title = source?.sourceTitle && url
+            ? `<a href="${escapeAttribute(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.sourceTitle)}</a>`
+            : `<span class="property-missing">${languageIsZh ? "无独立来源链接" : "No independent source link"}</span>`;
+          const kind = languageIsZh ? ({ typical: "典型值", maximum: "最大值", minimum: "最小值" })[entry.valueType] : entry.valueType;
+          const context = [entry.value, kind, entry.standard, entry.condition].filter(Boolean).join(" · ");
+          return title + (context ? "<small>" + escapeHtml(context) + "</small>" : "");
+        }).join("");
+        const requirement = languageIsZh && result.propertyKey === "material_family"
+          ? result.requirement.replace("Exclude ", "禁用 ").replace("Require ", "指定 ") : localizeTerm(result.requirement);
+        const detected = result.bound ? window.MatFinderAI.describeNumeric(result.bound) : result.detectedConstraint;
         return `
           <article class="requirement-evidence-row is-${escapeAttribute(result.status)}">
             <div>
-              <strong>${escapeHtml(result.requirement || "unknown")}</strong>
-              <small>${escapeHtml(result.detectedConstraint || "unknown")}</small>
+              <strong>${escapeHtml(requirement || "unknown")}</strong>
+              <small>${escapeHtml(detected || "unknown")}</small>
             </div>
-            <div><span>${languageIsZh ? "材料值" : "Material value"}</span><strong>${escapeHtml(result.materialValue || "Property data unavailable")}</strong></div>
+            <div><span>${languageIsZh ? "材料值" : "Material value"}</span><strong>${escapeHtml(result.materialValue || (languageIsZh ? "缺少物性证据" : "Property data unavailable"))}</strong></div>
             <div><span>${languageIsZh ? "状态" : "Status"}</span><strong>${escapeHtml(statusLabels[result.status] || result.status || "unknown")}</strong></div>
             <div><span>${languageIsZh ? "证据来源" : "Evidence source"}</span>${sourceMarkup}</div>
-            <p>${escapeHtml(result.explanation || "Property data unavailable")}</p>
+            <p>${escapeHtml(requirementExplanation(result))}</p>
           </article>
         `;
       }).join("")}
@@ -4188,7 +4268,8 @@ function buildMaterialSelectionReportHtml() {
     month: "short",
     day: "numeric"
   });
-  const detectedRequirements = state.recommendationCriteria.length
+  const parsed = requirementSummary(state.recommendationResult?.parsedRequirement);
+  const detectedRequirements = parsed.length ? parsed.join(state.language === "zh" ? "、" : ", ") : state.recommendationCriteria.length
     ? state.recommendationCriteria.map(localizeTerm).join(state.language === "zh" ? "、" : ", ")
     : t("localDatasetMatch");
 
@@ -4284,6 +4365,7 @@ function renderReportMaterial(candidate, index) {
           <ul>${limitations.map((warning) => `<li>${escapeHtml(warning)}</li>`).join("")}</ul>
         </div>
       </div>
+      ${renderRequirementEvidenceTable(candidate.requirementResults || [])}
       <div class="alternatives">
         <h3>${escapeHtml(t("reportAlternatives"))}</h3>
         <ul>${

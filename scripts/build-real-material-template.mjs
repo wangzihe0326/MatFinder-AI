@@ -29,9 +29,12 @@ const propertyKeys = [
   "flame_rating",
   "chemical_resistance",
   "transparency",
-  "flexibility"
+  "flexibility",
+  "waterproof_sealing",
+  "electrical_insulation",
+  "electrical_conductivity"
 ];
-const units = ["g/cm3", "kg/m3", "MPa", "GPa", "%", "degC", "K", "W/mK", "kV/mm", "ohm.cm", "kJ/m2", "J/m", "1"];
+const units = ["g/cm3", "kg/m3", "MPa", "GPa", "%", "degC", "K", "W/mK", "kV/mm", "ohm.cm", "kJ/m2", "J/m", "1", "℃", "°C", "°F", "兆帕", "psi"];
 const sourceTypes = ["manufacturer", "official_datasheet", "academic", "distributor", "generated", "unknown"];
 const verificationStatuses = ["verified", "partially_verified", "unverified", "quarantined"];
 const confidenceLevels = ["high", "medium", "low", "quarantined"];
@@ -146,8 +149,8 @@ materials.getRange("G2:G101").dataValidation = { rule: { type: "list", formula1:
 materials.getRange("K2:K101").dataValidation = { rule: { type: "list", formula1: "'Allowed Values'!$E$2:$E$5" } };
 materials.getRange("L2:L101").dataValidation = { rule: { type: "list", formula1: "'Allowed Values'!$F$2:$F$5" } };
 
-properties.getRange("B2:B501").dataValidation = { rule: { type: "list", formula1: "'Allowed Values'!$B$2:$B$17" } };
-properties.getRange("E2:E501").dataValidation = { rule: { type: "list", formula1: "'Allowed Values'!$C$2:$C$14" } };
+properties.getRange("B2:B501").dataValidation = { rule: { type: "list", formula1: "'Allowed Values'!$B$2:$B$" + (propertyKeys.length + 1) } };
+properties.getRange("E2:E501").dataValidation = { rule: { type: "list", formula1: "'Allowed Values'!$C$2:$C$" + (units.length + 1) } };
 properties.getRange("H2:H501").dataValidation = { rule: { type: "list", formula1: "'Allowed Values'!$G$2:$G$6" } };
 properties.getRange("K2:K501").dataValidation = { rule: { type: "list", formula1: "'Allowed Values'!$D$2:$D$7" } };
 properties.getRange("O2:O501").dataValidation = { rule: { type: "list", formula1: "'Allowed Values'!$E$2:$E$5" } };

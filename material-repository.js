@@ -1362,15 +1362,17 @@ class MaterialRepository {
       };
     }
     const ids = [...byId.keys()];
+    // One source document can describe several grades. Its shared metadata
+    // must never override the identity on the grade-specific evidence row.
     const sourceFields = `
       COALESCE(normalized_source.source_type, evidence_row.source_type) AS source_type,
       COALESCE(normalized_source.source_title, evidence_row.source_title) AS source_title,
       COALESCE(normalized_source.source_url, evidence_row.source_url) AS source_url,
       COALESCE(normalized_source.source_date, evidence_row.source_date) AS source_date,
-      COALESCE(normalized_source.manufacturer, evidence_row.manufacturer) AS manufacturer,
-      COALESCE(normalized_source.brand, evidence_row.brand) AS brand,
-      COALESCE(normalized_source.commercial_grade, evidence_row.commercial_grade) AS commercial_grade,
-      COALESCE(normalized_source.material_family, evidence_row.material_family) AS material_family
+      COALESCE(evidence_row.manufacturer, normalized_source.manufacturer) AS manufacturer,
+      COALESCE(evidence_row.brand, normalized_source.brand) AS brand,
+      COALESCE(evidence_row.commercial_grade, normalized_source.commercial_grade) AS commercial_grade,
+      COALESCE(evidence_row.material_family, normalized_source.material_family) AS material_family
     `;
     const identityRows = read(
       `
@@ -1941,6 +1943,12 @@ const RECOMMENDATION_PROPERTY_KEYS = Object.freeze([
   "flame_rating", "dielectric_constant", "water_absorption"
 ]);
 
+const ENGINEERING_PROPERTY_KEYS = Object.freeze([
+  ...RECOMMENDATION_PROPERTY_KEYS, "glass_transition_temperature", "melting_temperature",
+  "flexural_strength", "thermal_conductivity", "elongation", "electrical_insulation",
+  "electrical_conductivity", "waterproof_sealing"
+]);
+
 function recommendationCandidateFromMaterial(material) {
   const candidate = {};
   // description_en/zh are the current recommendation card's text; retain them
@@ -1966,7 +1974,13 @@ function recommendationCandidateFromMaterial(material) {
     issues: quality.issues.map((entry) => ({ ...entry }))
   };
   const properties = {};
-  for (const key of RECOMMENDATION_PROPERTY_KEYS) {
+  // Never expand the payload of quarantined records. The legacy projection
+  // remains sufficient to show their rejection, without exposing more evidence.
+  const keys = quality.level === "quarantined" ? RECOMMENDATION_PROPERTY_KEYS : ENGINEERING_PROPERTY_KEYS;
+  candidate.family = material.family || material.evidence.identity?.materialFamily;
+  candidate.material_family = material.material_family || material.evidence.identity?.materialFamily;
+  candidate.commercialGrade = material.grade_name || material.evidence.identity?.commercialGrade;
+  for (const key of keys) {
     const claims = material.evidence.properties[key];
     if (!claims) continue;
     properties[key] = claims.map((claim) => ({

@@ -46,14 +46,60 @@ const PROPERTY_DEFINITIONS = Object.freeze([
   { key: "flame_rating", label: "Flame rating", unit: null, legacyFields: ["flame_rating", "flammability"], textAllowed: true },
   { key: "chemical_resistance", label: "Chemical resistance", unit: null, legacyFields: ["chemical_resistance"], textAllowed: true },
   { key: "transparency", label: "Transparency", unit: null, legacyFields: ["transparency"], textAllowed: true },
+  // Only explicit evidence rows may establish these properties.
+  { key: "electrical_insulation", label: "Electrical insulation", unit: "1", textAllowed: true },
+  { key: "electrical_conductivity", label: "Electrical conductivity", unit: "1", textAllowed: true },
+  { key: "waterproof_sealing", label: "Sealing performance", unit: "1", textAllowed: true },
   { key: "flexibility", label: "Flexibility", unit: null, legacyFields: ["flexibility"], textAllowed: true }
 ]);
+
+// Persisted units after importer normalisation. Never compare an original
+// reading directly to a family limit expressed in a different unit.
+const PROPERTY_UNITS = {
+  density: ["g/cm3", "kg/m3"], tensile_strength: ["MPa", "GPa", "psi", "兆帕"], flexural_strength: ["MPa", "GPa", "psi", "兆帕"],
+  impact_strength: ["kJ/m2", "J/m"], elongation: ["%"], water_absorption: ["%"],
+  glass_transition_temperature: ["degC", "K", "℃", "°C", "°F"], melting_temperature: ["degC", "K", "℃", "°C", "°F"],
+  continuous_use_temperature: ["degC", "K", "℃", "°C", "°F"], hdt: ["degC", "K", "℃", "°C", "°F"],
+  thermal_conductivity: ["W/mK"], dielectric_constant: ["1"],
+  flame_rating: ["1"], chemical_resistance: ["1"], flexibility: ["1"], transparency: ["1"],
+  waterproof_sealing: ["1"], electrical_insulation: ["1"], electrical_conductivity: ["1"]
+};
+
+function numericEvidenceKey(key) {
+  return Array.isArray(PROPERTY_UNITS[key]) && (key === "dielectric_constant" || PROPERTY_UNITS[key][0] !== "1");
+}
+
+function comparisonReading(key, claim) {
+  const units = PROPERTY_UNITS[key];
+  // Older dimensionless relative-permittivity records may omit "1".
+  // This is not evidence of electrical insulation.
+  const dimensionless = key === "dielectric_constant" && !claim.unit;
+  if (!numericEvidenceKey(key) || !(dimensionless || units.includes(claim.unit))) return null;
+  if (typeof claim.value !== "number" && (typeof claim.value !== "string" ||
+      !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(claim.value.trim()))) return null;
+  const number = Number(claim.value);
+  let result = number;
+  switch (claim.unit) {
+    case "kg/m3": result = number / 1000; break;
+    case "GPa": result = number * 1000; break;
+    case "psi": result = number * 0.006894757293168; break;
+    case "K": result = number - 273.15; break;
+    case "°F": result = (number - 32) * 5 / 9; break;
+  }
+  if (!Number.isFinite(result) || (units[0] === "degC" && result < -273.15)) return null;
+  return Number(result.toPrecision(14));
+}
 
 const VALID_UNITS = Object.freeze([
   "g/cm3",
   "kg/m3",
   "MPa",
   "GPa",
+  "psi",
+  "兆帕",
+  "℃",
+  "°C",
+  "°F",
   "%",
   "degC",
   "K",
@@ -116,6 +162,7 @@ function buildLegacyEvidence(material) {
   const properties = {};
 
   PROPERTY_DEFINITIONS.forEach((definition) => {
+    if (!definition.legacyFields) return;
     const rawValue = firstDefined(material, definition.legacyFields);
     const numericValue = finiteNumber(rawValue);
     const value = numericValue !== null ? numericValue : definition.textAllowed && hasValue(rawValue) ? String(rawValue) : null;
@@ -263,6 +310,9 @@ module.exports = {
   VALUE_TYPES,
   PROPERTY_DEFINITIONS,
   VALID_UNITS,
+  PROPERTY_UNITS,
+  numericEvidenceKey,
+  comparisonReading,
   normalizeSourceType,
   normalizeVerificationStatus,
   normalizeConfidenceLevel,

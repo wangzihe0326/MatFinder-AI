@@ -66,6 +66,60 @@ const invalidUnit = clone(valid);
 invalidUnit.evidence.properties.density[0].unit = "psi";
 assert.ok(errorCodes(validateMaterialEvidence(invalidUnit)).has("unit_invalid"));
 
+for (const [propertyKey, value, unit, expected] of [
+  ["density", 1200, "kg/m3", true], ["density", 1200, "g/cm3", false],
+  ["density", 1.2, "MPa", false], ["density", 1.2, "", false],
+  ["tensile_strength", 0.06, "GPa", true], ["tensile_strength", 60, "K", false],
+  ["hdt", 400, "K", true], ["hdt", 400, "degC", false],
+  ["waterproof_sealing", "leak test passed", "1", true],
+  ["electrical_insulation", "insulating", "1", true],
+  ["electrical_conductivity", "conductive", "MPa", false]
+]) {
+  const fixture = clone(valid);
+  const claim = fixture.evidence.properties.density[0];
+  fixture.evidence.properties = { [propertyKey]: [{ ...claim, propertyKey, value, unit }] };
+  assert.equal(validateMaterialEvidence(fixture).valid, expected, [propertyKey, value, unit].join(" "));
+}
+
+const { assessMaterialQuality } = require("../material-quality");
+function dimensionFixture(value, unit) {
+  const material = clone(valid);
+  material.category = "Plastics";
+  const props = material.evidence.properties;
+  for (const [propertyKey, n, u] of [["tensile_strength", value, unit], ["hdt", 125, "degC"],
+    ["continuous_use_temperature", 100, "degC"]]) {
+    props[propertyKey] = [{ ...props.density[0], propertyKey, value: n, unit: u }];
+  }
+  return material;
+}
+
+for (const [n, unit] of [[999, "K"], ["unknown", "MPa"], [true, "MPa"], [65, ""]]) {
+  const bad = dimensionFixture(n, unit);
+  assert.equal(validateMaterialEvidence(bad).valid, false, n + " " + unit);
+  if (unit) {
+    assert.equal(assessMaterialQuality(bad).recommendation_eligible, false, n + " " + unit);
+  } else {
+    // T26: keep unrelated, independently verified measurements available.
+    // test-engineering-evidence.js separately rejects the unitless comparison.
+    assert.equal(assessMaterialQuality(bad).level, "high");
+    assert.ok(errorCodes(validateMaterialEvidence(bad)).has("unit_invalid"));
+  }
+}
+for (const [n, unit] of [[65, "MPa"], [0.065, "GPa"], [9500, "psi"], [65, "兆帕"]]) {
+  const good = dimensionFixture(n, unit);
+  assert.equal(validateMaterialEvidence(good).valid, true, n + " " + unit);
+  assert.equal(assessMaterialQuality(good).level, "high");
+}
+for (const [n, unit] of [[35, "MPa"], [0.035, "GPa"]]) {
+  const mixed = dimensionFixture(65, "MPa");
+  const claims = mixed.evidence.properties.tensile_strength;
+  claims.push({ ...claims[0], value: n, unit });
+  for (const order of [claims, claims.slice().reverse()]) {
+    mixed.evidence.properties.tensile_strength = order;
+    assert.equal(assessMaterialQuality(mixed).level, "quarantined");
+  }
+}
+
 const invalidRange = clone(valid);
 invalidRange.evidence.properties.density[0].value = 9;
 assert.ok(errorCodes(validateMaterialEvidence(invalidRange)).has("family_range_violation"));
