@@ -161,7 +161,10 @@ catalog-stats can still return 503 from `/api/ready`.
 
 ### Environment Variables
 
-Create `.env.local` for local development. Do not commit real secrets.
+Create `.env.local` for local development. The server reads it before `.env`
+when `NODE_ENV` is unset or set to `development`. Process variables take
+precedence, including intentionally empty values. Test and production processes
+use only their environment. Do not commit real secrets.
 
 ```bash
 cp .env.example .env.local
@@ -180,6 +183,15 @@ Common variables:
 | `MATFINDER_API_BASE_URL` | Frontend API origin used when hosting the frontend separately. |
 
 With a compatible database, the local database, search, filters, local recommendation engine, material details, and comparison table work without `OPENAI_API_KEY`.
+
+Opening a detail or adding items to the comparison table makes no model request.
+Only the explicit AI analysis and comparison buttons can send eligible records
+to OpenAI and incur charges. Reference-only items remain available in the local
+table. The UI also blocks items rejected for the current recommendation.
+
+Run `npm run test:phase-a` for the offline explorer, API, frontend and browser
+regressions. Install Playwright Chromium or set `PLAYWRIGHT_CHANNEL=chrome`
+to use installed Chrome. The tests use local fixtures and require no API key.
 
 ## Database Workflow
 

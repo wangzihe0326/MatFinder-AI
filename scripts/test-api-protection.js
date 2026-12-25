@@ -177,8 +177,15 @@ function runFakeServer() {
   // No production test flag or API hook is installed.
   const list = MaterialRepository.prototype.listMaterials;
   MaterialRepository.prototype.listMaterials = function(options) {
-    if (options?.audit && mode === "admin-sql-error")
-      this.database.prepare("SELECT missing_r1_test_column FROM materials").get();
+    if (options?.audit && mode === "admin-sql-error") {
+      try {
+        this.database.prepare("SELECT missing_r1_test_column FROM materials").get();
+      } catch (error) {
+        // Verify the injected cause over the test-only IPC channel, never over HTTP.
+        process.send({ type: "admin-sql-fault", expected: /no such column: missing_r1_test_column/.test(error.message) });
+        throw error;
+      }
+    }
     if (options?.audit && mode === "admin-plain-error")
       throw new Error("Admin request exceeds capacity");
     const result = list.apply(this, arguments);
@@ -634,8 +641,14 @@ async function testAdminCapacityResponse() {
         await server.setMode(mode);
         const error=await send(server,route(48),authorized());
         assert.equal(error.status,500,mode+" must not be reclassified as capacity");
-        assert.equal(JSON.parse(error.body).code,undefined);
-        if(mode==="admin-sql-error") assert.match(JSON.parse(error.body).detail,/no such column: missing_r1_test_column/);
+        const requestId = error.headers["x-request-id"];
+        assert.ok(requestId, mode + " must have a correlation ID");
+        assert.equal(error.headers["cache-control"], "no-store");
+        assert.deepEqual(JSON.parse(error.body), { error: "Server error", code: "internal_error", requestId });
+        assert.doesNotMatch(error.body, /missing_r1_test_column|TEST ONLY JSON failure|exceeds capacity/);
+        if (mode === "admin-sql-error") {
+          await waitUntil(() => server.messages().some(m => m.type === "admin-sql-fault" && m.expected), 5000);
+        }
         await server.setMode("success");
         checkPage(await send(server,route(48),authorized()),48,[0]);
       }
@@ -871,36 +884,46 @@ function addPublicTestMaterials(databasePath) {
 
 async function testFrontendStartupContract() {
   const app = fs.readFileSync(path.join(root, "public", "app.js"), "utf8");
-  const loadMaterials = app.match(/async function loadMaterials\(\) \{[\s\S]*?\n\}/)?.[0];
-  assert.ok(loadMaterials, "Public startup loader exists.");
+  const dataState = app.slice(0, app.indexOf("let recommendationRequestId ="));
+  const loaders = app.slice(app.indexOf("function retryAfterMs("), app.indexOf("async function loadAuditRecords("));
+  assert.ok(loaders.includes("async function loadMaterials()"), "Public startup loader exists.");
   const requestedPaths = [];
   const context = {
-    elements: { materialsGrid: { innerHTML: "" }, emptyState: { hidden: false } },
-    state: { materialsPageSize: 48, filteredMaterialsCache: null },
-    materials: [],
-    materialCatalogTotal: 0,
-    catalogFacets: { categories: { all: 0, options: [] }, performance: { all: 0, groups: [], options: [] }, domains: { all: 0, options: [] } },
-    t: () => "Loading",
+    URLSearchParams, DEFAULT_MIN_TEMP: 0, DEFAULT_MIN_STRENGTH: 0,
+    elements: { loadNotices: { querySelectorAll: () => [] } },
+    state: { route: "home", materialsPageSize: 48, category: "all", domain: "all", property: "all",
+      minTemp: 0, minStrength: 0, sort: "match" },
     // The production render is tested in the complete browser harness.
-    renderCatalogStats() {},
+    renderCatalogStats() {}, renderCategoryOptions() {}, renderRecommendations() {}, render() {},
+    renderFamilySearchResults() {}, renderFamilyLearningPages() {}, renderPilotStatus() {},
     apiUrl: (value) => value,
     fetch: async (requestPath) => {
       requestedPaths.push(requestPath);
       if (requestPath.includes("/api/admin/")) return { ok: false, status: 401 };
       const payload = requestPath.startsWith("/api/materials")
-        ? { items: [{ id: "AD02-TEST-STARTUP" }], total: 1 }
+        ? { items: [{ id: "AD02-TEST-STARTUP" }], total: 1, facets: {
+            categories: { options: [] }, performance: { options: [] }, domains: { options: [] } } }
         : requestPath === "/api/polymer-families" ? []
           : requestPath === "/api/catalog-stats" ? { verifiedCommercialGrades: 1 }
-            : { target: 0 };
+            : { target: 0, counts: {}, slots: [] };
       return { ok: true, json: async () => payload };
     }
   };
   const generationHelpers = app.slice(app.indexOf("function sameCatalogGeneration("),
     app.indexOf("function renderCatalogStats("));
-  const run = vm.runInNewContext(`${generationHelpers}\n${loadMaterials}\nloadMaterials`, context);
-  await run();
-  assert.equal(context.materials.length, 1, "Public startup loader succeeds without admin token.");
-  assert.equal(requestedPaths.length, 4);
+  const startup = vm.runInNewContext(`${dataState}\n${generationHelpers}\n${loaders}
+    ({ loadMaterials, loadRouteExtras, optionalLoads, grades: () => materials })`, context);
+  await startup.loadMaterials();
+  assert.equal(startup.grades()[0].id, "AD02-TEST-STARTUP", "Public startup succeeds without admin token.");
+  assert.deepEqual(requestedPaths.map(url => url.split("?")[0]).sort(), ["/api/catalog-stats", "/api/materials"]);
+  for (const route of ["materials", "families", "pilot", "home"]) {
+    context.state.route = route;
+    startup.loadRouteExtras();
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(startup.optionalLoads.families.status, "ready");
+  assert.equal(startup.optionalLoads.pilot.status, "ready");
+  assert.deepEqual(requestedPaths.slice(2), ["/api/polymer-families", "/api/pilot-status"]);
   assert.ok(!requestedPaths.some((requestPath) => requestPath.includes("/api/admin/")),
     "Public startup must not depend on audit.");
   assert.ok(app.includes("function authenticateAudit(token)"), "Direct /audit has a credential flow.");

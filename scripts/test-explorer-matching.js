@@ -1,0 +1,123 @@
+"use strict";
+
+// Offline regression checks. Exercise the same matcher and public projection as /.
+const assert = require("node:assert/strict");
+const createExplorer = require("../public/assets/explorer/explorer.js");
+const data = require("../public/assets/explorer/materials.json");
+const { match, natural } = createExplorer(data);
+
+function results(query) {
+  const model = match(query);
+  assert.ok(!model.unsupported, query);
+  assert.ok(model.ranked.length, query);
+  return model;
+}
+
+function checkEveryResult(query, eligible) {
+  const { direct, ranked } = results(query);
+  for (const { r } of [...direct, ...ranked]) {
+    assert.ok(eligible(r), query + " unexpectedly returned " + r.code);
+  }
+}
+
+function blocked(query, reason) {
+  const m = match(query);
+  assert.equal(m.unsupported, true, query);
+  assert.equal(m.reason, reason, query);
+  assert.equal(m.direct.length + m.ranked.length, 0, query);
+}
+
+// F11. A duplicate label must retain all IDs. A matching code is insufficient.
+assert.ok(data.length >= 1197);
+let checks = 0;
+for (const r of data) {
+  for (const key of ["zh", "en", "code"]) {
+    const m = results(r[key]);
+    assert.ok(m.direct.slice(0, 12).some(x => x.r.id === r.id), key + ": " + r.id);
+    assert.ok(m.ranked.some(x => x.r.id === r.id), key + ": " + r.id);
+    checks++;
+  }
+}
+for (const [input, code] of [
+  ["ＰＡ　６６", "PA66"], ["pa-66", "PA66"], ["ss304", "SS 304"],
+  ["CF/PEEK", "CF/PEEK"], ["CF-PEEK", "CF-PEEK"],
+  [" Carbon   fiber epoxy composite ", "CF/EP"],
+  ["碳纤维增强环氧树脂", "CF/EP"], ["有机玻璃", "PMMA"],
+  ["赛钢", "POM"], ["304不锈钢", "SS 304"],
+]) {
+  assert.equal(results(input).direct[0].r.code, code, input);
+}
+for (const [input, code] of [["acrylic", "PMMA"], ["Teflon", "PTFE"]]) {
+  const m = results(input);
+  assert.equal(m.direct[0].r.code, code);
+  assert.equal(m.ranked[0].r.code, code);
+  assert.equal(m.notices.alias, code);
+}
+for (const label of ["PPA", "ACM", "PVF", "奥氏体不锈钢", "氧化铝陶瓷"]) {
+  const expected = data.filter(r => r.code === label || r.zh === label).map(r => r.id);
+  assert.ok(expected.length > 1);
+  assert.deepEqual(results(label).direct.map(x => x.r.id).sort(), expected.sort());
+}
+
+// F22. Assert the complete visible and recommended sets, including variants.
+const noABS = r => !/(?:^|[ /-])ABS(?:$|[ /-])/.test(r.code) && r.code !== "MABS";
+const noPC = r => !/(?:^|[ /-])PC(?:$|[ /-])/.test(r.code);
+for (const query of ["手机外壳，禁用ABS", "不要 ABS", "phone case without ABS", "ABS-free phone case"]) {
+  checkEveryResult(query, noABS);
+}
+for (const query of [
+  "透明外壳，禁止使用PC", "除了PC以外的透明材料", "not PC transparent cover",
+  "phone case without PC", "不含PC的透明罩", "禁止使用聚碳酸酯的透明外壳",
+  "除PC外的透明材料", "PC以外的透明材料", "透明护罩，无 PC", "非PC的外壳",
+  "non-PC transparent cover", "phone case not made of PC", "透明盖需无聚碳酸酯",
+]) {
+  checkEveryResult(query, noPC);
+}
+checkEveryResult("除去ABS的手机壳", noABS);
+checkEveryResult("不锈钢以外的金属", r => !/stainless/i.test(r.en));
+for (const query of ["PE", "聚乙烯", "polyethylene"]) {
+  checkEveryResult(query, r => r.zh.includes("聚乙烯") && !r.zh.includes("聚乙烯醇"));
+  assert.ok(results(query).ranked.some(x => x.r.code === "HDPE"));
+}
+checkEveryResult("包装薄膜，禁用PE", r => !/^(?:HDPE|LDPE|LLDPE|MDPE|HMWPE|UHMWPE|PEX|RM-PE|WPC-PE)\b/.test(r.code));
+assert.ok(!results("无人机机架").notices.excluded);
+for (const query of [
+  "手机外壳，不用PC和ABS", "手机外壳，禁止 PC、ABS", "禁用 ABS，PC",
+  "phone case without PC and ABS", "no PC, ABS", "avoid PC or ABS",
+  "手机壳不含PC，禁用ABS", "phone case without polycarbonate or ABS",
+]) {
+  checkEveryResult(query, r => noABS(r) && noPC(r));
+}
+for (const query of ["非金属支架", "non-metal bracket", "nonmetallic bracket", "不要金属的手机外壳"]) {
+  checkEveryResult(query, r => r.cat !== "Metals");
+}
+assert.ok(match("不要 PC").direct.some(x => x.r.code === "PCTG"));
+for (const query of ["手机壳禁用XYZ", "phone case without PC and unknown", "不需要透明的外壳"]) {
+  blocked(query, "exclusion");
+}
+for (const query of ["密度小于 1 的塑料", "density < 1 g/cm³ plastic", "tensile strength at least 60 MPa", "≤ 1.0 g/cm³"]) {
+  blocked(query, "numeric");
+}
+for (const query of ["no-warp 3d printing", "无翘曲3D打印材料"]) {
+  const model = results(query);
+  assert.equal(model.notices.warp, true);
+  assert.ok(model.ranked.slice(0, 3).some(x => ["PETG", "PLA", "ABS"].includes(x.r.code)));
+}
+assert.equal(results("耐 200°C 高温的绝缘件").notices.numeric, true);
+assert.ok(!results("不易变形的支架").notices.excluded);
+
+// F40. Alloy searches exclude pure aluminum, ceramics and composites.
+for (const query of ["铝合金", "铝合金散热器", "aluminum alloy heat sink", "Aluminium-alloy heatsink"]) {
+  checkEveryResult(query, r => r.cat === "Metals" && /^铝合金/.test(r.zh));
+  assert.ok(results(query).ranked.some(x => x.r.code === "Al 6061"));
+}
+for (const query of ["AlN", "氮化铝", "aluminium nitride"]) {
+  assert.equal(results(query).direct[0].r.code, "AlN", query);
+}
+assert.equal(results("工业纯铝").direct[0].r.code, "Al 1100");
+for (const query of natural.flat()) assert.ok(results(query).ranked.length >= 3, query);
+for (const query of ["asdfghjkl", "🙂🙂"]) {
+  const m = match(query);
+  assert.equal(m.ranked.length + m.direct.length, 0);
+}
+console.log("Explorer OK: " + checks + " ID lookups, aliases, exclusions, numeric/warpage limits, alloys and bilingual examples.");

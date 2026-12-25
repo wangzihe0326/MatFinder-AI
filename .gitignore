@@ -1,5 +1,8 @@
-.env.local
-.env
+# Local environment files, including named deployments such as config/production.env.
+*.env
+*.env.*
+!/.env.example
+!/config/production.env.example
 node_modules/
 *.catalog-stats.json
 *.catalog-stats.json.tmp-*

@@ -18,7 +18,14 @@ let catalogFacets = emptyCatalogFacets();
 let catalogRequestId = 0;
 let catalogLoadError = false;
 let catalogQueryResetPending = false;
-let recommendationService = null;
+let catalogInitializing = false;
+let pendingCatalogStats = null;
+const optionalLoads = {
+  stats: { path: "/api/catalog-stats", status: "idle" },
+  families: { path: "/api/polymer-families", status: "idle" },
+  pilot: { path: "/api/pilot-status", status: "idle" }
+};
+const retryDeadlines = Object.create(null);
 let recommendationRequestId = 0;
 const materialDetailCache = new Map();
 const MATERIAL_DETAIL_CACHE_LIMIT = 30;
@@ -27,7 +34,9 @@ const selectedMaterialEntities = new Map();
 const compareSelectionIntents = new Map();
 let compareIntentId = 0;
 let detailRequestId = 0;
-let activeAnalysisRequestId = 0;
+const pendingAnalyses = new Set();
+let aiCooldownUntil = 0;
+let aiCooldownTimer = null;
 const aiComparisonInteraction = { key: null, generation: 0, pending: null, error: null };
 let materialSearchTimer = null;
 const apiBaseUrl = String(window.MatFinderConfig?.apiBaseUrl || "").replace(/\/$/, "");
@@ -48,7 +57,13 @@ const i18n = {
     analysisPanelLabel: "AI 材料分析",
     selectMaterial: "选择一种材料",
     gptExplanation: "GPT 解释",
-    analysisEmpty: "点击材料的详情按钮，从本地数据集生成 OpenAI 分析。",
+    analysisEmpty: "打开材料详情后，可手动选择 AI 分析。",
+    analyzeWithAi: "AI 分析",
+    aiDisclosure: "点击后会将所选材料档案发送给 OpenAI，可能产生费用。",
+    aiCachedNotice: "已有本次会话的分析结果，点击只会读取缓存。",
+    aiCooldown: (seconds) => `AI 请求已限流，请在 ${seconds} 秒后手动重试。`,
+    aiRejected: "该材料不符合当前需求，仅供查看证据，已停用 AI 分析与对比。",
+    aiPairBlocked: "前两项含仅供参考或已拒绝的记录。可查看本地表格，不能发送给 AI。",
     keywordSearch: "关键词搜索",
     searchPlaceholder: "名称、缩写、用途、性能",
     materialCategory: "材料类别",
@@ -68,7 +83,7 @@ const i18n = {
     selectTwoMaterials: "选择两种材料",
     compareWithAi: "AI 对比",
     gptComparison: "GPT 对比",
-    aiCompareEmpty: "添加两种材料进行对比，即可基于本地高分子为核心数据集生成 GPT 对比。",
+    aiCompareEmpty: "添加两种材料可查看本地对比表。只有手动点击 AI 对比才会发起外部请求。",
     matchingMaterials: "个匹配材料",
     recommendedMaterials: "推荐材料",
     matchedRequirements: "匹配需求",
@@ -244,7 +259,13 @@ const i18n = {
     copilotSourceNote: "Answer based on local material data and the current scoring result.",
     selectMaterial: "Select a material",
     gptExplanation: "GPT explanation",
-    analysisEmpty: "Open a material detail to make optional AI analysis available for that selected material.",
+    analysisEmpty: "Open a material detail to request AI analysis manually.",
+    analyzeWithAi: "Analyze with AI",
+    aiDisclosure: "Clicking sends the selected material profiles to OpenAI and may incur charges.",
+    aiCachedNotice: "This result is cached for this session. Clicking reuses it without a new request.",
+    aiCooldown: (seconds) => `AI rate limit reached. Retry manually in ${seconds} s.`,
+    aiRejected: "This material does not meet the current requirements. You can review its evidence but AI analysis and comparison are blocked.",
+    aiPairBlocked: "The first two items include a reference-only or rejected record. You can view the local table, but cannot send this pair to AI.",
     keywordSearch: "Keyword search",
     searchPlaceholder: "Name, abbreviation, use, property",
     materialsPageLabel: "Polymer-centered database",
@@ -284,7 +305,7 @@ const i18n = {
     selectTwoMaterials: "Select two materials",
     compareWithAi: "Compare with AI",
     gptComparison: "GPT comparison",
-    aiCompareEmpty: "Add two materials to Compare to generate a GPT comparison from the local polymer-centered dataset.",
+    aiCompareEmpty: "Add two materials to view the local table. Only clicking Compare with AI sends a request to OpenAI.",
     matchingMaterials: "matching materials",
     recommendedMaterials: "Recommended Materials",
     matchedRequirements: "Matched requirements",
@@ -511,7 +532,6 @@ const zhDetailLabels = {
   analysisPanelLabel: "\u4e0a\u4e0b\u6587 AI \u5206\u6790",
   selectMaterial: "\u9009\u62e9\u4e00\u79cd\u6750\u6599",
   gptExplanation: "GPT \u89e3\u91ca",
-  analysisEmpty: "\u6253\u5f00\u6750\u6599\u8be6\u60c5\u540e\uff0c\u53ef\u4ee5\u5728\u8fd9\u91cc\u67e5\u770b\u8be5\u6750\u6599\u7684\u53ef\u9009 AI \u5206\u6790\u3002",
   keywordSearch: "\u5173\u952e\u8bcd\u641c\u7d22",
   searchPlaceholder: "\u540d\u79f0\u3001\u7f29\u5199\u3001\u7528\u9014\u3001\u6027\u80fd",
   materialsPageLabel: "\u9ad8\u5206\u5b50\u6750\u6599\u6570\u636e\u5e93",
@@ -540,7 +560,6 @@ const zhDetailLabels = {
   selectTwoMaterials: "\u9009\u62e9\u4e24\u79cd\u6750\u6599",
   compareWithAi: "AI \u5bf9\u6bd4",
   gptComparison: "GPT \u5bf9\u6bd4",
-  aiCompareEmpty: "\u6dfb\u52a0\u4e24\u79cd\u6750\u6599\u8fdb\u884c\u5bf9\u6bd4\uff0c\u5373\u53ef\u57fa\u4e8e\u672c\u5730\u9ad8\u5206\u5b50\u4e3a\u6838\u5fc3\u6570\u636e\u96c6\u751f\u6210 GPT \u5bf9\u6bd4\u3002",
   matchingMaterials: "\u4e2a\u5339\u914d\u6750\u6599",
   recommendedMaterials: "\u63a8\u8350\u6750\u6599",
   matchedRequirements: "\u5339\u914d\u9700\u6c42",
@@ -1043,6 +1062,7 @@ const state = {
 };
 
 const elements = {
+  loadNotices: document.querySelector("#loadNotices"),
   totalCount: document.querySelector("#totalCount"),
   selectedCount: document.querySelector("#selectedCount"),
   languageSelect: document.querySelector("#languageSelect"),
@@ -1073,6 +1093,10 @@ const elements = {
   clearRecommendationButton: document.querySelector("#clearRecommendationButton"),
   recommendationResults: document.querySelector("#recommendationResults"),
   analysisTitle: document.querySelector("#analysisTitle"),
+  analysisSlot: document.querySelector("#analysisSlot"),
+  analysisPanel: document.querySelector("#analysisPanel"),
+  aiAnalysisNotice: document.querySelector("#aiAnalysisNotice"),
+  runAiAnalysisButton: document.querySelector("#runAiAnalysisButton"),
   analysisStatus: document.querySelector("#analysisStatus"),
   analysisContent: document.querySelector("#analysisContent"),
   copilotContext: document.querySelector("#copilotContext"),
@@ -1106,6 +1130,7 @@ const elements = {
   aiCompareTitle: document.querySelector("#aiCompareTitle"),
   aiCompareStatus: document.querySelector("#aiCompareStatus"),
   aiCompareContent: document.querySelector("#aiCompareContent"),
+  aiCompareNotice: document.querySelector("#aiCompareNotice"),
   runAiCompareButton: document.querySelector("#runAiCompareButton"),
   detailDialog: document.querySelector("#detailDialog"),
   detailContent: document.querySelector("#detailContent"),
@@ -1388,6 +1413,7 @@ function applyLanguage() {
   elements.languageSelect.value = state.language;
   elements.emptyState.textContent = t("noMatches");
   elements.runAiCompareButton.textContent = t("compareWithAi");
+  elements.runAiAnalysisButton.textContent = t("analyzeWithAi");
 
   renderCategoryOptions();
 
@@ -1424,21 +1450,26 @@ function applyLanguage() {
 }
 
 function rerenderActiveAnalysis() {
+  updateAiControls();
   if (state.selectedMaterialId) {
     const item = state.activeMaterial;
-    if (item?.data_quality?.recommendation_eligible === false) {
+    if (item && !canSendToAi(item)) {
       elements.analysisTitle.textContent = `${materialName(item)} (${item.abbr})`;
       renderAnalysisQualityBlocked(item);
       return;
     }
-    const analysis = state.analysisCache.get(getLanguageCacheKey(item?.id));
+    const key = getLanguageCacheKey(item?.id);
+    const analysis = state.analysisCache.get(key);
     if (item && analysis) {
       elements.analysisTitle.textContent = `${materialName(item)} (${item.abbr})`;
       renderAnalysis(item, analysis, t("cachedAnalysis"));
     } else if (item) {
       elements.analysisTitle.textContent = `${materialName(item)} (${item.abbr})`;
-      elements.analysisStatus.textContent = t("gptExplanation");
-      elements.analysisContent.innerHTML = `<p class="recommendation-empty">${t("analysisEmpty")}</p>`;
+      if (pendingAnalyses.has(key)) renderAnalysisLoading(item);
+      else {
+        elements.analysisStatus.textContent = t("ready");
+        elements.analysisContent.replaceChildren();
+      }
     } else {
       elements.analysisTitle.textContent = t("selectMaterial");
       elements.analysisStatus.textContent = state.activeMaterialError ? t("unavailable") : t("generating");
@@ -1642,29 +1673,13 @@ function getApplicationDomainCounts() {
 }
 
 async function init() {
-  await loadMaterials();
-  recommendationService = window.MatFinderAI.createRecommendationService({ materials });
-  categories = catalogFacets.categories.options.map(({ value }) => value);
-  renderCategoryOptions();
-
-  const totalCountUnit = elements.totalCount.nextElementSibling;
-  if (totalCountUnit) totalCountUnit.textContent = t("verifiedGradesUnit");
-  renderCatalogStats();
-  if (elements.aboutMaterialCount.nextElementSibling) {
-    elements.aboutMaterialCount.nextElementSibling.textContent = t("verifiedGradesUnit");
-  }
-  if (elements.aboutCategoryCount.nextElementSibling) {
-    elements.aboutCategoryCount.nextElementSibling.textContent = t("statPolymerFamilies");
-  }
-  renderCatalogStats();
-  renderFamilySearchResults();
-  renderFamilyLearningPages();
-  renderPilotStatus();
+  catalogInitializing = true;
   bindEvents();
-  applyLanguage();
   setRoute(routeFromPath(window.location.pathname), { replace: true });
+  applyLanguage();
   renderRecommendations();
   render();
+  await loadMaterials();
 }
 
 function routeFromPath(pathname) {
@@ -1704,6 +1719,7 @@ function setRoute(route, options = {}) {
     window.history.pushState({ route: state.route }, "", path);
   }
   renderRoute();
+  loadRouteExtras();
   if (state.route === "compare") {
     renderCompare();
     renderAiComparePanel();
@@ -1720,6 +1736,7 @@ function setRoute(route, options = {}) {
 }
 
 function renderRoute() {
+  renderLoadNotices();
   document.body.dataset.route = state.route;
   document.body.classList.toggle("route-materials", state.route === "materials");
 
@@ -1752,33 +1769,134 @@ function renderRoute() {
   });
 }
 
-async function loadMaterials() {
-  elements.materialsGrid.innerHTML = `<p class="recommendation-empty">${t("generating")}</p>`;
-  elements.emptyState.hidden = true;
-  const statsRequest = fetch(apiUrl("/api/catalog-stats"))
-    .then((response) => response.ok ? response.json() : null).catch(() => null);
-  const responses = await Promise.all([
-    fetch(apiUrl(`/api/materials?limit=${state.materialsPageSize}&offset=0&sort=match`)),
-    fetch(apiUrl("/api/polymer-families")),
-    fetch(apiUrl("/api/pilot-status"))
-  ]);
-  if (responses.some((response) => !response.ok)) {
-    throw new Error("Failed to load the layered material catalog.");
+function retryAfterMs(response) {
+  const value = response.headers?.get?.("Retry-After")?.trim();
+  if (value && /^\d+$/.test(value)) return Number(value) * 1000;
+  const date = value ? Date.parse(value) : NaN;
+  if (Number.isFinite(date)) return Math.max(0, date - Date.now());
+  return response.status === 429 ? 1000 : 0;
+}
+
+async function requestApiJson(path) {
+  // The signal also covers a stalled body after the response headers arrive.
+  const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout?.(12000);
+  const response = await fetch(apiUrl(path), signal ? { signal } : {});
+  if (!response.ok || (response.status !== undefined && response.status !== 200)) {
+    const error = new Error("Request failed");
+    error.status = response.status;
+    error.retryAfterMs = retryAfterMs(response);
+    throw error;
   }
-  const [materialPayload, familyPayload, pilotPayload] = await Promise.all(
-    responses.map((response) => response.json()));
-  materials = materialPayload.items || [];
-  materialCatalogTotal = Number(materialPayload.total) || 0;
-  catalogFacets = materialPayload.facets || catalogFacets;
-  polymerFamilies = familyPayload;
-  pilotStatus = pilotPayload;
-  catalogPageGeneration = materialPayload.generation || null;
-  catalogLayerStats = null;
-  statsRequest.then((stats) => {
-    catalogLayerStats = stats;
-    reconcileCatalogStats();
-    renderCatalogStats();
+  return response.json();
+}
+
+function coolingDown(key) {
+  return retryDeadlines[key] > Date.now();
+}
+
+function rememberCooldown(key, error) {
+  if (!(error?.retryAfterMs > 0)) return;
+  const until = Date.now() + error.retryAfterMs;
+  retryDeadlines[key] = until;
+  function wake() {
+    if (retryDeadlines[key] !== until) return;
+    const remaining = until - Date.now();
+    if (remaining > 0) {
+      window.setTimeout(wake, Math.min(remaining, 2147483647));
+      return;
+    }
+    delete retryDeadlines[key];
+    if (key === "candidates") renderRecommendations();
+    else renderLoadNotices();
+  }
+  wake();
+}
+
+function retryLabel(key) {
+  if (coolingDown(key)) return state.language === "zh" ? "请稍候再试" : "Please wait";
+  return state.language === "zh" ? "重试" : "Retry";
+}
+
+function renderLoadNotices() {
+  const area = elements.loadNotices;
+  const zh = state.language === "zh";
+  const labels = {
+    catalog: zh ? "牌号目录" : "Grade catalog",
+    stats: zh ? "目录统计" : "Catalog statistics",
+    families: zh ? "材料家族" : "Material families",
+    pilot: zh ? "试点计划" : "Pilot plan"
+  };
+  const keys = [];
+  if (catalogLoadError) keys.push("catalog");
+  if (!catalogLoadError && optionalLoads.stats.status === "error") keys.push("stats");
+  if (["families", "materials"].includes(state.route) && optionalLoads.families.status === "error") keys.push("families");
+  if (state.route === "pilot" && optionalLoads.pilot.status === "error") keys.push("pilot");
+  area.hidden = !keys.length;
+  area.innerHTML = keys.map(key => `
+    <div><span>${labels[key]}${zh ? "暂时无法加载。" : " could not be loaded."}</span>
+      <button type="button" data-retry-load="${key}" ${coolingDown(key) ? "disabled" : ""}>${retryLabel(key)}</button>
+    </div>`).join("");
+  area.querySelectorAll("[data-retry-load]").forEach(button => {
+    button.addEventListener("click", () => {
+      const key = button.dataset.retryLoad;
+      if (coolingDown(key)) return;
+      button.disabled = true;
+      if (key === "catalog") loadPublicMaterialPage(state.materialsPage);
+      else loadOptionalData(key);
+    });
   });
+}
+
+function loadRouteExtras() {
+  const key = state.route === "pilot" ? "pilot"
+    : ["families", "materials"].includes(state.route) ? "families" : null;
+  if (key && optionalLoads[key].status === "idle") loadOptionalData(key);
+}
+
+async function loadOptionalData(key) {
+  const resource = optionalLoads[key];
+  if (resource.status === "loading" || coolingDown(key)) return;
+  resource.status = "loading";
+  renderLoadNotices();
+  try {
+    const data = await requestApiJson(resource.path);
+    if (key === "stats") {
+      pendingCatalogStats = data;
+      if (!catalogInitializing && !catalogLoadError) reconcileCatalogStats();
+      renderCatalogStats();
+    } else if (key === "families") {
+      if (!Array.isArray(data)) throw new Error("Invalid families");
+      polymerFamilies = data;
+      renderFamilySearchResults();
+      renderFamilyLearningPages();
+    } else {
+      if (!Array.isArray(data?.slots) || !data.counts) throw new Error("Invalid pilot status");
+      pilotStatus = data;
+      renderPilotStatus();
+    }
+    resource.status = "ready";
+  } catch (error) {
+    resource.status = "error";
+    rememberCooldown(key, error);
+    if (key === "families") {
+      polymerFamilies = [];
+      elements.familySearchResults.replaceChildren();
+      elements.familyLearningGrid.replaceChildren();
+    } else if (key === "pilot") {
+      pilotStatus = { counts: {}, slots: [] };
+      renderPilotStatus();
+    }
+  }
+  renderLoadNotices();
+}
+
+async function loadMaterials() {
+  catalogInitializing = true;
+  pendingCatalogStats = null;
+  catalogLayerStats = null;
+  loadOptionalData("stats");
+  await loadPublicMaterialPage(1);
+  if (catalogLoadError) throw new Error("Failed to load the material catalog.");
 }
 
 function catalogQueryParams(page) {
@@ -1797,21 +1915,25 @@ function catalogQueryParams(page) {
 }
 
 async function loadPublicMaterialPage(page = 1) {
+  if (coolingDown("catalog")) return;
   const safePage = Math.max(1, Number(page) || 1);
   const requestId = ++catalogRequestId;
   try {
-    const response = await fetch(apiUrl(`/api/materials?${catalogQueryParams(safePage)}`));
-    if (!response.ok) throw new Error("Catalog request failed");
-    const payload = await response.json();
+    const payload = await requestApiJson(`/api/materials?${catalogQueryParams(safePage)}`);
     if (requestId !== catalogRequestId) return;
     if (!Array.isArray(payload.items) || !Number.isSafeInteger(payload.total) || payload.total < 0 ||
-        !payload.facets?.categories || !payload.facets?.performance || !payload.facets?.domains) {
+        !["categories", "performance", "domains"].every(key => Array.isArray(payload.facets?.[key]?.options))) {
       throw new Error("Invalid catalog response");
     }
     const totalPages = Math.max(1, Math.ceil(payload.total / state.materialsPageSize));
     if (safePage > totalPages && payload.total > 0) {
       await loadPublicMaterialPage(totalPages);
       return;
+    }
+    const restoring = catalogInitializing || catalogLoadError;
+    catalogInitializing = false;
+    if (catalogPageGeneration && !sameCatalogGeneration(catalogPageGeneration, payload.generation)) {
+      invalidateRecommendations();
     }
     catalogPageGeneration = payload.generation || null;
     reconcileCatalogStats();
@@ -1821,18 +1943,23 @@ async function loadPublicMaterialPage(page = 1) {
     categories = catalogFacets.categories.options.map(({ value }) => value);
     state.materialsPage = Math.min(safePage, totalPages);
     catalogLoadError = false;
+    if (restoring) renderRecommendations();
     catalogQueryResetPending = false;
     renderCategoryOptions();
     render();
-  } catch {
+  } catch (error) {
     if (requestId !== catalogRequestId) return;
+    catalogInitializing = false;
+    rememberCooldown("catalog", error);
     catalogPageGeneration = null;
+    pendingCatalogStats ??= catalogLayerStats;
     catalogLayerStats = null;
     materials = [];
     materialCatalogTotal = 0;
     catalogFacets = emptyCatalogFacets();
     categories = [];
     catalogLoadError = true;
+    invalidateRecommendations();
     catalogQueryResetPending = false;
     renderCategoryOptions();
     render();
@@ -1990,6 +2117,7 @@ async function resolveMaterialById(id) {
 
 function invalidateDetailInteraction() {
   detailRequestId += 1;
+  elements.analysisSlot.append(elements.analysisPanel);
   if (!state.activeMaterial) {
     state.selectedMaterialId = null;
     state.activeMaterialError = null;
@@ -2033,6 +2161,7 @@ function bindEvents() {
   window.addEventListener("popstate", () => {
     state.route = routeFromPath(window.location.pathname);
     renderRoute();
+    loadRouteExtras();
     if (state.route === "compare") {
       renderCompare();
       renderAiComparePanel();
@@ -2076,14 +2205,7 @@ function bindEvents() {
 
   elements.clearRecommendationButton.addEventListener("click", () => {
     elements.requirementInput.value = "";
-    recommendationRequestId += 1;
-    state.recommendationLoading = false;
-    state.recommendationLoadError = false;
-    state.recommendations = [];
-    state.recommendationCriteria = [];
-    state.recommendationQuery = "";
-    state.recommendationResult = null;
-    renderRecommendations();
+    invalidateRecommendations();
     render();
   });
 
@@ -2212,6 +2334,7 @@ function bindEvents() {
   });
 
   elements.runAiCompareButton.addEventListener("click", runAiComparison);
+  elements.runAiAnalysisButton.addEventListener("click", runAiAnalysis);
 
   elements.closeDialogButton.addEventListener("click", closeDetail);
   elements.detailDialog.addEventListener("click", (event) => {
@@ -2266,7 +2389,21 @@ function validateRecommendationEnvelope(payload) {
   }
 }
 
+function invalidateRecommendations() {
+  recommendationRequestId += 1;
+  state.recommendationLoading = false;
+  state.recommendationLoadError = false;
+  state.recommendations = [];
+  state.recommendationCriteria = [];
+  state.recommendationQuery = "";
+  state.recommendationResult = null;
+  state.recommendationCache.clear();
+  renderRecommendations();
+  if (state.activeMaterial) rerenderActiveAnalysis();
+}
+
 async function runRecommendation() {
+  if (catalogInitializing || catalogLoadError || coolingDown("candidates")) return;
   const query = elements.requirementInput.value.trim();
   if (state.recommendationLoading && state.recommendationQuery === query) return;
   const requestId = ++recommendationRequestId;
@@ -2280,27 +2417,27 @@ async function runRecommendation() {
   try {
     let result = state.recommendationCache.get(query);
     if (!result) {
-      const response = await fetch(apiUrl("/api/recommendation-candidates"));
-      if (requestId !== recommendationRequestId) return;
-      if (!response.ok || response.status !== 200) throw new Error("Recommendation candidate recall failed.");
-      const payload = await response.json();
+      const payload = await requestApiJson("/api/recommendation-candidates");
       if (requestId !== recommendationRequestId) return;
       validateRecommendationEnvelope(payload);
       const service = window.MatFinderAI.createRecommendationService({ materials: payload.items });
-      result = await service.recommend(query, { limit: 5 });
+      result = { ...await service.recommend(query, { limit: 5 }), catalogEmpty: payload.total === 0 };
       if (requestId !== recommendationRequestId) return;
-      recommendationService = service;
       setBoundedCache(state.recommendationCache, query, result, 20);
     }
     state.recommendations = result.recommendations;
     state.recommendationCriteria = result.criteria;
     state.recommendationResult = result;
-  } catch {
-    if (requestId === recommendationRequestId) state.recommendationLoadError = true;
+  } catch (error) {
+    if (requestId === recommendationRequestId) {
+      rememberCooldown("candidates", error);
+      state.recommendationLoadError = true;
+    }
   } finally {
     if (requestId === recommendationRequestId) {
       state.recommendationLoading = false;
       renderRecommendations();
+      if (state.activeMaterial) rerenderActiveAnalysis();
       render();
     }
   }
@@ -3108,6 +3245,7 @@ function updateCopilotContext() {
 }
 
 function renderCopilotRoute() {
+  rerenderActiveAnalysis();
   updateCopilotContext();
   renderCopilotMessages();
 }
@@ -3408,6 +3546,8 @@ function renderRecommendationDetail(item) {
           </div>`}
     </section>
 
+    <div data-analysis-slot></div>
+
     <div class="explanation-grid">
       <section class="profile-section">
         <h3>${t("chineseExplanation")}</h3>
@@ -3463,6 +3603,8 @@ function renderRecommendationDetail(item) {
     closeDetail();
     setRoute("copilot");
   });
+  // One panel follows the active material and returns to Copilot on close.
+  elements.detailContent.querySelector("[data-analysis-slot]").append(elements.analysisPanel);
 
   if (!elements.detailDialog.open) {
     elements.detailDialog.showModal();
@@ -3596,6 +3738,10 @@ function sameCatalogGeneration(left, right) {
 }
 
 function reconcileCatalogStats() {
+  if (pendingCatalogStats) {
+    catalogLayerStats = pendingCatalogStats;
+    pendingCatalogStats = null;
+  }
   const fields = ["polymerFamilies", "verifiedCommercialGrades", "verifiedPropertyDataPoints",
     "materialsAwaitingVerification"];
   if (!catalogLayerStats || !sameCatalogGeneration(catalogPageGeneration, catalogLayerStats.generation) ||
@@ -3635,9 +3781,10 @@ function render() {
   if (needsMaterialGrid) {
     const totalPages = Math.max(1, Math.ceil(materialCatalogTotal / state.materialsPageSize));
 
-    elements.resultTitle.textContent = `${t("verifiedGradesTitle")} · ${materialCatalogTotal}`;
+    elements.resultTitle.textContent = catalogInitializing || catalogLoadError
+      ? t("verifiedGradesTitle") : `${t("verifiedGradesTitle")} · ${materialCatalogTotal}`;
     elements.emptyState.hidden = materialCatalogTotal !== 0 && !catalogLoadError;
-    elements.emptyState.textContent = catalogLoadError
+    elements.emptyState.textContent = catalogInitializing ? t("generating") : catalogLoadError
       ? t("unavailable") : state.query ? t("noMatches") : t("noVerifiedGrades");
 
     renderChips();
@@ -3656,15 +3803,25 @@ function render() {
 }
 
 function renderRecommendations(result = state.recommendationResult) {
+  elements.recommendButton.disabled = catalogInitializing || catalogLoadError || coolingDown("candidates");
+  if (catalogLoadError) {
+    elements.recommendationResults.innerHTML = `<p class="recommendation-empty" role="alert">${state.language === "zh"
+      ? "牌号目录加载失败，暂时无法推荐。请在页面上方重试，已输入的需求会保留。"
+      : "The grade catalog could not be loaded. Retry above. Your requirements are preserved."}</p>`;
+    elements.recommendationResults.setAttribute("aria-busy", "false");
+    return;
+  }
   elements.recommendationResults.setAttribute("aria-busy", String(state.recommendationLoading));
   if (state.recommendationLoading) {
     elements.recommendationResults.innerHTML = `<p class="recommendation-empty" role="status">${escapeHtml(t("generating"))}</p>`;
     return;
   }
   if (state.recommendationLoadError) {
-    elements.recommendationResults.innerHTML = `<p class="recommendation-empty" role="alert">${state.language === "zh"
-      ? "\u65e0\u6cd5\u52a0\u8f7d\u6216\u8bc4\u4f30\u63a8\u8350\u6570\u636e\uff0c\u8bf7\u91cd\u8bd5\u3002"
-      : "Recommendation data could not be loaded or evaluated. Please try again."}</p>`;
+    elements.recommendationResults.innerHTML = `<div class="recommendation-retry" role="alert"><span>${state.language === "zh"
+      ? "推荐数据加载或评估失败，已保留需求，请重试。"
+      : "Recommendation data could not be loaded or evaluated. Your requirements are preserved."}</span>
+      <button type="button" data-retry-candidates="true" ${coolingDown("candidates") ? "disabled" : ""}>${retryLabel("candidates")}</button></div>`;
+    elements.recommendationResults.querySelector("[data-retry-candidates]").addEventListener("click", runRecommendation);
     return;
   }
   const groups = result?.groups || {
@@ -3811,6 +3968,17 @@ function renderBomClarificationGuide(languageIsZh) {
 }
 
 function renderRecommendationEmptyState(result = null) {
+  if (result?.catalogEmpty && result.query) {
+    const zh = state.language === "zh";
+    elements.recommendationResults.innerHTML = `
+      <section class="recommendation-empty" role="status" data-result-state="empty-catalog">
+        <h2>${zh ? "暂无可供选型的公开牌号" : "No public grades are available for selection yet"}</h2>
+        <p>${zh ? "牌号资料仍待审核。已保留你的需求，可先在新窗口探索通用材料类型。"
+          : "Grade data is pending review. Your requirements are preserved here. Explore material families in a new tab."}</p>
+        <a class="explorer-link" href="/" target="_blank" rel="noopener noreferrer">${zh ? "探索通用材料" : "Explore general materials"} ↗</a>
+      </section>`;
+    return;
+  }
   if (result?.query && result.status && result.status !== "empty") {
     const unsupported = result.parsedRequirement?.unsupportedConstraints || [];
     const hard = result.parsedRequirement?.hardConstraints || {};
@@ -3890,12 +4058,18 @@ function renderRecommendationEmptyState(result = null) {
 }
 
 function renderRecommendationSafetyBanner(result) {
+  if (result?.status === "no_safe_match") {
+    return `<section class="recommendation-safety-banner" role="status" data-result-state="no-match">
+      <strong>${state.language === "zh" ? "没有符合全部硬性条件的牌号" : "No grade meets all hard requirements"}</strong>
+      <p>${state.language === "zh" ? "请核对下方拒绝原因，或补充相应的材料证据。" : "Review the rejection reasons below or provide the missing evidence."}</p>
+    </section>`;
+  }
   if (!result || !["needs_verification", "potential_matches"].includes(result.status)) return "";
   const unsupported = result.parsedRequirement?.unsupportedConstraints || [];
   const languageIsZh = state.language === "zh";
   const items = unsupported.map((entry) => languageIsZh ? entry.zh : entry.label);
   return `
-    <section class="recommendation-safety-banner" role="status">
+    <section class="recommendation-safety-banner" role="status" data-result-state="pending-evidence">
       <strong>${languageIsZh ? "当前只有证据不完整的潜在匹配" : "Only potential matches with missing evidence are available"}</strong>
       <p>${languageIsZh ? "缺失证据的候选不得作为已验证匹配使用。" : "Candidates with missing evidence must not be treated as verified matches."}${items.length ? ` ${languageIsZh ? "仍需外部验证" : "External verification is still required for"}: ${escapeHtml(items.join(languageIsZh ? "、" : ", "))}` : ""}</p>
     </section>
@@ -4424,6 +4598,50 @@ function getAiComparePair() {
   return getSelectedMaterials().slice(0, 2);
 }
 
+function rejectedForCurrentRequest(item) {
+  const result = state.recommendationResult;
+  return result?.rejectedMaterialIds?.includes(item.id) ||
+    result?.groups?.rejectedMaterials?.some((candidate) => candidate.material.id === item.id);
+}
+
+function canSendToAi(item) {
+  const quality = item?.data_quality;
+  return quality?.recommendation_eligible === true && ["high", "medium"].includes(quality.level) &&
+    !quality.reference_only && !rejectedForCurrentRequest(item);
+}
+
+function updateAiControls() {
+  const seconds = Math.ceil((aiCooldownUntil - Date.now()) / 1000);
+  const update = (button, notice, label, items, allowed, pending, cached) => {
+    const names = items.map(materialName).join(" / ");
+    button.setAttribute("aria-label", names ? `${label} · ${names}` : label);
+    button.disabled = !allowed || pending || (!cached && seconds > 0);
+    notice.hidden = !allowed || pending;
+    notice.textContent = cached ? t("aiCachedNotice") : seconds > 0 ? t("aiCooldown", seconds) : t("aiDisclosure");
+  };
+  const item = state.activeMaterial;
+  const key = getLanguageCacheKey(item?.id);
+  update(elements.runAiAnalysisButton, elements.aiAnalysisNotice, t("analyzeWithAi"),
+    item ? [item] : [], canSendToAi(item), pendingAnalyses.has(key), state.analysisCache.has(key));
+  const pair = getAiComparePair();
+  update(elements.runAiCompareButton, elements.aiCompareNotice, t("compareWithAi"),
+    pair, pair.length === 2 && pair.every(canSendToAi), Boolean(aiComparisonInteraction.pending),
+    state.aiCompareCache.has(getAiCompareCacheKey(pair)));
+}
+
+// Analysis and comparison share a server budget. Only re-enable controls, never auto-retry.
+function observeAiRateLimit(response) {
+  if (response.status !== 429) return;
+  aiCooldownUntil = Math.max(aiCooldownUntil, Date.now() + (retryAfterMs(response) || 1000));
+  window.clearTimeout(aiCooldownTimer);
+  function refresh() {
+    updateAiControls();
+    const remaining = aiCooldownUntil - Date.now();
+    if (remaining > 0) aiCooldownTimer = window.setTimeout(refresh, Math.min(1000, remaining));
+  }
+  refresh();
+}
+
 function getAiCompareCacheKey(pair, language = state.language) {
   return JSON.stringify([language, pair.map((item) => item.id)]);
 }
@@ -4452,7 +4670,7 @@ function renderAiComparePanel() {
   const pair = selectedItems.slice(0, 2);
   const hasPair = pair.length === 2;
 
-  elements.runAiCompareButton.disabled = !hasPair;
+  updateAiControls();
 
   if (!hasPair) {
     elements.aiCompareTitle.textContent = t("selectTwoMaterials");
@@ -4462,6 +4680,12 @@ function renderAiComparePanel() {
   }
 
   elements.aiCompareTitle.textContent = `${pair[0].abbr} vs ${pair[1].abbr}`;
+
+  if (!pair.every(canSendToAi)) {
+    elements.aiCompareStatus.textContent = t("unavailable");
+    elements.aiCompareContent.replaceChildren(renderTextElement("p", t("aiPairBlocked"), "recommendation-empty"));
+    return;
+  }
 
   if (aiComparisonInteraction.pending) {
     renderAiComparisonLoading(pair);
@@ -4487,7 +4711,7 @@ function renderAiComparePanel() {
 async function runAiComparison() {
   syncAiComparisonContext();
   const pair = getAiComparePair();
-  if (pair.length !== 2) return;
+  if (pair.length !== 2 || !pair.every(canSendToAi)) return;
 
   if (aiComparisonInteraction.pending) return aiComparisonInteraction.pending.promise;
 
@@ -4497,6 +4721,7 @@ async function runAiComparison() {
     renderAiComparePanel();
     return;
   }
+  if (Date.now() < aiCooldownUntil) return;
 
   const request = {
     key: cacheKey, generation: aiComparisonInteraction.generation,
@@ -4513,9 +4738,10 @@ async function runAiComparison() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ materialIds: request.materialIds, language: request.language })
       });
+      observeAiRateLimit(response);
       if (!ownsAiComparisonRequest(request)) return;
       const payload = await response.json();
-      if (!ownsAiComparisonRequest(request)) return;
+      if (!ownsAiComparisonRequest(request) || !getAiComparePair().every(canSendToAi)) return;
 
       if (!response.ok) {
         throw new Error(payload.error || payload.detail || "AI comparison failed");
@@ -4533,7 +4759,10 @@ async function runAiComparison() {
       renderAiComparisonError(request.pair, error);
     } finally {
       // An obsolete completion must not release a newer interaction's pending request.
-      if (ownsAiComparisonRequest(request)) aiComparisonInteraction.pending = null;
+      if (ownsAiComparisonRequest(request)) {
+        aiComparisonInteraction.pending = null;
+        updateAiControls();
+      }
     }
   })();
   return request.promise;
@@ -4602,6 +4831,7 @@ function legacyShowDetail(id) {
 
 async function showDetail(id) {
   const requestId = ++detailRequestId;
+  elements.analysisSlot.append(elements.analysisPanel);
   state.selectedMaterialId = id;
   state.activeMaterial = null;
   state.activeMaterialError = null;
@@ -4722,29 +4952,27 @@ async function showDetail(id) {
   }
 }
 
-async function selectMaterialForAnalysis(item, requestId = detailRequestId) {
+function selectMaterialForAnalysis(item, requestId = detailRequestId) {
   if (requestId !== detailRequestId) return;
-  const analysisRequestId = ++activeAnalysisRequestId;
   state.selectedMaterialId = item.id;
   state.activeMaterial = item;
   state.activeMaterialError = null;
-  elements.analysisTitle.textContent = `${materialName(item)} (${item.abbr})`;
+  rerenderActiveAnalysis();
   if (state.route === "copilot") {
     updateCopilotContext();
   }
+}
 
-  if (item.data_quality?.recommendation_eligible === false) {
-    renderAnalysisQualityBlocked(item);
-    return;
-  }
-
+async function runAiAnalysis() {
+  const item = state.activeMaterial;
+  if (!canSendToAi(item)) return;
   const cacheKey = getLanguageCacheKey(item.id);
-  if (state.analysisCache.has(cacheKey)) {
-    renderAnalysis(item, state.analysisCache.get(cacheKey), t("cachedAnalysis"));
-    return;
-  }
-
-  renderAnalysisLoading(item);
+  if (state.analysisCache.has(cacheKey)) return rerenderActiveAnalysis();
+  if (pendingAnalyses.has(cacheKey) || Date.now() < aiCooldownUntil) return;
+  const current = () => state.activeMaterial?.id === item.id && getLanguageCacheKey(item.id) === cacheKey &&
+    canSendToAi(state.activeMaterial);
+  pendingAnalyses.add(cacheKey);
+  rerenderActiveAnalysis();
 
   try {
     const response = await fetch(apiUrl("/api/material-analysis"), {
@@ -4752,24 +4980,33 @@ async function selectMaterialForAnalysis(item, requestId = detailRequestId) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ materialId: item.id, language: state.language })
     });
+    observeAiRateLimit(response);
     const payload = await response.json();
 
     if (!response.ok) {
       throw new Error(payload.error || payload.detail || "AI analysis failed");
     }
 
+    if (payload?.materialId !== item.id || !payload.analysis) {
+      throw new Error("Invalid AI analysis material identity.");
+    }
+    if (!current()) return;
+    renderAnalysis(item, payload.analysis, t("generatedByGpt"));
     state.analysisCache.set(cacheKey, payload.analysis);
-    if (analysisRequestId === activeAnalysisRequestId && state.activeMaterial?.id === item.id && getLanguageCacheKey(item.id) === cacheKey) {
-      renderAnalysis(item, payload.analysis, t("generatedByGpt"));
-    }
   } catch (error) {
-    if (analysisRequestId === activeAnalysisRequestId && state.activeMaterial?.id === item.id && getLanguageCacheKey(item.id) === cacheKey) {
-      renderAnalysisError(item, error);
-    }
+    if (current()) renderAnalysisError(item, error);
+  } finally {
+    pendingAnalyses.delete(cacheKey);
+    updateAiControls();
   }
 }
 
 function renderAnalysisQualityBlocked(item) {
+  if (rejectedForCurrentRequest(item)) {
+    elements.analysisStatus.textContent = t("unavailable");
+    elements.analysisContent.replaceChildren(renderTextElement("p", t("aiRejected"), "recommendation-empty"));
+    return;
+  }
   const languageIsZh = state.language === "zh";
   const issues = Array.isArray(item.data_quality?.issues) ? item.data_quality.issues : [];
   elements.analysisStatus.textContent = languageIsZh ? "数据已阻断" : "Data blocked";
@@ -4825,6 +5062,7 @@ function renderAnalysisError(item, error) {
 }
 
 init().catch(() => {
+  if (catalogLoadError) return; // A recoverable catalog notice is already visible.
   elements.recommendationResults.innerHTML = `<p class="recommendation-empty">${t("unavailable")}</p>`;
   elements.materialsGrid.innerHTML = "";
   elements.emptyState.hidden = false;

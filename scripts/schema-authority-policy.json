@@ -11,6 +11,9 @@
     "scripts/test-evidence-quality.js",
     "scripts/test-evidence-schema.py",
     "scripts/test-evidence-ui-contract.js",
+    "scripts/test-explorer-matching.js",
+    "scripts/test-phase-a-boundaries.js",
+    "scripts/test-workspace-recovery.js",
     "scripts/test-material-query.js",
     "scripts/test-property-projection.js",
     "scripts/test-readiness.js",
@@ -91,14 +94,14 @@
     "openai-responses.js": "9b5dcd69ca5e377ba8db96e8639fe3adc469513c27a77f3852b9171f8c3f1c0d",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
     "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
-    "public/app.js": "bd7b85079767c5ae5b418ade82bd5079a80cf264ed3636262a9b6e6e7dba37b9",
-    "public/assets/explorer/explorer.js": "43cacc4ce82fe2425abe0b18de8a70306227d74f62c1fa295f6eff04e1dd8e71",
+    "public/app.js": "fe2b620d1f8efc2ebca20af58197799800f8c636894f1241e6eb889a43823171",
+    "public/assets/explorer/explorer.js": "2a854d7eec87cd245c58994e5b210361dccecb32b082b26f6ac16f4c1fa3325b",
     "public/assets/explorer/samples.js": "b1f90f9071f4cb7cd392ab6763e1b81f6c3d39ca59fd879909f2cc60b560f62f",
     "public/catalog-layer.js": "933b580b5a1695caf90816c1ea53e12879c02e6831ae25152761621d88454a08",
     "public/catalog-search.js": "3aa192ef608f264096e66a76066199e33b353d23c7e6afe64efdd2fbc3052cf5",
     "public/config.js": "ca0ccabb8f0605989cc36f5b57e64aa32d482f95bd3d82336dae9146c5a36a36",
     "public/polymer-families.js": "211d25e92dbb91a1f1ee29fc15d995bfaff110ee6d9e3433ff181b237d61a6ec",
-    "public/recommendation-engine.js": "aa2fe62d92be6a0eb7bc115491033b990ccfe9ed341e87a94462d42c92eed6eb",
+    "public/recommendation-engine.js": "77b025e18b4e550021b63f2ac8e057ef79e6eea61913ac7d13888192782c41e6",
     "schema-contract.js": "7febf91aaf81cab477c1f5f521da8edb9265455aff8e1af26ff753d0e414e8c3",
     "scripts/additional-materials.js": "ce099c5de919255196f23982d3ef58d2454f9759448f6defcdfbd23703b007dd",
     "scripts/analyze-database-storage.py": "47633ad999f25c070273db6c978fbe57d3c9591f0eabc2bdf65438e58b43a137",
@@ -129,7 +132,7 @@
     "scripts/validate-material-database.js": "99954781d5d23e34c878e91caf6eaa6b864b54a97880409542ee4381151c019a",
     "scripts/validate-real-material-import.js": "88bf804e43a91d528c88f49b95c972296588847c4de79a5a30c82001af6c694d",
     "scripts/write-materials-sqlite.py": "d749111d7a0413a0076d49e47784ee24f2b330a96c48278630d6325e68c6440d",
-    "server.js": "2801f5dbbee75a2c15f7257791c848d5bce0dd1be80206735ed96fa9973afad4"
+    "server.js": "701cb9daaa40ce8d5720e9395b594ca0a7e37ace8e269fd5031870202fc971bf"
   },
   "owners": [
     {
@@ -850,25 +853,8 @@
     },
     {
       "file": "public/app.js",
-      "owner": "loadMaterials",
-      "bodySHA256": "625cd0588d18c82f0c98c5d931c7e8be1f5a772b06fe91595585fa00141b014a",
-      "sites": [
-        {
-          "api": "all",
-          "expressionSHA256": "18c41dddc7bebcb7ffbd7122fca087b55e6ee4da339f30135c0ae4b381e20ec5"
-        },
-        {
-          "api": "all",
-          "expressionSHA256": "77d065556281c1548608ce61bccb6f7b582d8f50095ad473340779cd778c292a"
-        }
-      ],
-      "classification": "non-SQL",
-      "purpose": "Reviewed loadMaterials: Map/URLSearchParams/Promise/RegExp or application coordinator API, not SQLite. Exact callsite identity prevents a new SQL sink inheriting this classification."
-    },
-    {
-      "file": "public/app.js",
       "owner": "renderAiComparePanel",
-      "bodySHA256": "9d055cb0f1b34d7226f118114dd5f1ba9ceeaf89bf5777ee573fd51fad78142c",
+      "bodySHA256": "fe9b0905c384e088f4efce399a4daadf4d2b1b4230b59f73fd00968030d8fbbf",
       "sites": [
         {
           "api": "get",
@@ -966,11 +952,11 @@
     {
       "file": "public/app.js",
       "owner": "rerenderActiveAnalysis",
-      "bodySHA256": "4c82b124cda9dbc1b4bf3a527cd7b798314aa34e9479dafa23d6836749128421",
+      "bodySHA256": "ace048f63bf06cdeceb2813b5d1e66474056dbd6f5c234008c072fabe2bf3803",
       "sites": [
         {
           "api": "get",
-          "expressionSHA256": "1eafdcc2c1f054709ef3d7d35cbd80483b3df556d4d6e7c0a61f5d9c22aa44e8"
+          "expressionSHA256": "d33d37c245dd8dcd7dc952d840c0450190082a39ea439ffec955a8041ab85bba"
         }
       ],
       "classification": "non-SQL",
@@ -999,8 +985,21 @@
     },
     {
       "file": "public/app.js",
+      "owner": "retryAfterMs",
+      "bodySHA256": "c0875ac83163fac1bbba1535bec00cb7b89efa2bc9a5748bc50621686eb66689",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "ec8a69ff020f10f3598e8f7dff1eb83bc72dd429a8df237e20e1fd35126981f6"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Reads the HTTP Retry-After response header only."
+    },
+    {
+      "file": "public/app.js",
       "owner": "runRecommendation",
-      "bodySHA256": "ea139df285507789ff6de8456ed6efeb7f9bad4a3dde79150e5a36c7eb621345",
+      "bodySHA256": "4e2d1258980d7f14a1c8dd2d41484e041366a189769dd43db86c18e13672cf49",
       "sites": [
         {
           "api": "get",
@@ -1012,21 +1011,8 @@
     },
     {
       "file": "public/app.js",
-      "owner": "selectMaterialForAnalysis",
-      "bodySHA256": "0729b3b790e9d99006e2cc05645ad19ffc6a988929aaa50817208ff1ab538b85",
-      "sites": [
-        {
-          "api": "get",
-          "expressionSHA256": "52a07d0c5c6dd4797b8d2d3b1c5a4585dcef405c532f65504655ce884ba85f5c"
-        }
-      ],
-      "classification": "non-SQL",
-      "purpose": "Reviewed selectMaterialForAnalysis: Map/URLSearchParams/Promise/RegExp or application coordinator API, not SQLite. Exact callsite identity prevents a new SQL sink inheriting this classification."
-    },
-    {
-      "file": "public/app.js",
       "owner": "showDetail",
-      "bodySHA256": "ee7af48b797fb81ad65cb46ffb2d8531ccfeeee9df1c49b3d4383489dda3ef59",
+      "bodySHA256": "ed4914bb605e7a4e968f6e0278daaf8298d3ae6138f05dcb49e9bdaf0ca901c9",
       "sites": [
         {
           "api": "get",
@@ -1060,6 +1046,70 @@
       ],
       "classification": "non-SQL",
       "purpose": "Reviewed toggleCompare: Map/URLSearchParams/Promise/RegExp or application coordinator API, not SQLite. Exact callsite identity prevents a new SQL sink inheriting this classification."
+    },
+    {
+      "file": "public/assets/explorer/explorer.js",
+      "owner": "onclick/startExplorer/addIdentifier",
+      "bodySHA256": "4133dd377f051a4118add3b8d07bf9c97e5f17626f16350e29ed26b8a99b23ca",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "d33d37c245dd8dcd7dc952d840c0450190082a39ea439ffec955a8041ab85bba"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Reads the in-memory catalog identifier index."
+    },
+    {
+      "file": "public/assets/explorer/explorer.js",
+      "owner": "onclick/startExplorer/idf/mag/match",
+      "bodySHA256": "8d22a3f53c2cb69722069ca9d0eb11317c689c22215f148338e29219d98a0f91",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "bd0ea07d23921f88428f5fc07fefbbff401d6974489beae722353b8345148db3"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Reads the common-name alias Map before scoring examples."
+    },
+    {
+      "file": "public/assets/explorer/explorer.js",
+      "owner": "onclick/startExplorer/idf/mag/parseExclusions",
+      "bodySHA256": "401097e1025a27e20c10538415efa57a5d83454becb55ea4858d4b4ed5256510",
+      "sites": [
+        {
+          "api": "exec",
+          "expressionSHA256": "897a0cc48ae469450f2341b8daa357d6654ab38853a8434b26dc6d1dc8eeccad"
+        },
+        {
+          "api": "exec",
+          "expressionSHA256": "897a0cc48ae469450f2341b8daa357d6654ab38853a8434b26dc6d1dc8eeccad"
+        },
+        {
+          "api": "exec",
+          "expressionSHA256": "897a0cc48ae469450f2341b8daa357d6654ab38853a8434b26dc6d1dc8eeccad"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Runs local regular expressions on the search text."
+    },
+    {
+      "file": "public/assets/explorer/explorer.js",
+      "owner": "onclick/startExplorer/lookup",
+      "bodySHA256": "1868a928124b7b40e70db72f2a87b7d3fc1fbe76da61e92c15639946d1c48262",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "0538df7c640d92164f181ff3faedd9c3fecf4e64da4c4af0b6dfa29e0e85e23b"
+        },
+        {
+          "api": "get",
+          "expressionSHA256": "5853d3458df3b807e5b41024cb0f91696d31442b1e128e938dbf3a51b911d8ad"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Looks up exact catalog names and codes in in-memory Maps."
     },
     {
       "file": "public/recommendation-engine.js",
@@ -2234,7 +2284,7 @@
     {
       "file": "server.js",
       "owner": "<module>",
-      "bodySHA256": "f7ad0a6276eb70ec7d18859256d339f2d2a83d8aa62ae781059fa65dad3935d4",
+      "bodySHA256": "a08d3c0e74850025314bf4afe9a7e5917541ddd2a275c1a9bd084ec62a4e6f76",
       "sites": [
         {
           "api": "get",
@@ -2259,7 +2309,7 @@
     {
       "file": "server.js",
       "owner": "handleMaterialAnalysis",
-      "bodySHA256": "f0f04dfdd95cc07639098db5d05f7c7dab586e17af4061e8fa77a24a465c4585",
+      "bodySHA256": "4f9f4c3e6423111891262cb6508f2bdbcf962a873cebba6b500fa0d7d82ad3af",
       "sites": [
         {
           "api": "run",
@@ -2272,7 +2322,7 @@
     {
       "file": "server.js",
       "owner": "handleMaterialComparison",
-      "bodySHA256": "f0d5acf00df5572c139859dc8294da9bc72a8eda7edde1343b1a2379d54a1acb",
+      "bodySHA256": "6b91ec54071e32a2fbc6c4dacf0ca824c394dffeb8f162377b80b037fe22ac3d",
       "sites": [
         {
           "api": "run",

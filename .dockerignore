@@ -3,8 +3,9 @@
 .agents
 .worktrees
 worktrees
-.env
-.env.local
+# No environment files (including templates) in any build stage.
+**/*.env
+**/*.env.*
 node_modules
 PROJECT_STATE.md
 **/__pycache__

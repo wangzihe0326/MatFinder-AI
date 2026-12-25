@@ -336,6 +336,8 @@ function ignored(file, text) {
 }
 function contextGate(text) {
   for (const file of ["PROJECT_STATE.md", "scripts/__pycache__/write-materials-sqlite.cpython-312.pyc",
+    ".env", ".env.local", ".env.production", ".env.production.local", ".env.example",
+    "config/production.env", "nested/.env", "nested/config/.env.staging", "nested/config/service.env.local",
     "nested/new.pyc", "nested/NEW.PYC", "runtime/unknown.pyo", "nested/archive.pyz",
     "matfinder.db-wal", "nested/copy.db-shm", "nested/copy.db-journal", "nested/output.db",
     "matfinder.db.catalog-stats.json", "nested/copy.db.catalog-stats.json",

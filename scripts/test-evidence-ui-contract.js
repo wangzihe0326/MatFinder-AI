@@ -36,13 +36,16 @@ assert.ok(
   "Rejected recommendations must visibly block comparison and AI analysis."
 );
 assert.ok(
-  serverSource.includes('material.data_quality?.recommendation_eligible === false'),
-  "Server-side AI analysis must reject non-eligible evidence."
+  serverSource.includes("quality?.recommendation_eligible === true") &&
+    serverSource.includes("quality.reference_only !== true") &&
+    serverSource.includes('quality.level === "high" || quality.level === "medium"') &&
+    serverSource.includes("if (!canUseExternalAi(material))"),
+  "Server-side AI analysis must require eligible, non-reference evidence."
 );
 assert.ok(
-  serverSource.includes('item.data_quality?.level === "quarantined"') &&
+  serverSource.includes("pair.filter((item) => !canUseExternalAi(item))") &&
     serverSource.includes("repository.getMaterialById(id)"),
-  "Server-side comparison must reject quarantined and non-public legacy materials."
+  "Server-side AI comparison must apply the same eligibility gate and exclude non-public materials."
 );
 
 process.stdout.write("Evidence UI contract tests passed.\n");

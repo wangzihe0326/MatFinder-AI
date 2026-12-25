@@ -462,7 +462,8 @@ async function catalogStatsDegradationChecks() {
     await read("loadMaterials()");
     assert.equal(read("materials[0].id"), "AD08-BROWSE", statsMode);
     assert.equal(read("materialCatalogTotal"), 1);
-    assert.equal(mainPaths.length, 4, "No polling/rebuilding");
+    assert.deepEqual(mainPaths.map(url => url.split("?")[0]).sort(), ["/api/catalog-stats", "/api/materials"],
+      "Fetch stats and grades once. Family and pilot requests wait for their own routes.");
     read("renderCatalogStats()");
     if (["good", "zero"].includes(statsMode)) {
       assert.equal(String(node("#homeVerifiedGradeCount").textContent), statsMode === "zero" ? "0" : "3");
@@ -1132,6 +1133,84 @@ async function entityFrontendChecks() {
     assert.ok(second.includes("1.8 g/cm3"));
   });
 
+  await check("ten details including rejected grades send zero AI calls, even past the displayed five", async () => {
+    const entries = new Map(Array.from({ length: 10 }, (_, i) => [`R${i}`, full(`R${i}`, i < 7 ? 40 : 80)]));
+    state.analysisCache.clear();
+    node("#requirementInput").value = "tensile strength at least 50 MPa";
+    fixedResponse({ items: [...entries.values()], total: 10, eligibleTotal: 10, referenceTotal: 0, complete: true, bounded: false });
+    await read("runRecommendation()");
+    assert.equal(state.recommendationResult.groups.rejectedMaterials.length, 5);
+    assert.equal(state.recommendationResult.rejectedMaterialIds.length, 7);
+    respondDetails(entries); paths.length = 0;
+    for (const [id, item] of entries) {
+      if (id === "R0") await recommendationAction("detail-id", id);
+      else await read(`showDetail("${id}")`);
+      assert.equal(state.activeMaterial, item);
+      const rejected = item.tensile < 50;
+      assert.equal(node("#runAiAnalysisButton").disabled, rejected);
+      if (rejected) {
+        assert.ok(node("#analysisContent").textContent.includes("current requirements"));
+        await node("#runAiAnalysisButton").emit("click"); // Guard the handler even if disabled is bypassed.
+      }
+    }
+    assert.deepEqual(paths, [...entries.keys()].map((id) => `/api/materials/${id}`));
+    await read('toggleCompare("R0");'); await read('toggleCompare("R9")'); read('setRoute("compare")');
+    assert.equal(node("#runAiCompareButton").disabled, true);
+    await node("#runAiCompareButton").emit("click");
+    assert.equal(paths.length, 10);
+    node("#clearRecommendationButton").emit("click");
+    assert.equal(node("#runAiCompareButton").disabled, false);
+  });
+
+  await check("manual analysis deduplicates, checks response identity, retries and reuses a valid result", async () => {
+    const A = full("A"); state.analysisCache.clear();
+    respondDetails(new Map([["A", A]])); await read('showDetail("A")');
+    assert.equal(node("#runAiAnalysisButton").disabled, false);
+    assert.ok(node("#aiAnalysisNotice").textContent.includes("OpenAI"));
+    let release; const posts = [];
+    fetchHandler = async (url, options) => {
+      assert.equal(url, "/api/material-analysis"); assert.equal(options.method, "POST");
+      posts.push(JSON.parse(options.body));
+      return new Promise((resolve) => { release = resolve; });
+    };
+    const invoke = () => node("#runAiAnalysisButton").emit("click");
+    const first = invoke(), duplicate = invoke();
+    assert.deepEqual(posts, [{ materialId: "A", language: "en" }]);
+    assert.equal(node("#runAiAnalysisButton").disabled, true);
+    release(ok({ materialId: "B", analysis: analysis("B", "en") }));
+    await Promise.all([first, duplicate]);
+    assert.equal(state.analysisCache.size, 0);
+    assert.equal(node("#runAiAnalysisButton").disabled, false);
+    const retry = invoke(); release(ok({ materialId: "A", analysis: analysis("A", "en") }));
+    await retry; await invoke();
+    assert.equal(posts.length, 2); assert.ok(node("#analysisContent").textContent.includes("ANALYSIS-A-en"));
+  });
+
+  await check("AI cooldown follows Retry-After across analysis and comparison without automatic retries", async () => {
+    const A = full("A"), B = full("B"); state.analysisCache.clear(); state.aiCompareCache.clear();
+    respondDetails(new Map([["A", A], ["B", B]]));
+    await read('showDetail("A")'); await read('toggleCompare("A")'); await read('toggleCompare("B")');
+    read('setRoute("compare")'); paths.length = 0;
+    const now = read("Date.now");
+    try {
+      run("Date.now = () => 10000");
+      fetchHandler = async () => ({ ok: false, status: 429, headers: { get: () => "12" },
+        json: async () => ({ error: "Rate limited" }) });
+      for (const selector of ["#runAiAnalysisButton", "#runAiCompareButton"]) {
+        await node(selector).emit("click");
+        assert.equal(node("#runAiAnalysisButton").disabled, true);
+        assert.equal(node("#runAiCompareButton").disabled, true);
+        assert.ok(node("#aiAnalysisNotice").textContent.includes("12 s"));
+        assert.ok(node("#aiCompareNotice").textContent.includes("12 s"));
+        await node("#runAiCompareButton").emit("click"); await node("#runAiAnalysisButton").emit("click");
+        run("Date.now = ((deadline) => () => deadline)(aiCooldownUntil)"); queuedTimer();
+        assert.equal(node("#runAiAnalysisButton").disabled, false);
+        assert.equal(node("#runAiCompareButton").disabled, false);
+      }
+      assert.deepEqual(paths, ["/api/material-analysis", "/api/material-comparison"]);
+    } finally { read("Date").now = now; run("aiCooldownUntil = 0"); }
+  });
+
   await check("late mocked analysis response cannot change the new active material", async () => {
     const A = full("A"), B = full("B"), pendingAnalysis = new Map();
     state.analysisCache.delete("en:A"); state.analysisCache.delete("en:B");
@@ -1145,13 +1224,14 @@ async function entityFrontendChecks() {
       assert.ok(["/api/materials/A", "/api/materials/B"].includes(url));
       return ok(url.endsWith("/A") ? A : B);
     };
-    await read('showDetail("A")'); await read('showDetail("B")');
+    await read('showDetail("A")'); const first = node("#runAiAnalysisButton").emit("click");
+    await read('showDetail("B")'); const second = node("#runAiAnalysisButton").emit("click");
     assert.deepEqual([...pendingAnalysis.keys()], ["A", "B"]);
-    pendingAnalysis.get("B")(ok({ analysis: analysis("B", "en") }));
-    await new Promise((resolve) => setImmediate(resolve));
+    pendingAnalysis.get("B")(ok({ materialId: "B", analysis: analysis("B", "en") }));
+    await second;
     const visible = node("#analysisContent").innerHTML;
-    pendingAnalysis.get("A")(ok({ analysis: analysis("A", "en") }));
-    await new Promise((resolve) => setImmediate(resolve));
+    pendingAnalysis.get("A")(ok({ materialId: "A", analysis: analysis("A", "en") }));
+    await first;
     assert.equal(state.activeMaterial, B); assert.equal(node("#analysisContent").innerHTML, visible);
     assert.ok(visible.includes("ANALYSIS-B-en"));
   });
@@ -1164,11 +1244,12 @@ async function entityFrontendChecks() {
       assert.equal(url, "/api/material-analysis"); assert.equal(options.method, "POST");
       return new Promise((resolve) => { finishAnalysis = resolve; });
     };
-    await read('showDetail("A")'); node("#closeDialogButton").emit("click");
+    await read('showDetail("A")'); const request = node("#runAiAnalysisButton").emit("click");
+    node("#closeDialogButton").emit("click");
     assert.equal(state.activeMaterial, A);
     const closedDetail = node("#detailContent").innerHTML;
-    finishAnalysis(ok({ analysis: analysis("A", "en") }));
-    await new Promise((resolve) => setImmediate(resolve));
+    finishAnalysis(ok({ materialId: "A", analysis: analysis("A", "en") }));
+    await request;
     assert.equal(node("#detailDialog").open, false); assert.equal(state.activeMaterial, A);
     assert.equal(node("#detailContent").innerHTML, closedDetail);
     assert.ok(node("#analysisContent").innerHTML.includes("ANALYSIS-A-en"));
@@ -1252,6 +1333,17 @@ async function comparisonFrontendChecks() {
     await select("B"); await select("C");
     assert.deepEqual(selected(), ["A", "C"]);
   };
+
+  await check("local reference comparison stays readable but cannot send either profile to AI", async () => {
+    const item = fixtures.get("A");
+    item.data_quality = { ...item.data_quality, recommendation_eligible: false, reference_only: true, level: "low" };
+    read("render()"); assert.deepEqual(selected(), ["A", "B"]);
+    assert.equal(node("#runAiCompareButton").disabled, true);
+    await invoke(); await read('showDetail("A")');
+    assert.equal(node("#runAiAnalysisButton").disabled, true);
+    await node("#runAiAnalysisButton").emit("click");
+    assert.equal(posts.length, 0);
+  });
 
   await check("A normal success and same-context cache reuse", async () => {
     const request = invoke();

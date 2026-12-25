@@ -970,6 +970,8 @@
           parsedRequirement,
           recommendations,
           groups,
+          // AI eligibility follows the full result, even beyond the five visible cards.
+          rejectedMaterialIds: evaluated.filter((entry) => entry.bucket === "rejected").map((entry) => entry.material.id),
           status: groups.verifiedMatches.length
             ? "verified_matches"
             : groups.potentialMatches.length

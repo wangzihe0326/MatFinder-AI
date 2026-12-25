@@ -8,7 +8,8 @@ async function loadMaterials() {
   if (!Array.isArray(rows) || !rows.length) throw new Error('Catalog empty')
   return rows
 }
-loadMaterials().then(startExplorer).catch(() => {
+if (typeof module === 'object' && module.exports) module.exports = startExplorer
+else loadMaterials().then(startExplorer).catch(() => {
   const target = document.getElementById('content')
   target.textContent = '通用材料加载失败，请刷新重试。 Could not load materials. '
   const retry = document.createElement('button')
@@ -103,7 +104,7 @@ const CASES = [
 
 // Local bilingual material search and explainable nearest-neighbour recommendation.
 const cats={Plastics:'塑料',Metals:'金属',Elastomers:'弹性体',Composites:'复合材料',Ceramics:'陶瓷',Thermosets:'热固性材料',Foams:'泡沫',Adhesives:'胶黏剂',Coatings:'涂层',Sealants:'密封剂',Fibers:'纤维'}
-const norm=s=>String(s).normalize('NFKC').toLowerCase().replace(/[‑–—]/g,'-').replace(/aluminium/g,'aluminum').trim()
+const norm=s=>String(s).normalize('NFKC').toLowerCase().replace(/[‐‑–—]/g,'-').replace(/aluminium/g,'aluminum').trim().replace(/\s+/g,' ')
 const compact=s=>norm(s).replace(/[^a-z0-9\u3400-\u9fff]/g,'')
 const words=s=>norm(s).match(/[a-z0-9]+|[\u3400-\u9fff]+/g)||[]
 const unique=xs=>[...new Set(xs)]
@@ -136,7 +137,23 @@ const library=DATA.map((r,i)=>{
  const rank=samples.indexOf(r.code)
  return {...r,i,title,wordset:new Set(words(index)),index:norm(index),cc:compact(r.code),pop:rank>=0?rank:100+i}
 })
-const libraryCodeExists=new Set(library.map(r=>r.cc))
+// A category word inside a full name must not filter out the record itself.
+// Keep all rows for shared names and codes, and prefer literal punctuation
+// (e.g. CF/PEEK vs CF-PEEK) before trying a compact code like "PA 66".
+const identifiers=new Map(), codes=new Map()
+function addIdentifier(index,key,row){
+ if(!index.has(key))index.set(key,[])
+ const entries=index.get(key)
+ if(!entries.includes(row))entries.push(row)
+}
+for(const r of library){
+ for(const value of [r.code,r.zh,r.en])addIdentifier(identifiers,norm(value),r)
+ addIdentifier(codes,r.cc,r)
+}
+function lookup(q){
+ return identifiers.get(q)||(/^[a-z0-9 .\/-]+$/.test(q)&&codes.get(compact(q)))
+}
+const commonNames=new Map([['acrylic','PMMA'],['teflon','PTFE'],['特氟龙','PTFE'],['铁氟龙','PTFE']])
 const natural=[['轻量、强度高的无人机机架','A lightweight, high strength drone frame'],['户外透明防护罩，要求抗冲击','A transparent, impact-resistant outdoor guard'],['耐磨、低摩擦的精密齿轮','Wear-resistant precision gears with low friction'],['耐摔的手机外壳，适合注塑','An impact-resistant phone case for injection molding'],['耐油、有弹性的密封圈','A flexible, oil-resistant seal'],['容易加工的轻量化散热器','A lightweight, machinable heat sink']]
 function scoreSearch(r,q){
  if(!q)return 1
@@ -147,7 +164,7 @@ function scoreSearch(r,q){
  const tokens=words(q)
  if(tokens.length===1&&/^[a-z0-9]+$/.test(q)){
   if(words(r.code).includes(q))return 102
-  if(r.cc.startsWith(c)&&(!libraryCodeExists.has(c)||/^\d+$/.test(q)))return 96
+  if(r.cc.startsWith(c)&&(!codes.has(c)||/^\d+$/.test(q)))return 96
   if(r.wordset.has(q))return r.title.includes(q)?88:62
   if(q.length<=2)return 0
   if(!/^\d+$/.test(q)&&[...r.wordset].some(t=>t.startsWith(q)))return 46
@@ -221,37 +238,121 @@ function nearby(q){
 // Only treat explicit families and categories as hard filters. Keep screening
 // examples separate from commercial catalog queries and verified properties.
 const families=[
- [/不锈钢|stainless steel|\binox\b/,/stainless/],
- [/铝合金|铝材|\baluminum\b/,/aluminum/],
- [/钛合金|\btitanium\b/,/titanium/],
- [/硅胶|硅橡胶|\bsilicone rubber\b/,/silicone/],
- [/尼龙|\bnylon\b/,/polyamide|nylon/],
- [/碳纤维|\bcarbon fib(?:er|re)\b/,/carbon[- ]fib|^cf[-/]/]
+ [/不锈钢|stainless steel|\binox\b/,r=>/stainless/.test(r.title)],
+ [/铝合金|\b(?:aluminum|al)[ -]+alloys?\b/,r=>r.cat==='Metals'&&r.zh.startsWith('铝合金')],
+ [/铝材|\baluminum\b(?![ -]+alloys?\b)/,r=>/aluminum/.test(r.title)],
+ [/钛合金|\btitanium\b/,r=>/titanium/.test(r.title)],
+ [/硅胶|硅橡胶|\bsilicone rubber\b/,r=>/silicone/.test(r.title)],
+ [/尼龙|\bnylon\b/,r=>/polyamide|nylon/.test(r.title)],
+ [/碳纤维|\bcarbon fib(?:er|re)\b/,r=>/carbon[- ]fib|^cf[-/]/.test(r.title)]
 ]
 function categories(q){
  const tokens=words(q)
  return Object.keys(cats).filter(k=>q.includes(cats[k])||tokens.includes(k.toLowerCase().replace(/s$/,''))||tokens.includes(k.toLowerCase()))
 }
+// PE denotes the polyethylene family here. Prefix matching would also pull in
+// PEEK and PET, which are different materials.
+function polyethylene(r){
+ // Use whole catalog identifiers. 聚乙烯醇 (PVA) shares a prefix only.
+ return /^(?:HDPE|LDPE|LLDPE|MDPE|HMWPE|UHMWPE|PEX|RM-PE|WPC-PE)(?:$|[ -])/.test(r.code)
+}
+const peTerms = ['pe','聚乙烯','polyethylene']
+// Consume complete material names, including lists. Never pass an unresolved
+// negative clause to the positive similarity scorer.
+const exclusionTerms=unique([
+ ...identifiers.keys(),...codes.keys(),...commonNames.keys(),...peTerms,
+ ...Object.entries(cats).flatMap(([en,zh])=>[zh,en.toLowerCase(),en.toLowerCase().replace(/s$/,'')]),
+ '不锈钢','硅橡胶','铝合金','铝材','钛合金','碳纤维','尼龙','硅胶','stainless steel','inox',
+ 'aluminum','aluminum alloy','aluminum alloys','titanium','carbon fiber','carbon fibre','silicone rubber','nylon'
+]).sort((a,b)=>b.length-a.length)
+const exclusionCue=/(?:禁止|禁用|不要|不用|不想用|不考虑|不含|不能|不允许|不采用|不使用|避免|排除|去除|除去|除了|不需要)\s*(?:使用|采用|包含|用)?\s*|\b(?:without|exclude|excluding|avoid|except(?: for)?|no|not(?: use| using| made of)?)\b\s*/
+function exclusionTerm(text){
+ return exclusionTerms.find(key=>text.startsWith(key)&&
+  !(/[a-z0-9]$/.test(key)&&/^[a-z0-9-]/.test(text.slice(key.length))))
+}
+function excludes(term){
+ // A trade name cannot be used to prove a composition exclusion.
+ if(commonNames.has(term))return null
+ if(peTerms.includes(term))return polyethylene
+ const related=lookup(term)
+ if(related)return r=>related.some(base=>{
+  // Component boundaries keep PC out of PC/ABS, GF-PC and PC-GF30,
+  // without treating unrelated PCTG or WPC-PE as polycarbonate.
+  return r===base||words(r.code).includes(base.cc)||compact(r.code.split('-')[0])===base.cc||
+   (base.code==='ABS'&&/\bacrylonitrile butadiene styrene\b/.test(norm(r.en)))
+ })
+ const family=families.find(([re])=>re.test(term))
+ if(family)return family[1]
+ const cat=categories(term)
+ if(cat.length)return r=>cat.includes(r.cat)
+}
+function parseExclusions(input){
+ let rest=input.replace(/\bnon[ -]?metals?(?:lic)?\b/g,'without metal')
+  .replace(/\bnon[ -](?=[a-z])/g,'without ')
+  .replace(/\b([a-z][a-z0-9/-]*)[ -]free\b/g,'without $1')
+  // Only treat 无/非 as negation before an identifier. Keep 无人机 and 非常 intact.
+  .replace(/[无非]\s*/g,(word,i,s)=>exclusionTerm(s.slice(i+word.length))?'禁用':word)
+  .replace(/(^|[^排去])除[了去]?\s*([^,。;]{1,48}?)(?:以外|之外|外)/g,'$1禁用$2 ')
+  .replace(/(^|[,。;\s])([^,。;\s]{1,48}?)(?:以外|之外)/g,'$1禁用$2 ')
+ let positive='',cue
+ const forbidden=[]
+ while((cue=exclusionCue.exec(rest))){
+  positive+=rest.slice(0,cue.index)+' '
+  rest=rest.slice(cue.index+cue[0].length)
+  while(true){
+   const term=exclusionTerm(rest)
+   if(!term)return null
+   const predicate=excludes(term)
+   if(!predicate)return null
+   forbidden.push(predicate)
+   rest=rest.slice(term.length).trimStart()
+   const separator=/^(?:以及|或者|及|和|或|与|、|&|\+|\/|(?:and|or)\b)\s*/.exec(rest)
+   if(separator)rest=rest.slice(separator[0].length)
+   else{
+    // Commas can also separate the next positive use case.
+    const afterComma=rest.replace(/^,\s*(?:(?:and|or)\s+)?/,'')
+    if(afterComma===rest||!exclusionTerm(afterComma))break
+    rest=afterComma
+   }
+   if(exclusionCue.exec(rest)?.index===0)break
+  }
+  rest=rest.replace(/^(?:以外|之外|外的)/,'')
+ }
+ if(/以外|之外/.test(positive+rest))return null
+ return {query:norm(positive+rest),forbidden}
+}
 function match(q){
  q=norm(q)
- const excluded=[]
- q=q.replace(/(?:不要|不用|不想用|不考虑|不含|不能用|避免|排除|非(?=金属)|\bwithout\b|\bexclude\b|\bno\b|\bavoid\b)\s*(不锈钢|硅橡胶|铝合金|钛合金|碳纤维|尼龙|硅胶|塑料|金属|复合材料|陶瓷|弹性体|热固性材料|粘合剂|胶黏剂|泡沫|涂层|纤维|密封剂|stainless steel|carbon fiber|[a-z][a-z0-9\/-]*)/g,(all,v)=>{excluded.push(v);return ' '}).trim()
+ const exact=lookup(q)
+ if(exact){
+  const direct=exact.map(r=>({r,score:130}))
+  return {direct,ranked:direct.slice(),cases:[]}
+ }
+ if(peTerms.includes(q)){
+  const direct=library.filter(polyethylene).map(r=>({r,score:120}))
+  return {direct,ranked:direct.slice(),cases:[]}
+ }
+ // General examples have no verified numeric properties. A hard limit cannot
+ // be applied here. A use case with a temperature hint stays exploratory.
+ const limit=/(?:[<>≤≥=]=?|小于|大于|低于|高于|不少于|不超过|至少|至多|最多|最少|不低于|不高于|超过|\b(?:less than|more than|greater than|at least|at most|up to|under|over|below|above))\s*[+-]?(?:\d|\.\d)|\d\s*(?:以内|以下|以上)/
+ if(limit.test(q))return {direct:[],ranked:[],cases:[],unsupported:true,reason:'numeric'}
+ const numeric=/\d\s*(?:°|mm\b|[gmk]?pa\b|kg\b|g\/|度|兆帕|元|毫米|牛|%)/.test(q)
+ const warp=/\bno[ -]warp(?:ing)?\b|不翘曲|无翘曲|防翘曲/g
+ const scenario=q.replace(warp,' ')
+ const parsed=parseExclusions(scenario)
+ if(!parsed)return {direct:[],ranked:[],cases:[],unsupported:true,reason:'exclusion'}
+ const {query,forbidden}=parsed
+ const alias=commonNames.get(query)
+ const notices={numeric,warp:scenario!==q,excluded:forbidden.length>0,alias}
+ q=query
  const cases=nearby(q)
  const direct=[],ranked=[]
  const scope=categories(q), requested=families.filter(([re])=>re.test(q))
- const forbidden=excluded.map(v=>{
-  const family=families.find(([re])=>re.test(v)), cat=categories(v)
-  if(family)return r=>family[1].test(r.title)
-  if(cat.length)return r=>cat.includes(r.cat)
-  if(libraryCodeExists.has(compact(v)))return r=>r.cc===compact(v)||words(r.code).includes(v)
-  return null
- })
- if(forbidden.includes(null)||/不要|不需要|排除|不允许|不能用|避免|\b(exclude|without|avoid|no)\b/.test(q))return {direct,ranked,cases,unsupported:true}
- const candidates=library.filter(r=>(!scope.length||scope.includes(r.cat))&&(!requested.length||requested.some(([,pattern])=>pattern.test(r.title)))&&!forbidden.some(f=>f(r)))
+ const candidates=library.filter(r=>(!scope.length||scope.includes(r.cat))&&(!requested.length||requested.some(([,test])=>test(r)))&&!forbidden.some(f=>f(r)))
  const parts=words(q).filter(t=>/^[a-z0-9]+$/.test(t)&&t.length>=2)
  const explicit=q?unique(library.filter(r=>!r.gen&&((r.zh.length>=2&&q.includes(r.zh))||parts.includes(r.cc)||norm(r.code)===q)).map(r=>r.code)):[]
  for(const r of candidates){
-  const literal=scoreSearch(r,q)
+  const literal=r.code===alias?120:scoreSearch(r,q)
   let score=literal>=120?10:literal>=96?2.2:literal>=76?1.55:literal*.012
   if(explicit.includes(r.code))score+=4
   if((scope.length||requested.length)&&!literal&&!explicit.length)score+=.15
@@ -271,8 +372,11 @@ function match(q){
   if(score>0)ranked.push({r,reasons,missing,score:score*(r.gen?.76:1)})
  }
  const order=(a,b)=>b.score-a.score||a.r.pop-b.r.pop
- return {direct:direct.sort(order),ranked:ranked.sort(order),cases}
+ return {direct:direct.sort(order),ranked:ranked.sort(order),cases,notices}
 }
+
+// Run exactly the browser matcher in Node without fetching data or mounting a UI.
+if(typeof document==='undefined')return {match,library,natural}
 
 const tips={
  'PC':['着重考察透明度与抗冲击性。户外使用时，另查抗紫外和表面耐刮表现。','Consider clarity and impact resistance. Check UV and scratch resistance for outdoor use.'],
@@ -398,16 +502,35 @@ function compare(){
 function toggleView(){
  return '<div class="icons">'+btn('grid',icon('grid',17),layout==='grid'?'active':'','',t('卡片视图','Grid view'))+btn('list',icon('list',17),layout==='list'?'active':'','',t('列表视图','List view'))+'</div>'
 }
+function screeningNote(model){
+ const notes=[],flags=model.notices||{}
+ if(flags.alias)notes.push(t('这是俗称或商品名，可能对应多种材料。请查看材料全名再确认。','This common or trade name can refer to more than one material. Check the full material name.'))
+ if(flags.excluded)notes.push(t('已按材料名称、代码或类别排除。样例不含完整成分，请另核实际配方。','Exclusions use material names, codes or categories. Check the actual formulation separately.'))
+ if(flags.warp)notes.push(t('仅按应用场景展示，无法验证是否翘曲。请结合工艺和试样确认。','Application examples only. Warpage depends on processing and must be tested.'))
+ if(flags.numeric)notes.push(t('数值未用于筛选。请用具体牌号的数据表核实。','Numeric values were not applied as filters. Check the specific grade data sheet.'))
+ if(/认证|食品|医用|医疗|阻燃|ul.?94|fda|food|medical|certif/i.test(q.value))notes.push(t('通用示例不能证明认证或合规。','These examples do not establish certification or compliance.'))
+ return notes.length?'<p class="screening-note"><strong>'+esc(notes.join(' '))+'</strong></p>':''
+}
 function advisor(model){
  const list=model.ranked.slice(0,3)
  const topics=model.cases.map(c=>t(c.zh,c.en))
  if(!q.value.trim())return '<h2>'+t('选择场景，或在上方输入需求','Select a scenario or describe your needs')+'</h2>'+prompts()+method()
- if(!list.length)return noMatch()
- const extra=/[0-9]+(?:\.[0-9]+)?\s*(?:°|℃|mm|mpa|kg|g\/|度|兆帕|元|毫米|牛)|认证|食品|医用|医疗|阻燃|ul.?94|fda|food|medical|certif|不含|不需要|不要|避免|排除|禁止|不允许|without|exclude|\bno\b/i.test(q.value)
- return '<div class="between heading"><div class="row"><h2>'+t('AI 推荐','AI recommendations')+'</h2><span class="badge">'+t('本地模型','Offline model')+'</span></div>'+btn('showLibrary',t('查看搜索结果','Search results')+icon('arrow',16),'link')+'</div><div class="panel"><div class="between"><div class="row"><b>'+t('识别到的需求','Detected needs')+'</b>'+tags(topics.length?topics:[q.value.slice(0,55)],'hit')+'</div>'+(list.length>1?btn('all',icon('compare')+t('对比这些材料','Compare these'),'small'):'')+'</div>'+(extra?'<p><strong>'+t('请单独确认数值、排除条件及合规要求。当前推荐无法验证这些硬性条件。','Numeric limits, exclusions and approvals are not verified by this ranking.')+'</strong></p>':'')+'<p class="sub">'+t('根据相似应用和材料标签排序。先看看这 '+list.length+' 种材料，再核对实际工况。','Ranked by related uses and material tags. Check your operating conditions before choosing.')+'</p></div><div class="grid">'+list.map((v,i)=>card(v,i)).join('')+'</div>'+method()
+ if(!list.length)return noMatch(model)
+ return '<div class="between heading"><div class="row"><h2>'+t('AI 推荐','AI recommendations')+'</h2><span class="badge">'+t('本地模型','Offline model')+'</span></div>'+btn('showLibrary',t('查看搜索结果','Search results')+icon('arrow',16),'link')+'</div><div class="panel"><div class="between"><div class="row"><b>'+t('识别到的需求','Detected needs')+'</b>'+tags(topics.length?topics:[q.value.slice(0,55)],'hit')+'</div>'+(list.length>1?btn('all',icon('compare')+t('对比这些材料','Compare these'),'small'):'')+'</div>'+screeningNote(model)+'<p class="sub">'+t('根据相似应用和材料标签排序。先看看这 '+list.length+' 种材料，再核对实际工况。','Ranked by related uses and material tags. Check your operating conditions before choosing.')+'</p></div><div class="grid">'+list.map((v,i)=>card(v,i)).join('')+'</div>'+method()
 }
 function method(){return '<div class="block"><b>'+t('本地 AI 如何推荐？','How does the offline model work?')+'</b><p class="sub" style="margin-top:6px">'+t('用 TF-IDF 和余弦相似度识别需求，从 '+training.length+' 组双语示例中选取近邻，再按照示例中的候选顺序和材料标签加权排序。离线运行，无需 API 密钥。结果是选材方向，不是工程认证。','TF-IDF and cosine similarity retrieve nearest neighbors from '+training.length+' bilingual examples. Weighted votes and catalog tags rank the candidates locally. This is a screening tool, not a qualification check.')+'</p></div>'}
-function noMatch(){return '<div class="block"><div class="between heading"><h2>'+(lastModel.unsupported?t('无法可靠解析排除条件','Unrecognized exclusion'):t('没有直接匹配的记录','No direct match'))+'</h2>'+homeLink()+'</div><p class="muted">'+(lastModel.unsupported?t('请改用明确的材料类别或正向需求。','Use a specific material category or a positive requirement.'):t('试试材料缩写、中文名或下面的使用场景。','Try an abbreviation, a material name or a use case below.'))+'</p>'+prompts()+'</div>'}
+function noMatch(model){
+ let title=t('没有直接匹配的记录','No direct match')
+ let hint=t('试试材料缩写、中文名或下面的使用场景。','Try an abbreviation, a material name or a use case below.')
+ if(model.reason==='numeric'){
+  title=t('通用示例无法按数值筛选','Numeric limits cannot be checked here')
+  hint=t('此库没有可验证的数值物性，无法判断材料是否达标。请查阅具体牌号的数据表或改用应用场景探索。','This library has no verified numeric properties. Consult a grade data sheet or explore by application.')
+ }else if(model.reason==='exclusion'){
+  title=t('无法可靠解析排除条件','Unrecognized exclusion')
+  hint=t('请指明要排除的材料代码或类别，例如“手机外壳，禁用 PC 和 ABS”。','Specify a material code or category, e.g. “phone case without PC and ABS”.')
+ }
+ return '<div class="block"><div class="between heading"><h2>'+title+'</h2>'+homeLink()+'</div><p class="muted">'+hint+'</p>'+screeningNote(model)+prompts()+'</div>'
+}
 function catalog(m){
  const savedOnly=page==='saved',fallback=!savedOnly&&!m.direct.length&&m.ranked.length
  let all=savedOnly?saved.map(i=>({r:library[i]})):(fallback?m.ranked:m.direct)
@@ -418,7 +541,8 @@ function catalog(m){
  if(order==='base')rows.sort((a,b)=>Number(a.r.gen)-Number(b.r.gen))
  const heading=savedOnly?t('我的收藏','Saved materials'):!q.value.trim()?t('材料库','Material library'):fallback?t('相关材料','Related materials'):t('搜索结果','Search results')
  let out='<div class="between heading"'+(savedOnly?' style="padding-top:26px"':'')+'><div class="row"><h2>'+heading+'</h2><span class="sub" aria-live="polite">'+many(rows)+t(' 条示例',' examples')+'</span></div><div class="tool">'+(savedOnly?homeLink():'<select id="sort" aria-label="'+t('排序','Sort')+'">'+[['featured',q.value?t('相关性','Relevance'):t('精选优先','Featured')],['abc','A – Z'],['base',t('基础优先','Base first')]].map(([v,s])=>'<option value="'+v+'" '+(order===v?'selected':'')+'>'+s+'</option>').join('')+'</select>')+toggleView()+'</div></div>'
- if(!all.length)return out+(savedOnly?'<div class="block">'+t('点击材料卡片右上角的爱心，收藏常用材料，方便下次查看。','Select the heart on any material to save it here.')+'</div>':noMatch())
+ if(!all.length)return out+(savedOnly?'<div class="block">'+t('点击材料卡片右上角的爱心，收藏常用材料，方便下次查看。','Select the heart on any material to save it here.')+'</div>':noMatch(m))
+ if(!savedOnly)out+=screeningNote(m)
  out+='<div class="filters">'+['',...Object.keys(cats).filter(k=>tally[k])].map(k=>btn('filter',k?catName(k):t('全部','All'),category===k?'active':'',k)).join('')+'</div>'
  if(fallback)out+='<div class="row" style="margin-bottom:16px"><span class="muted">'+t('已按需求关联材料，查看前三项的推荐理由。','Showing related items. Explore the reasoning for the top picks.')+'</span>'+btn('recommend',icon('spark')+t('查看 AI 推荐','Ask AI'),'link')+'</div>'
  out+='<div class="grid '+layout+'">'+rows.slice(0,count).map(v=>card(v)).join('')+'</div>'

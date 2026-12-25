@@ -1,4 +1,5 @@
 const http = require("node:http");
+const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
@@ -28,8 +29,12 @@ const {
 const rootDir = __dirname;
 const publicDir = path.join(rootDir, "public");
 const realPublicDir = fs.realpathSync(publicDir);
-loadEnvFile(path.join(rootDir, ".env"));
-loadEnvFile(path.join(rootDir, ".env.local"));
+// Deployed and test processes receive settings only from their environment.
+// In development an explicit setting (even an empty one) wins over local defaults.
+if (!process.env.NODE_ENV || process.env.NODE_ENV === "development") {
+  loadEnvFile(path.join(rootDir, ".env.local"));
+  loadEnvFile(path.join(rootDir, ".env"));
+}
 
 const nodeEnv = process.env.NODE_ENV || "development";
 const port = Number(process.env.PORT || 3000);
@@ -200,6 +205,28 @@ function parsePublicCatalogQuery(searchParams) {
   };
 }
 
+function parseMaterialId(encoded) {
+  if (!encoded || encoded.includes("/")) return null;
+  let id;
+  try {
+    id = decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+  if (id.length > 128 || id.trim() !== id || /[\u0000-\u001f\u007f-\u009f]/u.test(id)) return null;
+  return id;
+}
+
+function recordServerFailure(response, scope) {
+  const requestId = randomUUID();
+  response.setHeader("X-Request-Id", requestId);
+  response.setHeader("Cache-Control", "no-store");
+  response.removeHeader("X-Total-Count");
+  // Log only server-generated fields. Exception text, URLs and request data may be sensitive.
+  console.error(JSON.stringify({ type: "request_failed", scope, requestId }));
+  return requestId;
+}
+
 let activeAdminTicket = null;
 
 const server = http.createServer(async (request, response) => {
@@ -346,19 +373,25 @@ const server = http.createServer(async (request, response) => {
           bounded: false
         });
       } catch {
+        recordServerFailure(response, "candidate_recall");
         sendJson(response, 500, { error: "Recommendation candidate recall failed" });
       }
       return;
     }
 
     if (request.method === "GET" && requestPath.startsWith("/api/materials/")) {
-      const materialId = decodeURIComponent(requestPath.slice("/api/materials/".length));
+      const materialId = parseMaterialId(requestPath.slice("/api/materials/".length));
+      if (!materialId) {
+        response.setHeader("Cache-Control", "no-store");
+        sendJson(response, 400, { error: "Invalid materialId", code: "invalid_material_id" }, adminTicket);
+        return;
+      }
       const material = repository.getMaterialById(materialId, {
         audit: auditMode,
         ...(auditMode ? { adminCapacity: adminTicket.context } : {})
       });
       if (!material) {
-        sendJson(response, 404, { error: "Material not found" }, adminTicket);
+        sendJson(response, 404, { error: "Material not found", code: "material_not_found" }, adminTicket);
         return;
       }
       if (auditMode) {
@@ -387,7 +420,7 @@ const server = http.createServer(async (request, response) => {
 
     serveStatic(request, response);
   } catch (error) {
-    if (isAdminRoute && response.headersSent) {
+    if (response.headersSent) {
       response.destroy();
       adminTicket?.release();
       return;
@@ -415,7 +448,7 @@ const server = http.createServer(async (request, response) => {
       });
       return;
     }
-    if (error instanceof ApiError) {
+    if (error instanceof ApiError && error.status !== 500) {
       if (error.status === 499) return;
       if (error.status === 429) {
         sendRateLimit(response, error.retryAfterSeconds || 5);
@@ -426,7 +459,8 @@ const server = http.createServer(async (request, response) => {
       sendJson(response, error.status, { error: error.message });
       return;
     }
-    const failure = { error: "Server error", detail: error.message };
+    const requestId = recordServerFailure(response, isAdminRoute ? "admin" : "public");
+    const failure = { error: "Server error", code: "internal_error", requestId };
     if (isAdminRoute) sendAdminFailure(response, 500, failure, adminTicket);
     else sendJson(response, 500, failure);
   }
@@ -638,7 +672,7 @@ function loadEnvFile(filePath) {
   const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
   lines.forEach((line) => {
     const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
-    if (!match || process.env[match[1]]) return;
+    if (!match || Object.hasOwn(process.env, match[1])) return;
     process.env[match[1]] = match[2].replace(/^["']|["']$/g, "");
   });
 }
@@ -772,6 +806,13 @@ function compactSource(source) {
   };
 }
 
+// A local read-only comparison is separate from sending a record to a provider.
+function canUseExternalAi(material) {
+  const quality = material.data_quality;
+  return quality?.recommendation_eligible === true && quality.reference_only !== true &&
+    (quality.level === "high" || quality.level === "medium");
+}
+
 async function handleMaterialAnalysis(request, response, identity) {
   const retryAfterSeconds = apiProtection.aiClient(identity);
   if (retryAfterSeconds) return sendRateLimit(response, retryAfterSeconds);
@@ -782,10 +823,10 @@ async function handleMaterialAnalysis(request, response, identity) {
     sendJson(response, 404, { error: "Material not found" });
     return;
   }
-  if (material.data_quality?.recommendation_eligible === false) {
+  if (!canUseExternalAi(material)) {
     sendJson(response, 422, {
       error: "Material data failed quality checks",
-      issues: material.data_quality.issues
+      issues: material.data_quality?.issues || []
     });
     return;
   }
@@ -820,12 +861,11 @@ async function handleMaterialComparison(request, response, identity) {
     sendJson(response, 400, { error: "Choose two different materials" });
     return;
   }
-  if (pair.some((item) => item.data_quality?.level === "quarantined")) {
+  const blocked = pair.filter((item) => !canUseExternalAi(item));
+  if (blocked.length) {
     sendJson(response, 422, {
       error: "One or more material records failed quality checks",
-      materialIds: pair
-        .filter((item) => item.data_quality?.level === "quarantined")
-        .map((item) => item.id)
+      materialIds: blocked.map((item) => item.id)
     });
     return;
   }

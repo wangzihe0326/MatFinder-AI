@@ -39,6 +39,7 @@
           </button>
         </div>
       </header>
+      <div id="loadNotices" class="load-notices" aria-live="polite" hidden></div>
 
       <section class="ai-panel route-panel" data-route-pages="home" aria-label="Material recommendation">
         <div class="home-hero">
@@ -124,18 +125,24 @@
         </form>
       </section>
 
-      <section id="analysisPanel" class="analysis-panel route-panel" data-route-pages="copilot" aria-label="AI material analysis">
-        <div class="analysis-header">
-          <div>
-            <p class="result-label" data-i18n="analysisPanelLabel">AI 材料分析</p>
-            <h2 id="analysisTitle">选择一种材料</h2>
+      <div id="analysisSlot" class="route-panel" data-route-pages="copilot">
+        <section id="analysisPanel" class="analysis-panel" aria-labelledby="analysisTitle">
+          <div class="analysis-header">
+            <div>
+              <p class="result-label" data-i18n="analysisPanelLabel">AI 材料分析</p>
+              <h3 id="analysisTitle">选择一种材料</h3>
+            </div>
+            <div class="ai-actions">
+              <button id="runAiAnalysisButton" class="primary-button" type="button" aria-describedby="aiAnalysisNotice" disabled>AI 分析</button>
+              <span id="analysisStatus" class="analysis-status" role="status">GPT 解释</span>
+            </div>
           </div>
-          <span id="analysisStatus" class="analysis-status">GPT 解释</span>
-        </div>
-        <div id="analysisContent" class="analysis-content">
-          <p class="recommendation-empty">点击材料的详情按钮，从本地数据集生成 OpenAI 分析。</p>
-        </div>
-      </section>
+          <p id="aiAnalysisNotice" class="summary" hidden></p>
+          <div id="analysisContent" class="analysis-content">
+            <p class="recommendation-empty" data-i18n="analysisEmpty">打开材料详情后，可手动选择 AI 分析。</p>
+          </div>
+        </section>
+      </div>
 
       <section id="materialsHero" class="catalog-hero route-panel" data-route-pages="materials">
         <div class="catalog-hero-copy">
@@ -329,12 +336,13 @@
             <h2 id="aiCompareTitle">选择两种材料</h2>
           </div>
           <div class="ai-actions">
-            <button id="runAiCompareButton" class="primary-button" type="button" disabled>AI 对比</button>
-            <span id="aiCompareStatus" class="analysis-status">GPT 对比</span>
+            <button id="runAiCompareButton" class="primary-button" type="button" aria-describedby="aiCompareNotice" disabled>AI 对比</button>
+            <span id="aiCompareStatus" class="analysis-status" role="status">GPT 对比</span>
           </div>
         </div>
+        <p id="aiCompareNotice" class="summary" hidden></p>
         <div id="aiCompareContent" class="analysis-content">
-          <p class="recommendation-empty">添加两种材料进行对比，即可基于本地数据集生成 GPT 对比。</p>
+          <p class="recommendation-empty" data-i18n="aiCompareEmpty">添加两种材料可查看本地对比表。只有手动点击 AI 对比才会发起外部请求。</p>
         </div>
       </section>
 

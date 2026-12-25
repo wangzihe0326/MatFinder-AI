@@ -721,6 +721,40 @@ button:hover {
   gap: 10px;
 }
 
+.load-notices {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.load-notices > div,
+.recommendation-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  background: #fffbeb;
+  border: 1px solid #f4d69a;
+  border-radius: var(--radius-md);
+  color: #78440d;
+}
+
+.load-notices button:disabled,
+.recommendation-retry button:disabled {
+  opacity: .7;
+  cursor: wait;
+}
+
+.recommendation-empty .explorer-link {
+  display: inline-block;
+  margin-top: 12px;
+  color: var(--teal-dark);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 .recommendation-empty {
   margin: 0;
   padding: 16px;
@@ -4503,5 +4537,37 @@ td {
   .about-card {
     border-radius: 24px;
     padding: 18px;
+  }
+}
+
+/* Leave room for localized unavailable counts when the catalog is offline. */
+@media (min-width: 1181px) {
+  .topbar {
+    grid-template-columns: minmax(210px, 1fr) max-content minmax(275px, 2.15fr);
+    gap: 12px;
+  }
+
+  .top-actions {
+    flex-wrap: wrap;
+  }
+
+  .language-control select {
+    width: 98px;
+  }
+
+  .top-nav a {
+    padding-inline: clamp(6px, 1.7vw - 14px, 11px);
+  }
+}
+
+@media (max-width: 760px) {
+  .top-nav {
+    flex-wrap: wrap;
+    border-radius: 18px;
+  }
+
+  .top-nav a {
+    white-space: nowrap;
+    padding-inline: 9px;
   }
 }
