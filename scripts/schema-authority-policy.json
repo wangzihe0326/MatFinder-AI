@@ -46,7 +46,8 @@
     "scripts/test-phase-f-workbench.js",
     "scripts/test-phase-f-http.js",
     "scripts/test-phase-g-candidates.js",
-    "scripts/test-phase-g-detail.js"
+    "scripts/test-phase-g-detail.js",
+    "scripts/test-release-preflight.js"
   ],
   "productionFiles": [
     "api-protection.js",

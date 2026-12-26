@@ -258,6 +258,10 @@ generation records and run the [smoke tests](#smoke-tests) in a second
 terminal. Record the image ID, size and file inventory with the results.
 Source-level tests alone cannot certify that a container was built.
 
+For the quarantined empty demo, use the [local release preflight](docs/LOCAL_RELEASE_CHECK.md)
+to verify a specific local image against the checkout. This runs separately
+from deployment and requires no production credentials.
+
 ## Render
 
 The repository's [Blueprint](render.yaml) describes a single Docker web
