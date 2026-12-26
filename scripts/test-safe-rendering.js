@@ -105,7 +105,7 @@ function prepareRuntime(runtime) {
   return database;
 }
 
-async function startServer(runtime, database, fakeProvider = null) {
+async function startServer(runtime, database, fakeProvider = null, cspMode = "enforce") {
   const preload = path.join(runtime, "loopback-only.cjs");
   fs.writeFileSync(preload, `const net = require('node:net');
 const listen = net.Server.prototype.listen;
@@ -120,7 +120,7 @@ require('node:http').request = deny;
 require('node:https').request = deny;
 global.fetch = deny;
 `);
-  const env = { ...runtimeEnvironment(), PORT: "0", MATFINDER_DB_PATH: database };
+  const env = { ...runtimeEnvironment(), PORT: "0", MATFINDER_DB_PATH: database, MATFINDER_CSP_MODE: cspMode };
   const args = ["--require", preload];
   if (fakeProvider !== null) {
     assert.ok(path.isAbsolute(fakeProvider) && path.extname(fakeProvider) === ".cjs");
@@ -268,6 +268,11 @@ async function browserChecks(browser, origin) {
     await page.locator('a[data-route-link="compare"]').click();
     await contains(page, "#compareTableWrap", marker);
     await noExecution(page, "actual importer -> catalog/detail/compare");
+    // Retire the first fixture via the real control before replacing the
+    // complete catalog. Navigation now intentionally preserves a shortlist.
+    await page.locator("#compareSelection [data-remove-compare]").click();
+    await page.waitForFunction(() => state.selected.size === 0);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem(gradeSelectionKey)), null);
     pass("A: historical marker inert; complete card/name, detail and compare work in Chromium");
 
     const detail = await page.evaluate(async (id) => (await fetch(`/api/materials/${encodeURIComponent(id)}`)).json(), imported.id);

@@ -1,10 +1,11 @@
 *{box-sizing:border-box}
-:root{--ink:#13283b;--muted:#5b7082;--line:#dfe6eb;--a:#007971;--mint:#41e6c9;--paper:#f5f8fa;--tint:#e0f6f2;color-scheme:light}
+:root{--ink:#13283b;--muted:#4c6173;--line:#dfe6eb;--a:#006b65;--mint:#41e6c9;--paper:#f5f8fa;--tint:#e0f6f2;color-scheme:light}
 body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 "Segoe UI","Microsoft YaHei UI","PingFang SC",Arial,sans-serif; -webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:color .16s,background .16s,box-shadow .16s}
 button:disabled{opacity:.46;cursor:default}
-:focus-visible{outline:3px solid #13a89e;outline-offset:2px}
+:focus-visible{outline:3px solid #01655d;outline-offset:2px}
+#hot :focus-visible,#tray :focus-visible{outline-color:#78f3dd}
 button svg{flex:none}
 h1,h2,h3,h4,p{margin:0}
 .wrap{width:min(1320px,92%);margin-inline:auto}
@@ -12,7 +13,7 @@ header{background:#fff;border-bottom:1px solid var(--line)}
 .head,nav,#actions,.row,.tool,.filters,.tags,#hot,.between,.icons,.bar{display:flex;align-items:center}
 .head{height:76px;gap:clamp(34px,6.6vw,105px)}
 .brand{font-size:25px;letter-spacing:-1.1px;font-weight:750;gap:10px;white-space:nowrap}
-.brand b{color:#069b91;font-weight:700}
+.brand b{color:var(--a);font-weight:700}
 nav{gap:clamp(20px,3.3vw,52px);height:100%}
 nav button,#actions button{position:relative;height:100%;font-weight:600;color:#516172;white-space:nowrap}
 nav .active,.bare:hover,#actions button:hover,nav button:hover,#actions .active,.link{color:var(--a)}
@@ -33,7 +34,7 @@ h1 span{color:var(--mint)}
 .bare{color:#577083;width:43px;flex-shrink:0;height:40px;border-radius:10px}
 [hidden]{display:none!important}
 input{outline:0!important;border:0;background:transparent;min-width:0;flex:1;font-size:16px}
-input::placeholder{color:#80909d}
+input::placeholder{color:var(--muted)}
 .primary{background:var(--mint);color:#0a343c;font-weight:650;border-radius:9px;min-height:46px;padding:0 23px;white-space:nowrap}
 .primary:hover{background:#70f3dc}
 #hot{gap:10px;margin-top:18px;flex-wrap:wrap;font-size:13px;color:#c8d9e2}
@@ -45,8 +46,8 @@ h2{font-size:25px;line-height:1.35;letter-spacing:-.6px}
 .sub,.muted{font-size:14px;color:var(--muted)}
 .tool{gap:14px}
 .icons{border:1px solid var(--line);background:#fff;border-radius:9px;padding:3px}
-.icons button{color:#7a8b98;padding:6px 9px;border-radius:6px}
-.icons button.active{background:#e3f6f2;color:#037e75}
+.icons button{color:var(--muted);padding:6px 9px;border-radius:6px}
+.icons button.active{background:#e3f6f2;color:var(--a)}
 select{border:1px solid var(--line);border-radius:9px;background:white;font-size:14px;padding:8px 11px}
 .filters{margin:20px 0;gap:9px;flex-wrap:wrap}
 .filters button,.small{padding:7px 15px;background:#fff;border:1px solid var(--line);color:#415469;font-size:14px;border-radius:30px;white-space:nowrap}
@@ -81,7 +82,7 @@ select{border:1px solid var(--line);border-radius:9px;background:white;font-size
 .list .cardbody{padding-right:200px}
 .more{text-align:center;margin:25px auto}
 .small{border-radius:10px;padding:10px 19px}
-footer{margin:38px 0 110px;padding-top:18px;border-top:1px solid var(--line);font-size:13px;color:#617689;display:flex;justify-content:space-between;gap:20px}
+footer{margin:38px 0 110px;padding-top:18px;border-top:1px solid var(--line);font-size:13px;color:var(--muted);display:flex;justify-content:space-between;gap:20px}
 #tray:not(:empty){position:fixed;bottom:20px;left:50%;transform:translateX(-50%);box-shadow:0 8px 35px #10273c36;padding:10px 12px 10px 20px;border-radius:16px;background:#10293c;color:white;z-index:3;display:flex;align-items:center;gap:15px;max-width:96vw;white-space:nowrap}
 #tray .chip{background:#ffffff17;border-radius:7px;padding:7px 10px;font-size:14px;max-width:180px;overflow:hidden}
 #tray .primary{min-height:38px;padding-inline:15px}
@@ -101,7 +102,7 @@ dialog .foot{border-top:1px solid var(--line);padding-top:18px}
 .panel p{margin-top:10px}
 .ai .grid:not(.list){grid-template-columns:repeat(3,minmax(0,1fr))}
 .reason{font-size:14px;color:#295565;margin-top:13px;line-height:1.65}
-.reason b{color:#067e72}
+.reason b{color:var(--a)}
 .rank{font-weight:650;font-size:13px;color:var(--a);margin-bottom:7px}
 .promptgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin-top:19px}
 .promptgrid button{justify-content:space-between;text-align:left;font-weight:600;background:white;border:1px solid var(--line);padding:20px;border-radius:14px}
@@ -135,3 +136,36 @@ tr+tr{border-top:1px solid var(--line)}
 @media(max-width:830px){.head{gap:0}#actions{gap:8px}.catalog-link{font-size:13px}}
 @media(max-width:420px){.brand{font-size:18px}.brand svg{width:26px}#actions button{font-size:12px;gap:4px}#actions button+button{padding-left:6px}#actions svg{width:15px}.intro{padding:20px 13px}}
 @media(max-width:355px){.brand{font-size:16px}.brand svg{display:none}}
+
+/* Keep the header, search panel and first result row stable during loading. */
+.loading .intro{visibility:hidden}
+.loading .hero{min-height:clamp(274px,calc(3.875vw + 233px),291px)}
+.loading #content{min-height:60vh}
+.loading .brand{pointer-events:none}
+#toast{white-space:normal;max-width:94vw;width:max-content}
+.screening-note,.panel,.block,.promptgrid button{overflow-wrap:anywhere}
+@media(max-width:830px){
+ .loading .hero{min-height:252px}
+ .head{min-height:101px}
+}
+@media(max-width:570px){
+ .head{min-height:94px}
+ .loading .hero{min-height:207px}
+ .eyebrow,.art .pill,.tag{font-size:12px}
+ .art .pill{max-width:calc(100% - 48px);overflow-wrap:anywhere}
+ #content>.between{flex-wrap:wrap}
+ #content>.between>.row{gap:6px}
+ .compare{width:100%}
+ .compare th{width:112px}
+ .list .card{grid-template-columns:minmax(80px,31%) minmax(0,1fr)}
+ .panel .row,.panel .tags{max-width:100%}
+}
+@media(max-width:375px){.loading .hero{min-height:241px}}
+@media(max-width:355px){
+ nav{font-size:13px}
+ nav button{gap:3px}
+ #actions svg{display:none}
+ #actions [data-go="saved"] svg{display:block}
+ #actions{gap:6px}
+ .cta{gap:3px}
+}

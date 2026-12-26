@@ -40,7 +40,11 @@
     "scripts/test-authorized-workflow.js",
     "scripts/test-synthetic-labels.js",
     "scripts/test-ai-evidence.js",
-    "scripts/test-ai-roundtrip.js"
+    "scripts/test-ai-roundtrip.js",
+    "scripts/test-phase-f-ranking.js",
+    "scripts/test-phase-f-explorer.js",
+    "scripts/test-phase-f-workbench.js",
+    "scripts/test-phase-f-http.js"
   ],
   "productionFiles": [
     "api-protection.js",
@@ -107,14 +111,14 @@
     "openai-responses.js": "5135fb5f74e9d12cd844075db8318c0aae2bd11c95d1a480a259d651b3d2bf49",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
     "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
-    "public/app.js": "5b1ff0c4ea9e75602af3123925446e6018ced1fbbd6648e6de55989766932c89",
-    "public/assets/explorer/explorer.js": "2a854d7eec87cd245c58994e5b210361dccecb32b082b26f6ac16f4c1fa3325b",
+    "public/app.js": "e7a0f1382e2df4e4c7674dea9c788a19effa384c9445619e698d75a8ded17432",
+    "public/assets/explorer/explorer.js": "d19cf9eeb1da2e5288c17da7d2adab2deefb9333e2ef84fa7e52f8aaffa0014e",
     "public/assets/explorer/samples.js": "b1f90f9071f4cb7cd392ab6763e1b81f6c3d39ca59fd879909f2cc60b560f62f",
     "public/catalog-layer.js": "933b580b5a1695caf90816c1ea53e12879c02e6831ae25152761621d88454a08",
     "public/catalog-search.js": "3aa192ef608f264096e66a76066199e33b353d23c7e6afe64efdd2fbc3052cf5",
     "public/config.js": "ca0ccabb8f0605989cc36f5b57e64aa32d482f95bd3d82336dae9146c5a36a36",
-    "public/polymer-families.js": "211d25e92dbb91a1f1ee29fc15d995bfaff110ee6d9e3433ff181b237d61a6ec",
-    "public/recommendation-engine.js": "e94abc1b17dcb91e8f54b1e4bc439ede3b46b47891d74d5ec3ed7d96fbb98d20",
+    "public/polymer-families.js": "00b9084cad9137aeca68843f649b55652af1cd69078290e99d4fc999e2dcacb9",
+    "public/recommendation-engine.js": "6d7d1cd9254610a4de040dc85e23b15cf93094e387e90ce4b06749c0e04b76b4",
     "schema-contract.js": "7febf91aaf81cab477c1f5f521da8edb9265455aff8e1af26ff753d0e414e8c3",
     "scripts/additional-materials.js": "ce099c5de919255196f23982d3ef58d2454f9759448f6defcdfbd23703b007dd",
     "scripts/analyze-database-storage.py": "47633ad999f25c070273db6c978fbe57d3c9591f0eabc2bdf65438e58b43a137",
@@ -145,7 +149,7 @@
     "scripts/validate-material-database.js": "99954781d5d23e34c878e91caf6eaa6b864b54a97880409542ee4381151c019a",
     "scripts/validate-real-material-import.js": "046a4a341abb5de3537355fae78634da819f8a95fe04c55188e0ff3572d5a24e",
     "scripts/write-materials-sqlite.py": "bc52f72f554965a2e8b8d6ee827c8982456666412b8e269453445aecd0b0ff2a",
-    "server.js": "19dc2002f1d98e43af12e9b23cbb96945c089449d681928a4e3458ebff17ca87",
+    "server.js": "7894d4be61d41a7ac2451a94b7cc32b0342bae176ff653817d1027a650c1d7de",
     "scripts/catalog_release.py": "f6d3b383bb2ab6b657cc98d6b283a02b07e13d5d3afa546fd440b3577275b554"
   },
   "owners": [
@@ -949,7 +953,7 @@
     {
       "file": "public/app.js",
       "owner": "renderRecommendationCard",
-      "bodySHA256": "21c0e2ef35605836bf1f202f8fe9954a80e4db5c97199b3292d8535b648a193e",
+      "bodySHA256": "77c819a66630416cfe950265b963a4b509b68c9e4481b6bdf0b9f6cc9cecb298",
       "sites": [
         {
           "api": "get",
@@ -1017,7 +1021,7 @@
     {
       "file": "public/app.js",
       "owner": "runRecommendation",
-      "bodySHA256": "f753a28927439a76f7f4cddd0cd52db7c0410552cb7371e607032ee132758535",
+      "bodySHA256": "6388105a15b72ff1e93b5ade9c94c205e93888a45abef567789f5cfb11240365",
       "sites": [
         {
           "api": "get",
@@ -1043,7 +1047,7 @@
     {
       "file": "public/app.js",
       "owner": "toggleCompare",
-      "bodySHA256": "26135d22e70027e439ad74c1494ae1072d80621989eb296215a3d89de9056c33",
+      "bodySHA256": "a478d457f918dd24b6042ae6df2d113eae2db3cf0dee22af9d76e2962fe87554",
       "sites": [
         {
           "api": "get",
@@ -2297,7 +2301,7 @@
     {
       "file": "server.js",
       "owner": "<module>",
-      "bodySHA256": "d137a3d3592924d8feaad173e04e393c54289179cd489f74c5bf3fdc12161394",
+      "bodySHA256": "d51372f0442a0527fbb4d60ec18e5144e72802497e911b6f830de746e6ef28b7",
       "sites": [
         {
           "api": "get",
@@ -2549,6 +2553,79 @@
       ],
       "classification": "non-SQL",
       "purpose": "Confirm the current analysis request still owns its UI."
+    },
+    {
+      "file": "public/app.js",
+      "owner": "init",
+      "bodySHA256": "34720113c6418f74feaa5f4f3164008adc189b91ea6ad6429173eac32cf66a4b",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "30fce208aa7e727cfea9eddb672f57aa2a29e32f97b52b8136642cb4f8220323"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Read public family identifier from URLSearchParams."
+    },
+    {
+      "file": "public/app.js",
+      "owner": "renderFamilyLearningPages",
+      "bodySHA256": "32867e29488a725c8d530f4511cb0b01c67a28d1ab7903567d146898a24026dc",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "30fce208aa7e727cfea9eddb672f57aa2a29e32f97b52b8136642cb4f8220323"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Resolve family focus using URLSearchParams."
+    },
+    {
+      "file": "public/assets/explorer/explorer.js",
+      "owner": "onclick/startExplorer/restoreView",
+      "bodySHA256": "79dc11261dce74a3df2faee89295b80bf3f66c35a8b268a295cd8d344264a90d",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "853ed52411d25556e3bddf588fa11e80aeeac4cc8d8ada92ca48d6fad1759f5b"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Look up a public explorer ID in the index Map."
+    },
+    {
+      "file": "public/recommendation-engine.js",
+      "owner": "orderVerified",
+      "bodySHA256": "8595c38987f3a6055cf973f566d39ed858b4f4def2ef3e06d5d424632f8acc01",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "c322581b026f06736ba6651f3ce56797f1ab8e31720cd2de69aa414817d75c6f"
+        },
+        {
+          "api": "get",
+          "expressionSHA256": "0b56b209099638b0a3ca931658271d94c57c76295dc6d09bfa8ec747e5abe2c0"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Look up measured margins in a Map for verified entries."
+    },
+    {
+      "file": "server.js",
+      "owner": "asset",
+      "bodySHA256": "54d0db2245d50b22b4708c9395a572c596a186a6f0f9398129ec75adacf33499",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "314087d1a7173eb9893d327ac5617f489f5b4b88904710f0b4cb05d4d4e1cb84"
+        },
+        {
+          "api": "get",
+          "expressionSHA256": "314087d1a7173eb9893d327ac5617f489f5b4b88904710f0b4cb05d4d4e1cb84"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Read a validated real path from the in-memory static asset Map."
     }
   ]
 }

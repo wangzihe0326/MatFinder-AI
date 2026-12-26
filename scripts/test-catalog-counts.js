@@ -95,6 +95,9 @@ async function main() {
 
     rows = Array.from({ length: 62 }, (_, i) => grade("GRADE-" + i, i === 61 ? "low" : "high"));
     await openCatalog();
+    assert.equal(await page.locator("#languageSelect").inputValue(), "en");
+    assert.equal(await summary.textContent(), "This page 48 · Verified 48 · Pending review 0");
+    await page.selectOption("#languageSelect", "zh");
     await checkCounts(62, 61, 1, 62);
     assert.equal(await summary.textContent(), "本页 48 · 已验证 48 · 待核 0");
     await page.locator("#materialsPagination select").selectOption("2");

@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="在 MatFinder AI 里探索通用材料、比较特点与常见用途，或进入独立的商业牌号目录查阅证据。">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>MatFinder AI · 材料探索与智能选材</title>
 <link rel="stylesheet" href="/assets/explorer/styles.css">
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzOCIgaGVpZ2h0PSI0MCIgdmlld0JveD0iMCAwIDQwIDQwIiBmaWxsPSJub25lIj48cGF0aCBkPSJNMiAyMyAyMCAzMyAzOCAyM3Y2TDIwIDM5IDIgMjlaIiBmaWxsPSIjMTEyZDQyIi8+PHBhdGggZD0iTTIgMTQgMjAgMjQgMzggMTR2NkwyMCAzMCAyIDIwWiIgZmlsbD0iIzBhOGE4NyIvPjxwYXRoIGQ9Ik0yIDEwIDIwIDAgMzggMTAgMjAgMjBaIiBmaWxsPSIjMTZjMmFlIi8+PHBhdGggZD0iTTIwIDAgMzggMTAgMjAgMjBaIiBmaWxsPSIjMGRhMzk4Ii8+PC9zdmc+">
 </head>
-<body>
+<body class="loading">
 <header><div class="wrap head">
 <button class="brand" data-go="home" aria-label="MatFinder AI"><svg width="38" height="40" viewBox="0 0 40 40" fill="none"><path d="M2 23 20 33 38 23v6L20 39 2 29Z" fill="#112d42"/><path d="M2 14 20 24 38 14v6L20 30 2 20Z" fill="#0a8a87"/><path d="M2 10 20 0 38 10 20 20Z" fill="#16c2ae"/><path d="M20 0 38 10 20 20Z" fill="#0da398"/></svg><span>MatFinder <b>AI</b></span></button>
 <nav id="nav"></nav><div id="actions"></div>
@@ -20,7 +21,7 @@
 <div class="searchbar" role="search"><button class="bare" id="glass" data-go="find"></button><input id="q" role="searchbox" autocomplete="off" spellcheck="false" maxlength="360"><button class="bare" id="reset" data-go="clear"></button><button id="recommend" data-go="recommend" class="primary"></button></div>
 <div id="hot"></div></div>
 </section>
-<section id="content" aria-live="polite">正在加载材料库… · Loading materials…</section>
+<section id="content" aria-live="polite" aria-busy="true">正在加载材料库… · Loading materials…</section>
 <footer id="foot"></footer>
 </main>
 <div id="tray"></div>

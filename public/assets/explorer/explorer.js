@@ -10,12 +10,23 @@ async function loadMaterials() {
 }
 if (typeof module === 'object' && module.exports) module.exports = startExplorer
 else loadMaterials().then(startExplorer).catch(() => {
+  let en = false
+  try { en = localStorage.getItem('matfinder.v1.en') === 'true' } catch {}
+  document.documentElement.lang = en ? 'en' : 'zh-CN'
+  document.title = en ? 'MatFinder AI · Material explorer' : 'MatFinder AI · 材料探索与智能选材'
   const target = document.getElementById('content')
-  target.textContent = '通用材料加载失败，请刷新重试。 Could not load materials. '
+  document.getElementById('hero').hidden = true
+  document.querySelector('.brand').disabled = true
+  document.body.classList.remove('loading')
+  target.setAttribute('aria-busy', 'false')
+  target.textContent = en ? 'Could not load materials. ' : '通用材料加载失败，请重试。'
   const retry = document.createElement('button')
-  retry.textContent = '重试 / Retry'
+  retry.textContent = en ? 'Retry' : '重试'
   retry.onclick = () => location.reload()
-  target.append(retry)
+  const grades = document.createElement('a')
+  grades.href = '/materials'
+  grades.textContent = en ? 'Grades' : '牌号目录'
+  target.append(retry, ' · ', grades)
 })
 
 function startExplorer(DATA) {
@@ -412,7 +423,7 @@ const icon=(key,n=18)=>'<svg aria-hidden="true" width="'+n+'" height="'+n+'" vie
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 function loadPreference(k,fallback){try{return JSON.parse(localStorage.getItem('matfinder.v1.'+k))??fallback}catch{return fallback}}
 function save(k,v){try{localStorage.setItem('matfinder.v1.'+k,JSON.stringify(v))}catch{}}
-let en=loadPreference('en',false), page='home', count=12, layout='grid', category='', selection=[], order='featured', saved=[loadPreference("likes",[])].filter(Array.isArray).flat().map(id=>library.findIndex(r=>r.id===id)).filter(i=>i>=0)
+let en=loadPreference('en',false)===true, page='home', count=12, layout='grid', category='', selection=[], order='featured', saved=[loadPreference("likes",[])].filter(Array.isArray).flat().map(id=>library.findIndex(r=>r.id===id)).filter(i=>i>=0)
 const t=(zh,eng)=>en?eng:zh, titleOf=r=>esc(t(r.zh,r.en)), catName=c=>t(cats[c],c)
 const many=rs=>rs.length.toLocaleString('en-US')
 const btn=(go,body,cls='',n='',label='')=>'<button data-go="'+go+'" class="'+cls+'" data-n="'+n+'" '+(label?'aria-label="'+esc(label)+'" title="'+esc(label)+'"':'')+'>'+body+'</button>'
@@ -427,11 +438,15 @@ function note(s){$('#toast').textContent=s;clearTimeout(noteTimeout);noteTimeout
 function header(){
  document.documentElement.lang=t('zh-CN','en')
  document.title=t('MatFinder AI · 材料探索与智能选材','MatFinder AI · Material explorer')
+ $('meta[name="description"]').content=t('在 MatFinder AI 里探索通用材料、比较特点与常见用途，或进入独立的商业牌号目录查阅证据。','Explore materials, compare features and uses, or browse the separate commercial grade catalog for evidence.')
+ $('#nav').ariaLabel=t('材料探索导航','Material explorer navigation')
  $('#nav').innerHTML=btn('home',t('通用材料','Explore'),page==='home'?'active':'')+btn('ai',icon('spark')+t('AI 选材','AI advisor'),page==='ai'?'active':'')+btn('compare',t('材料对比','Compare')+' <span class="count">'+selection.length+'</span>',page==='compare'?'active':'')
  $('#actions').innerHTML='<a class="catalog-link" href="/materials">'+t('牌号目录','Grades')+'</a>'+btn('saved',icon('heart',19)+'<span class="label">'+t('我的收藏','Saved')+'</span>'+(saved.length?' '+saved.length:''),page==='saved'?'active':'','',t('我的收藏','Saved'))+btn('lang',icon('globe')+t('EN','中文'))
+ $('#actions [data-go="lang"]').ariaLabel=t('切换为英文','Switch to Chinese')
+ $('#nav .active, #actions .active')?.setAttribute('aria-current','page')
  $('#hero').classList.toggle('compact',page==='ai')
  $('#hero').hidden=page==='compare'||page==='saved'
- $('#over').textContent=page==='ai'?t('本地 AI · 需求匹配','Offline AI · Material advisor'):t('材料探索  /  MATERIAL EXPLORER','MATERIAL EXPLORER')
+ $('#over').textContent=page==='ai'?t('本地 AI · 需求匹配','Offline AI · Material advisor'):t('通用材料探索','MATERIAL EXPLORER')
  $('#title').innerHTML=page==='ai'?t('描述需求，获取选材建议','What are you building?'):t('为你的设计找到合适材料','Find the right material')+'<span>.</span>'
  $('#glass').innerHTML=icon('search',23)
  $('#glass').ariaLabel=t('搜索','Search')
@@ -483,6 +498,7 @@ function showDetail(i){
  const r=library[i]
  const use=training.filter(c=>c.i<50&&c.labels.includes(r.code)).slice(0,4)
  detail.innerHTML=visual(r)+btn('close',icon('cross',21),'bare','',t('关闭','Close'))+'<div class="body"><div class="row"><span class="badge">'+catName(r.cat)+'</span><span class="sub">'+(r.gen?t('衍生样例','Generated variant'):t('基础示例','Base example'))+'</span></div><h2 style="margin-top:10px">'+esc(r.code)+'</h2><p class="name">'+titleOf(r)+'</p><p class="sub">'+esc(t(r.en,r.zh))+'</p><h3>'+t('材料特点','Characteristics')+'</h3>'+tags(names(r.t),'hit')+'<h3>'+t('常见应用','Application examples')+'</h3>'+tags(names(r.u))+(use.length?'<h3>'+t('用 AI 探索相关用途','Explore related use cases')+'</h3><div class="row">'+use.map(c=>btn('use',icon('spark',15)+esc(t(c.zh,c.en)),'link',c.i)).join('')+'</div>':'')+'<h3>'+t('选材提示','Design notes')+'</h3><p>'+esc(guidance(r))+'</p><p class="muted">'+t('示例库仅用于方向筛选。温度、载荷、认证和量产适用性需以具体牌号的数据表与测试为准。','Use for exploration only. Check service conditions, approvals and suitability against the specific grade and test results.')+'</p><div class="between foot">'+btn('like',icon('heart',17)+(saved.includes(i)?t('已收藏','Saved'):t('收藏','Save')),'small',i)+add(i,'primary')+'</div></div>'
+ detail.ariaLabel=t(r.zh,r.en)
  if(!detail.open)detail.showModal()
  detail.scrollTop=0
 }
@@ -565,16 +581,51 @@ function results(){
 }
 function render(){header();results()}
 let timer
+// The query belongs to this tab's history entry. Neither the URL nor the
+// shared language preference contains it. Only public explorer IDs survive
+// reloads, so a re-ordered catalog cannot silently change the comparison.
+const indexById=new Map(library.map(r=>[r.id,r.i]))
+function recordView(push=false){
+ const explorer={page,query:q.value.slice(0,360),count,layout,category,order,
+  ids:selection.map(i=>library[i].id)}
+ const url=location.pathname+location.search
+ if(push)history.pushState({explorer},'',url)
+ else history.replaceState({explorer},'',url)
+}
+function localizeExample(){
+ const example=natural.find(pair=>pair.includes(q.value))
+ if(example)q.value=example[+en]
+}
+function restoreView(view){
+ clearTimeout(timer)
+ if(detail.open)detail.close()
+ page=['home','ai','saved','compare'].includes(view.page)?view.page:'home'
+ q.value=typeof view.query==='string'?view.query.slice(0,360):''
+ localizeExample()
+ count=Number.isInteger(view.count)?Math.max(12,Math.min(library.length,view.count)):12
+ layout=view.layout==='list'?'list':'grid'
+ category=Object.hasOwn(cats,view.category)?view.category:''
+ order=['abc','base'].includes(view.order)?view.order:'featured'
+ const ids=Array.isArray(view.ids)?view.ids:[]
+ selection=[...new Set(ids)].filter(id=>indexById.has(id)).slice(0,3).map(id=>indexById.get(id))
+ render()
+}
 function go(p,query=q.value){
+ const previous=history.state?.explorer
  clearTimeout(timer);page=p;q.value=query;count=12;category='';order='featured'
  if(detail.open)detail.close()
+ recordView(!!previous&&(previous.page!==p||previous.query!==query))
  render()
  window.scrollTo(0,0)
 }
 q.addEventListener('input',()=>{
  clearTimeout(timer)
  count=12;category='';$('#reset').hidden=!q.value
- timer=setTimeout(results,120)
+ // One Back step returns to the library, not to every intermediate keystroke.
+ timer=setTimeout(()=>{
+  recordView(!history.state?.explorer?.query&&!!q.value)
+  results()
+ },120)
 })
 q.addEventListener('keydown',e=>{
  if(e.isComposing)return
@@ -584,7 +635,9 @@ q.addEventListener('keydown',e=>{
  }
  if(e.key==='Escape')go('home','')
 })
-document.addEventListener('change',e=>{if(e.target.id==='sort'){order=e.target.value;count=12;results()}})
+document.addEventListener('change',e=>{
+ if(e.target.id==='sort'){order=e.target.value;count=12;recordView();results();$('#sort').focus({preventScroll:true})}
+})
 document.addEventListener('click',e=>{
  const b=e.target.closest('button[data-go]')
  if(!b){
@@ -593,12 +646,12 @@ document.addEventListener('click',e=>{
   if(e.target===detail){const r=detail.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)detail.close()}
   return
  }
- const action=b.dataset.go,i=Number(b.dataset.n)
+ const action=b.dataset.go,i=Number(b.dataset.n),fromTray=!!b.closest('#tray')
  if(action==='home')go('home','')
  else if(action==='ai'||action==='recommend'){go('ai');if(!q.value)q.focus()}
  else if(action==='showLibrary'||action==='find'){go('home');q.focus()}
  else if(action==='clear'){go(page,'');q.focus()}
- else if(action==='lang'){en=!en;save('en',en);let ix=natural.findIndex(pair=>pair.includes(q.value));if(ix>=0)q.value=natural[ix][+en];render()}
+ else if(action==='lang'){en=!en;save('en',en);localizeExample();render();$('#actions [data-go="lang"]').focus({preventScroll:true})}
  else if(action==='saved'||action==='compare')go(action)
  else if(action==='example')go('ai',natural[i][+en])
  else if(action==='use')go('ai',t(training[i].zh,training[i].en))
@@ -623,16 +676,37 @@ document.addEventListener('click',e=>{
  }
  else if(action==='empty'){selection=[];render()}
  else if(action==='swap'){selection.reverse();results()}
- else if(action==='all'){selection=lastModel.ranked.slice(0,3).map(v=>v.r.i);go('compare')}
+ else if(action==='all'){selection=lastModel.ranked.slice(0,3).map(v=>v.r.i);recordView();go('compare')}
  else if(action==='preset'){selection=['PC','ABS','Al 6061'].map(s=>library.find(r=>r.code===s).i);go('compare')}
+ if(['lang','filter','more','list','grid','like','add','empty','swap'].includes(action))recordView()
+ if(!b.isConnected&&!detail.open&&['like','add','filter','more','list','grid','swap'].includes(action)){
+  const scope=fromTray?$('#tray'):$('#content')
+  const replacement=[...scope.querySelectorAll('button[data-go]')].find(item=>item.dataset.go===action&&item.dataset.n===b.dataset.n)
+  replacement?.focus({preventScroll:true})
+ }
 })
 $('#drawing').innerHTML=scene('hero',0,true)
 function loadLink(){
  const args=Object.fromEntries(new URLSearchParams(location.hash.slice(1)))
- if(Object.hasOwn(args,'lang'))en=args.lang==='en'
- go(args.view==='ai'?'ai':'home',(args.q||'').slice(0,360))
+ if(['en','zh'].includes(args.lang)){en=args.lang==='en';save('en',en)}
+ // Consume legacy bookmarks once, stripping the fragment including any q.
+ restoreView({page:args.view==='ai'?'ai':'home',query:args.q})
+ recordView()
 }
-window.addEventListener('hashchange',loadLink)
-loadLink()
+window.addEventListener('popstate',event=>{
+ if(event.state?.explorer)restoreView(event.state.explorer)
+})
+window.addEventListener('hashchange',()=>{if(location.hash)loadLink()})
+window.addEventListener('pageshow',event=>{
+ if(!event.persisted)return
+ en=loadPreference('en',en)===true
+ localizeExample()
+ render()
+ recordView()
+})
+if(history.state?.explorer&&!location.hash){restoreView(history.state.explorer);recordView()}
+else loadLink()
+document.body.classList.remove('loading')
+$('#content').setAttribute('aria-busy','false')
 
 }

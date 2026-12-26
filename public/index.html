@@ -3,7 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MatFinder AI</title>
+    <title>工程选材工作台 · MatFinder AI</title>
+    <meta name="description" content="按需求筛选工程材料，核查牌号证据、对比物性并导出选材报告。" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.ico" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -16,19 +18,19 @@
             <h1>MatFinder AI</h1>
           </div>
         </div>
-        <nav class="top-nav" aria-label="Primary navigation">
-          <a href="/">通用选材 · Explore</a>
-          <a href="/index.html" data-route-link="home" data-i18n="navHome">Home</a>
-          <a href="/materials" data-route-link="materials" data-i18n="navMaterials">Materials</a>
-          <a href="/families" data-route-link="families" data-i18n="navFamilies">Learn</a>
-          <a href="/pilot" data-route-link="pilot" data-i18n="navPilot">Pilot</a>
-          <a href="/compare" data-route-link="compare" data-i18n="navCompare">Compare</a>
-          <a href="/about" data-route-link="about" data-i18n="navAbout">About</a>
+        <nav class="top-nav" data-i18n-aria="navPrimary" aria-label="主导航">
+          <a href="/" data-i18n="navExplore">通用选材</a>
+          <a href="/index.html" data-route-link="home" data-i18n="navHome">首页</a>
+          <a href="/materials" data-route-link="materials" data-i18n="navMaterials">材料库</a>
+          <a href="/families" data-route-link="families" data-i18n="navFamilies">学习</a>
+          <a href="/pilot" data-route-link="pilot" data-i18n="navPilot">试点</a>
+          <a href="/compare" data-route-link="compare" data-i18n="navCompare">材料对比</a>
+          <a href="/about" data-route-link="about" data-i18n="navAbout">关于</a>
         </nav>
-        <div class="top-actions" aria-label="Platform overview">
+        <div class="top-actions">
           <label class="language-control" for="languageSelect">
             <span data-i18n="languageLabel">语言</span>
-            <select id="languageSelect">
+            <select id="languageSelect" data-i18n-aria="languageLabel">
               <option value="zh" selected>中文</option>
               <option value="en">English</option>
             </select>
@@ -41,7 +43,7 @@
       </header>
       <div id="loadNotices" class="load-notices" aria-live="polite" hidden></div>
 
-      <section class="ai-panel route-panel" data-route-pages="home" aria-label="Material recommendation">
+      <section class="ai-panel route-panel" data-route-pages="home" data-i18n-aria="recommendButton">
         <div class="home-hero">
           <div class="home-hero-copy">
             <p class="result-label" data-i18n="homeHeroLabel">MatFinder AI</p>
@@ -49,7 +51,7 @@
             <p data-i18n="homeHeroBody">Focused on polymer engineering materials such as plastics, elastomers, and composites, with selected metals and other engineering materials for comparison.</p>
             <button id="startSelectionButton" class="primary-button hero-cta" type="button" data-i18n="startSelection">Start Material Selection</button>
           </div>
-          <div class="home-stats" aria-label="Product highlights">
+          <div class="home-stats" data-i18n-aria="databaseStats">
             <div class="home-stat">
               <strong id="homeFamilyCount">—</strong>
               <span data-i18n="statPolymerFamilies">Polymer families</span>
@@ -68,7 +70,7 @@
             </div>
           </div>
         </div>
-        <div class="workflow-steps" aria-label="Material selection workflow">
+        <div class="workflow-steps" data-i18n-aria="workflowLabel">
           <span class="workflow-step"><strong>1</strong> <span><b data-i18n="workflowRequirement">Requirement Input</b><small data-i18n="workflowRequirementHint">Describe the application</small></span></span>
           <span class="workflow-step"><strong>2</strong> <span><b data-i18n="workflowRecommendation">Recommendations</b><small data-i18n="workflowRecommendationHint">Rank suitable materials</small></span></span>
           <span class="workflow-step"><strong>3</strong> <span><b data-i18n="workflowExplanation">Explanation</b><small data-i18n="workflowExplanationHint">Review reasons and risks</small></span></span>
@@ -90,7 +92,7 @@
             <button id="clearRecommendationButton" type="button" data-i18n="clearButton">清空</button>
           </div>
         </div>
-        <div class="example-strip" aria-label="Example requirements">
+        <div class="example-strip" data-i18n-aria="exampleLabel">
           <button type="button" data-example>柔性与耐温初筛</button>
           <button type="button" data-example>透明抗冲击件</button>
           <button type="button" data-example>矿物油密封试验</button>
@@ -118,7 +120,7 @@
         </div>
         <div id="copilotMessages" class="copilot-messages" aria-live="polite"></div>
         <form id="copilotForm" class="copilot-form">
-          <input id="copilotInput" type="text" autocomplete="off" placeholder="Ask about temperature, HDT load, Tg, Tm or applications" />
+          <input id="copilotInput" type="text" data-i18n-aria="copilotTitle" aria-label="向所选材料提问" autocomplete="off" placeholder="Ask about temperature, HDT load, Tg, Tm or applications" />
           <button class="primary-button" type="submit" data-i18n="copilotSend">Ask</button>
         </form>
       </section>
@@ -144,30 +146,37 @@
 
       <section id="materialsHero" class="catalog-hero route-panel" data-route-pages="materials">
         <div class="catalog-hero-copy">
-          <p class="result-label" data-i18n="materialsPageLabel">Polymer-centered database</p>
-          <h2 data-i18n="materialsPageTitle">Browse the polymer-centered engineering library</h2>
-          <p data-i18n="materialsPageBody">Search plastics, elastomers, thermosets, composites, adhesives, coatings, foams, and selected comparison references such as metals and ceramics.</p>
+          <p class="result-label" data-i18n="materialsPageLabel">高分子材料数据库</p>
+          <h2 data-i18n="materialsPageTitle">高分子为核心的工程材料库</h2>
+          <p data-i18n="materialsPageBody">学习用的高分子材料家族与工程筛选用的已验证或待补证商业牌号分开展示。</p>
         </div>
         <div class="catalog-search">
-          <label for="searchInput" data-i18n="keywordSearch">Keyword search</label>
+          <label for="searchInput" data-i18n="keywordSearch">关键词搜索</label>
           <input id="searchInput" type="search" placeholder="Name, abbreviation, use, property" autocomplete="off" />
         </div>
-        <div id="catalogStats" class="catalog-stats" aria-label="Database statistics"></div>
+        <div id="catalogStats" class="catalog-stats" data-i18n-aria="databaseStats">
+          <div class="catalog-stat" aria-hidden="true"></div>
+          <div class="catalog-stat" aria-hidden="true"></div>
+          <div class="catalog-stat" aria-hidden="true"></div>
+          <div class="catalog-stat" aria-hidden="true"></div>
+          <div class="catalog-stat" aria-hidden="true"></div>
+          <div class="catalog-stat" aria-hidden="true"></div>
+        </div>
       </section>
 
       <section class="catalog-section route-panel" data-route-pages="materials">
         <div class="section-heading">
           <div>
-            <p class="result-label" data-i18n="polymerFamiliesLabel">Polymer Families</p>
-            <h2 data-i18n="polymerFamiliesSearchTitle">Learning-first family results</h2>
+            <p class="result-label" data-i18n="polymerFamiliesLabel">高分子材料家族</p>
+            <h2 data-i18n="polymerFamiliesSearchTitle">学习优先的家族搜索结果</h2>
           </div>
-          <a href="/families" data-route-link="families" data-i18n="openLearningPages">Open learning pages</a>
+          <a href="/families" data-route-link="families" data-i18n="openLearningPages">打开学习页</a>
         </div>
-        <div id="familySearchResults" class="family-grid"></div>
+        <div id="familySearchResults" class="family-grid" aria-busy="true"></div>
       </section>
 
       <main class="layout catalog-layout route-panel" data-route-pages="materials">
-        <aside class="filters" aria-label="Database filters">
+        <aside class="filters" data-i18n-aria="filtersToggle">
           <button id="filterToggleButton" class="filter-toggle" type="button" aria-expanded="false" aria-controls="filterBody">
             <span data-i18n="filtersToggle">Filters</span>
             <span class="filter-toggle-icon" aria-hidden="true">+</span>
@@ -201,17 +210,17 @@
           </div>
 
           <fieldset class="range-group">
-            <legend data-i18n="continuousTemp">连续使用温度</legend>
+            <legend id="tempLabel"><span data-i18n="continuousTemp">连续使用温度</span> (°C)</legend>
             <div class="range-row">
-              <input id="tempRange" type="range" min="-200" max="260" step="10" value="-200" />
+              <input id="tempRange" type="range" aria-labelledby="tempLabel" min="-200" max="260" step="10" value="-200" />
               <output id="tempOutput" for="tempRange">不限</output>
             </div>
           </fieldset>
 
           <fieldset class="range-group">
-            <legend data-i18n="minimumStrength">最低拉伸强度</legend>
+            <legend id="strengthLabel"><span data-i18n="minimumStrength">最低拉伸强度</span> (MPa)</legend>
             <div class="range-row">
-              <input id="strengthRange" type="range" min="0" max="180" step="5" value="0" />
+              <input id="strengthRange" type="range" aria-labelledby="strengthLabel" min="0" max="180" step="5" value="0" />
               <output id="strengthOutput" for="strengthRange">不限</output>
             </div>
           </fieldset>
@@ -247,14 +256,14 @@
 
           <div id="activeFilters" class="chips" aria-live="polite"></div>
           <div id="materialsGrid" class="materials-grid"></div>
-          <div id="materialsPagination" class="materials-pagination" aria-label="Materials pagination"></div>
+          <div id="materialsPagination" class="materials-pagination" data-i18n-aria="catalogPagination"></div>
           <p id="emptyState" class="empty-state" hidden>没有匹配的材料。</p>
         </section>
       </main>
 
       <section class="about-page route-panel" data-route-pages="families">
         <div class="about-hero">
-          <p class="result-label" data-i18n="polymerFamiliesLabel">Polymer Families</p>
+          <p class="result-label" data-i18n="polymerFamiliesLabel">高分子材料家族</p>
           <h2 data-i18n="familyLearningTitle">Polymer family learning library</h2>
           <p data-i18n="familyLearningIntro">Family-level knowledge is educational context. It is never a commercial grade and never enters recommendation values.</p>
         </div>
@@ -278,9 +287,9 @@
           <p data-i18n="auditIntro">These records are isolated from default search, recommendation, comparison, AI analysis, and trusted statistics.</p>
         </div>
         <form id="auditAuthForm" class="catalog-search audit-search">
-          <label for="auditAdminToken">Administrator token</label>
+          <label for="auditAdminToken" data-i18n="auditToken">管理员令牌</label>
           <input id="auditAdminToken" type="password" autocomplete="off" required />
-          <button class="primary-button" type="submit">Open audit</button>
+          <button class="primary-button" type="submit" data-i18n="auditOpen">进入审计</button>
           <p id="auditAuthStatus" role="status"></p>
         </form>
         <div id="auditStatsGrid" class="catalog-stats" data-admin-content hidden></div>
@@ -290,7 +299,7 @@
         </div>
         <div class="section-heading" data-admin-content hidden>
           <div>
-            <p class="result-label">Reference or Legacy Records</p>
+            <p class="result-label" data-i18n="auditTitle">参考与旧数据记录</p>
             <h2 id="auditResultTitle">0 records</h2>
           </div>
         </div>
@@ -317,7 +326,7 @@
         <div id="compareSelection" class="compare-selection" aria-live="polite"></div>
       </section>
 
-      <section id="comparePanel" class="compare-panel route-panel" data-route-pages="compare" aria-label="Material comparison" hidden>
+      <section id="comparePanel" class="compare-panel route-panel" data-route-pages="compare" data-i18n-aria="comparisonLabel" hidden>
         <div class="compare-header">
           <div>
             <p class="result-label" data-i18n="comparisonLabel">材料对比</p>
@@ -328,7 +337,7 @@
         <div id="compareTableWrap" class="compare-table-wrap"></div>
       </section>
 
-      <section id="aiComparePanel" class="analysis-panel route-panel" data-route-pages="compare" aria-label="AI material comparison">
+      <section id="aiComparePanel" class="analysis-panel route-panel" data-route-pages="compare" data-i18n-aria="aiComparisonLabel">
         <div class="analysis-header">
           <div>
             <p class="result-label" data-i18n="aiComparisonLabel">AI 材料对比</p>
@@ -347,60 +356,60 @@
 
       <section id="aboutPage" class="about-page route-panel" data-route-pages="about">
         <div class="about-hero">
-          <p class="result-label" data-i18n="aboutLabel">About MatFinder AI</p>
-          <h2 data-i18n="aboutTitle">A polymer-centered workflow for early material selection</h2>
-          <p data-i18n="aboutIntro">MatFinder AI turns polymer-centered engineering requirements into ranked material candidates, explains the match, and produces a report you can review with engineering, sourcing, or suppliers.</p>
+          <p class="result-label" data-i18n="aboutLabel">关于 MatFinder AI</p>
+          <h2 data-i18n="aboutTitle">以高分子材料为核心的早期选型工作流</h2>
+          <p data-i18n="aboutIntro">MatFinder AI 面向高分子工程材料选型，把产品需求转成候选材料、解释匹配理由，并生成可与工程、采购或供应商讨论的选型报告。</p>
         </div>
         <div class="about-story">
           <section class="about-section about-section-wide">
-            <h3 data-i18n="aboutProblemTitle">Problem</h3>
-            <p data-i18n="aboutProblemBody">Early material selection is slow because requirements are written in natural language while material data lives in tables, datasheets, and supplier notes.</p>
+            <h3 data-i18n="aboutProblemTitle">问题</h3>
+            <p data-i18n="aboutProblemBody">早期高分子材料选型往往很慢：需求是自然语言，而塑料、弹性体、复合材料等数据分散在表格、数据表和供应商说明中。</p>
           </section>
           <section class="about-section">
-            <h3 data-i18n="aboutSolutionTitle">Solution</h3>
-            <p data-i18n="aboutSolutionBody">MatFinder AI focuses on early selection for plastics, elastomers, thermosets, composites, adhesives, coatings, and foams, while retaining selected metals and other materials as comparison references.</p>
+            <h3 data-i18n="aboutSolutionTitle">解决方案</h3>
+            <p data-i18n="aboutSolutionBody">MatFinder AI 聚焦塑料、弹性体、热固性材料、复合材料、胶粘剂、涂层和泡沫材料的早期筛选，同时保留部分金属、陶瓷等工程材料作为横向对比参考。</p>
           </section>
           <article class="about-card">
-            <h3 data-i18n="aboutDatasetTitle">Dataset</h3>
+            <h3 data-i18n="aboutDatasetTitle">数据集</h3>
             <p><strong id="aboutMaterialCount">—</strong> <span data-i18n="catalogGradesUnit">catalog grades</span></p>
-            <p><strong id="aboutCategoryCount">—</strong> <span data-i18n="aboutCategoriesUnit">categories</span></p>
+            <p><strong id="aboutCategoryCount">—</strong> <span data-i18n="aboutCategoriesUnit">个类别</span></p>
           </article>
           <section class="about-section about-section-wide">
-            <h3 data-i18n="aboutEngineTitle">Recommendation Logic</h3>
-            <p data-i18n="aboutEngineBody">The engine parses Chinese and English requirements, detects performance needs, scores each material, and explains matched reasons and limitations.</p>
+            <h3 data-i18n="aboutEngineTitle">推荐逻辑</h3>
+            <p data-i18n="aboutEngineBody">引擎支持中英文需求解析，识别性能需求，为材料打分，并解释匹配原因和限制。</p>
             <ol class="about-steps">
-              <li data-i18n="aboutScoringOne">Parse the requirement for material, performance, application, and constraint signals.</li>
-              <li data-i18n="aboutScoringTwo">Match those signals against tags, properties, uses, and numeric thresholds in the local dataset.</li>
-              <li data-i18n="aboutScoringThree">Rank candidates with explainable reasons, warnings, and similar alternatives.</li>
+              <li data-i18n="aboutScoringOne">解析需求中的材料、性能、应用和限制信号。</li>
+              <li data-i18n="aboutScoringTwo">将这些信号与本地高分子材料为核心的数据集中的标签、属性、用途和数值阈值匹配。</li>
+              <li data-i18n="aboutScoringThree">使用可解释的原因、警告和相似替代材料对候选进行排名。</li>
             </ol>
           </section>
           <section class="about-section">
-            <h3 data-i18n="aboutFeaturesTitle">Key features</h3>
+            <h3 data-i18n="aboutFeaturesTitle">核心功能</h3>
             <ul>
-              <li data-i18n="aboutFeatureOne">Requirement-to-shortlist recommendation workflow.</li>
-              <li data-i18n="aboutFeatureTwo">Searchable, filterable material catalog.</li>
-              <li data-i18n="aboutFeatureThree">Side-by-side comparison for up to three materials.</li>
-              <li data-i18n="aboutFeatureFour">PDF-style report export for selection reviews.</li>
+              <li data-i18n="aboutFeatureOne">从需求到候选清单的推荐工作流。</li>
+              <li data-i18n="aboutFeatureTwo">可搜索、可筛选的高分子为核心材料目录。</li>
+              <li data-i18n="aboutFeatureThree">最多三种材料的并排对比。</li>
+              <li data-i18n="aboutFeatureFour">面向选型评审的 PDF 式报告导出。</li>
             </ul>
           </section>
           <section class="about-section">
-            <h3 data-i18n="aboutTrustTitle">Current Limitations</h3>
-            <p data-i18n="aboutTrustBody">Scores summarize how well each material matches the detected requirements, with reasons and warnings shown beside every recommendation.</p>
+            <h3 data-i18n="aboutTrustTitle">当前局限</h3>
+            <p data-i18n="aboutTrustBody">MatFinder AI 不是完整全材料数据库，而是面向高分子为核心工程材料的筛选辅助工具。现有金属和陶瓷等记录会保留，用作跨材料对比参考；最终选型仍需核对供应商数据表。</p>
           </section>
           <section class="about-section">
-            <h3 data-i18n="aboutValidationTitle">Before final selection</h3>
+            <h3 data-i18n="aboutValidationTitle">最终选型前</h3>
             <ul>
-              <li data-i18n="aboutValidationOne">Confirm grade-level datasheets and supplier availability.</li>
-              <li data-i18n="aboutValidationTwo">Validate processing method, environment, and long-term load.</li>
-              <li data-i18n="aboutValidationThree">Use the exported report as a selection brief, not a final certification.</li>
+              <li data-i18n="aboutValidationOne">确认牌号级数据表和供应可得性。</li>
+              <li data-i18n="aboutValidationTwo">验证加工方式、使用环境和长期载荷。</li>
+              <li data-i18n="aboutValidationThree">将导出报告作为选材简报，而不是最终认证。</li>
             </ul>
           </section>
           <section class="about-section about-section-wide">
-            <h3 data-i18n="aboutRoadmapTitle">Future Roadmap</h3>
+            <h3 data-i18n="aboutRoadmapTitle">未来路线图</h3>
             <ul class="roadmap-list">
-              <li data-i18n="aboutRoadmapOne">Grade-level datasheet links and supplier records.</li>
-              <li data-i18n="aboutRoadmapTwo">More domain presets for automotive, electronics, medical, packaging, and sustainability use cases.</li>
-              <li data-i18n="aboutRoadmapThree">Richer export templates for engineering reviews and sourcing conversations.</li>
+              <li data-i18n="aboutRoadmapOne">牌号级数据表链接和供应商记录。</li>
+              <li data-i18n="aboutRoadmapTwo">面向汽车、电子、医疗、包装和可持续场景的更多领域预设。</li>
+              <li data-i18n="aboutRoadmapThree">面向工程评审和采购沟通的更完整导出模板。</li>
             </ul>
           </section>
         </div>
@@ -419,7 +428,7 @@
 
     <dialog id="detailDialog">
       <article class="detail-card">
-        <button id="closeDialogButton" class="icon-button" type="button" aria-label="Close">&times;</button>
+        <button id="closeDialogButton" class="icon-button" type="button" data-i18n-aria="closeDetails" aria-label="关闭详情">&times;</button>
         <div id="detailContent"></div>
       </article>
     </dialog>

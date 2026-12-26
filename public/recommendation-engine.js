@@ -899,6 +899,62 @@
     };
   }
 
+  // IDs are a stable display order, not a proxy for better performance.
+  function compareIds(left, right) {
+    const a = String(left.material.id), b = String(right.material.id);
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
+  // A margin is meaningful only for a shared, directed bound, with comparable
+  // evidence across the entire verified group. Use the closest measured limit
+  // when the same test has multiple supporting sources.
+  function comparableMargins(entries, index) {
+    let context;
+    const margins = new Map();
+    for (const entry of entries) {
+      const row = entry.requirementResults[index];
+      const bound = row?.bound;
+      if (entry.bucket !== "verified" || row?.status !== "satisfied" ||
+          ![">", ">=", "<", "<=", "range"].includes(bound?.op) ||
+          !row.evidenceDetails?.length) return null;
+      let margin = Infinity;
+      for (const point of row.evidenceDetails) {
+        const key = JSON.stringify([row.propertyKey, bound.op, bound.value, bound.upper, bound.unit,
+          standardKey(point.standard), conditionKey(point.condition), conditionKey(point.specimen),
+          conditionKey(point.state), point.valueType]);
+        if (context == null) context = key;
+        const value = point.comparisonValue;
+        if (context !== key || point.comparisonUnit !== bound.unit || !Number.isFinite(value)) return null;
+        const difference = bound.op === "range" ? Math.min(value - bound.value, bound.upper - value)
+          : bound.op.startsWith("<") ? bound.value - value : value - bound.value;
+        if (!Number.isFinite(difference) || difference < 0) return null;
+        margin = Math.min(margin, difference);
+      }
+      margins.set(entry, margin);
+    }
+    return margins;
+  }
+
+  function orderVerified(entries, requested = "id") {
+    const options = [];
+    let order = "id", margins;
+    if (entries.length > 1) {
+      entries[0].requirementResults.forEach((row, index) => {
+        if (!row.bound) return;
+        const values = comparableMargins(entries, index);
+        if (!values) return;
+        options.push(index);
+        if (requested === "margin-" + index) {
+          order = requested;
+          margins = values;
+        }
+      });
+    }
+    const sorted = margins ? [...entries].sort((a, b) =>
+      b.score - a.score || margins.get(b) - margins.get(a) || compareIds(a, b)) : entries;
+    return { sorted, order, options };
+  }
+
   function createLocalRecommendationProvider() {
     return {
       id: "evidence-rules-v3",
@@ -942,11 +998,20 @@
 
         const evaluated = gradeMaterials
           .map((item) => evaluateEvidenceRecommendation(item, parsedRequirement))
-          .sort((left, right) => right.score - left.score || String(left.material.name).localeCompare(String(right.material.name)) || String(left.material.id).localeCompare(String(right.material.id)));
+          .sort((left, right) => right.score - left.score || compareIds(left, right));
+        const group = bucket => {
+          const entries = evaluated.filter(entry => entry.bucket === bucket);
+          let rank;
+          return entries.slice(0, limit).map((entry, index) => {
+            if (entry.score !== entries[index - 1]?.score) rank = index + 1;
+            const tied = rank !== index + 1 || entry.score === entries[index + 1]?.score;
+            return { ...entry, evidenceRank: rank, tied };
+          });
+        };
         const groups = {
-          verifiedMatches: evaluated.filter((entry) => entry.bucket === "verified").slice(0, limit),
-          potentialMatches: evaluated.filter((entry) => entry.bucket === "potential").slice(0, limit),
-          rejectedMaterials: evaluated.filter((entry) => entry.bucket === "rejected").slice(0, limit)
+          verifiedMatches: group("verified"),
+          potentialMatches: group("potential"),
+          rejectedMaterials: group("rejected")
         };
         const recommendations = [...groups.verifiedMatches, ...groups.potentialMatches];
         const verifiedTotal = evaluated.filter(entry => entry.bucket === "verified").length;
@@ -964,7 +1029,7 @@
             potential: evaluated.filter(entry => entry.bucket === "potential").length,
             rejected: evaluated.filter(entry => entry.bucket === "rejected").length
           },
-          // AI eligibility follows the full result, even beyond the five visible cards.
+          // AI eligibility follows the full result, including undisclosed cards.
           rejectedMaterialIds: evaluated.filter((entry) => entry.bucket === "rejected").map((entry) => entry.material.id),
           status: groups.verifiedMatches.length
             ? "verified_matches"
@@ -1005,6 +1070,7 @@
     createLocalRecommendationProvider,
     createOpenAIRecommendationProviderPlaceholder,
     createRecommendationService,
+    orderVerified,
     parseRequirement,
     describeNumeric,
     scoreMaterial,

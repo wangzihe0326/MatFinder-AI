@@ -90,7 +90,7 @@ const i18n = {
     matchedRequirements: "匹配需求",
     localDatasetMatch: "本地数据匹配",
     noRecommendations: "暂无推荐结果。",
-    matchScore: "匹配分",
+    matchScore: "证据评分",
     detailsAi: "详情 + AI",
     aiScore: "AI 分数",
     added: "已加入",
@@ -177,6 +177,25 @@ const i18n = {
   en: {
     brandEyebrow: "Polymer-Centered Engineering Materials Database + AI",
     navHome: "Home",
+    navPrimary: "Primary navigation",
+    navExplore: "Explore",
+    workspaceTitle: "Material selection workspace · MatFinder AI",
+    workspaceDescription: "Filter engineering materials, review grade evidence, compare properties and export a selection report.",
+    workflowLabel: "Material selection workflow",
+    exampleLabel: "Example requirements",
+    databaseStats: "Database statistics",
+    catalogPagination: "Materials pagination",
+    closeDetails: "Close details",
+    auditToken: "Administrator token",
+    auditOpen: "Open audit",
+    auditPlaceholder: "Exact family, grade, or record identity",
+    auditUnavailable: "Audit service unavailable.",
+    auditDataUnavailable: "Audit records unavailable.",
+    auditRejected: "Administrator token was rejected. Please enter it again.",
+    auditLimit: "Too many attempts. Please wait and try again.",
+    auditChecking: "Checking administrator access…",
+    auditOrigin: "Open the application on its own server to access the administrator audit.",
+    sourceUnverified: "Source not verified",
     navMaterials: "Materials",
     navFamilies: "Learn",
     navPilot: "Pilot",
@@ -319,7 +338,7 @@ const i18n = {
     emptyStateTitle: "Start with a real material challenge",
     emptyStateBody: "Try one of these use cases or write your own requirement in natural language.",
 
-    matchScore: "Match score",
+    matchScore: "Evidence score",
     matchStatusTitle: "Match status",
     matchStatusPendingValue: "Waiting for requirement",
     matchStatusPendingHelper: "Enter selection needs to generate a match score",
@@ -468,6 +487,25 @@ const i18n = {
 };
 
 const zhDetailLabels = {
+  navPrimary: "主导航",
+  navExplore: "通用选材",
+  workspaceTitle: "工程选材工作台 · MatFinder AI",
+  workspaceDescription: "按需求筛选工程材料，核查牌号证据、对比物性并导出选材报告。",
+  workflowLabel: "选材步骤",
+  exampleLabel: "示例需求",
+  databaseStats: "数据库统计",
+  catalogPagination: "材料目录翻页",
+  closeDetails: "关闭详情",
+  auditToken: "管理员令牌",
+  auditOpen: "进入审计",
+  auditPlaceholder: "输入准确的材料家族、牌号或记录编号",
+  auditUnavailable: "审计服务暂时不可用。",
+  auditDataUnavailable: "暂时无法读取审计记录。",
+  auditRejected: "管理员令牌无效，请重新输入。",
+  auditLimit: "尝试次数过多，请稍后重试。",
+  auditChecking: "正在验证管理员权限…",
+  auditOrigin: "请从提供审计服务的同一站点打开工作台。",
+  sourceUnverified: "来源未核实",
   navHome: "\u9996\u9875",
   navMaterials: "\u6750\u6599\u5e93",
   navFamilies: "\u5b66\u4e60",
@@ -574,7 +612,7 @@ const zhDetailLabels = {
   emptyStateTitle: "\u4ece\u4e00\u4e2a\u771f\u5b9e\u9009\u6750\u95ee\u9898\u5f00\u59cb",
   emptyStateBody: "\u9009\u62e9\u4e0b\u65b9\u7528\u4f8b\uff0c\u6216\u76f4\u63a5\u7528\u81ea\u7136\u8bed\u8a00\u5199\u4e0b\u4f60\u7684\u9700\u6c42\u3002",
 
-  matchScore: "\u5339\u914d\u5206",
+  matchScore: "证据评分",
   matchStatusTitle: "\u5339\u914d\u72b6\u6001",
   matchStatusPendingValue: "\u5f85\u8f93\u5165\u9700\u6c42",
   matchStatusPendingHelper: "\u8f93\u5165\u9009\u578b\u9700\u6c42\u540e\u751f\u6210\u5339\u914d\u8bc4\u5206",
@@ -1408,7 +1446,31 @@ function localizeRecommendationReasonFor(reason, language) {
     .replace("partial match against stated requirements", "与需求部分匹配");
 }
 
+// The explorer and the workbench share only the language preference.
+function preferredLanguage(fallback) {
+  try {
+    const value = window.localStorage.getItem("matfinder.v1.en");
+    if (value === "true" || value === "false") return value === "true" ? "en" : "zh";
+  } catch { /* Storage may be disabled. Keep the in-page preference. */ }
+  return fallback;
+}
+
+function changeLanguage(language) {
+  state.language = language;
+  syncAiComparisonContext();
+  applyLanguage();
+  renderRecommendations();
+  render();
+  rerenderActiveAnalysis();
+  if (state.route === "copilot") renderCopilotMessages();
+}
+
 function applyLanguage() {
+  document.documentElement.lang = state.language === "zh" ? "zh-CN" : "en";
+  document.querySelector('meta[name="description"]').content = t("workspaceDescription");
+  document.querySelectorAll("[data-i18n-aria]").forEach((node) => {
+    node.setAttribute("aria-label", t(node.dataset.i18nAria));
+  });
   document.querySelectorAll("[data-i18n]").forEach((node) => {
     node.textContent = t(node.dataset.i18n);
   });
@@ -1416,6 +1478,10 @@ function applyLanguage() {
   elements.requirementInput.placeholder = t("requirementPlaceholder");
   elements.searchInput.placeholder = t("searchPlaceholder");
   elements.copilotInput.placeholder = t("copilotPlaceholder");
+  elements.auditSearchInput.placeholder = t("auditPlaceholder");
+  if (elements.auditAuthStatus.dataset.statusKey) {
+    elements.auditAuthStatus.textContent = t(elements.auditAuthStatus.dataset.statusKey);
+  }
   elements.languageSelect.value = state.language;
   elements.emptyState.textContent = t("noMatches");
   elements.runAiCompareButton.textContent = t("compareWithAi");
@@ -1673,10 +1739,65 @@ function getApplicationDomainCounts() {
   ]);
 }
 
+const gradeSelectionKey = "matfinder.v1.workbench.grades";
+let pendingGradeSelection;
+
+function safeGradeId(id) {
+  return typeof id === "string" && /^[A-Za-z0-9_][A-Za-z0-9._:-]{0,127}$/.test(id) && !/^(comm|gen)-/i.test(id);
+}
+
+function restorableGrade(item) {
+  return item.record_type === "commercial_grade" && item.catalog_visibility === "public" &&
+    item.record_origin === "imported" && item.scope_status === "in_scope" &&
+    safeGradeId(item.id) && !rejectedForCurrentRequest(item) &&
+    sameCatalogGeneration(item.generation, catalogPageGeneration);
+}
+
+// No evidence, search terms, requirement, credentials or generic explorer examples.
+// Keep a single live shortlist in this tab, including when older routes are revisited.
+function gradeSelection() {
+  const ids = getSelectedMaterials().filter(restorableGrade).map(item => item.id);
+  if (!ids.length) return null;
+  const { formatVersion, datasetDigest, policyDigest } = catalogPageGeneration;
+  return { ids, generation: { formatVersion, datasetDigest, policyDigest } };
+}
+
+function rememberGradeSelection() {
+  const grades = gradeSelection();
+  try {
+    if (grades) window.sessionStorage.setItem(gradeSelectionKey, JSON.stringify(grades));
+    else window.sessionStorage.removeItem(gradeSelectionKey);
+  } catch { /* Private browsing can disable the session store. */ }
+  window.history.replaceState({ route: state.route, grades, familySearch: previousFamilySearch() }, "");
+}
+
+function previousFamilySearch() {
+  const value = window.history.state?.familySearch;
+  return state.route === "materials" && typeof value === "string" && value.length <= 120 ? value : "";
+}
+
+function restoreGradeSelection() {
+  const saved = pendingGradeSelection;
+  pendingGradeSelection = null;
+  if (!saved || compareSelectionIntents.size) return;
+  if (!sameCatalogGeneration(saved.generation, catalogPageGeneration) ||
+      !Array.isArray(saved.ids) || saved.ids.length > 3 || !saved.ids.every(safeGradeId)) {
+    rememberGradeSelection();
+    return;
+  }
+  // Always refetch public details. Stored IDs are hints, never authorization.
+  for (const id of new Set(saved.ids)) toggleCompare(id, null, true);
+}
+
 async function init() {
   catalogInitializing = true;
+  state.language = preferredLanguage(state.language);
+  try { pendingGradeSelection = JSON.parse(window.sessionStorage.getItem(gradeSelectionKey)); }
+  catch { pendingGradeSelection = window.history.state?.grades; }
   bindEvents();
-  setRoute(routeFromPath(window.location.pathname), { replace: true });
+  setRoute(routeFromPath(window.location.pathname), {
+    replace: true, family: new URLSearchParams(window.location.search).get("family")
+  });
   applyLanguage();
   renderRecommendations();
   render();
@@ -1712,15 +1833,23 @@ function pathFromRoute(route) {
 }
 
 function setRoute(route, options = {}) {
+  if (state.route === "materials" && route === "families" && options.family) {
+    // A family lookup belongs to the catalog history entry only, not its URL.
+    const familySearch = elements.searchInput.value.slice(0, 120);
+    window.history.replaceState({ route: state.route, grades: gradeSelection(), familySearch }, "");
+  }
   state.route = routeFromPath(pathFromRoute(route));
-  const path = pathFromRoute(state.route);
+  const family = state.route === "families" && /^PF-[A-Za-z0-9-]{1,48}$/.test(options.family)
+    ? options.family : null;
+  const path = pathFromRoute(state.route) + (family ? `?family=${family}` : "");
   if (options.replace) {
-    window.history.replaceState({ route: state.route }, "", path);
-  } else if (window.location.pathname !== path) {
-    window.history.pushState({ route: state.route }, "", path);
+    window.history.replaceState({ route: state.route, grades: gradeSelection() }, "", path);
+  } else if (window.location.pathname + (window.location.search || "") !== path) {
+    window.history.pushState({ route: state.route, grades: gradeSelection() }, "", path);
   }
   renderRoute();
   loadRouteExtras();
+  if (state.route === "families") renderFamilyLearningPages();
   if (state.route === "compare") {
     renderCompare();
     renderAiComparePanel();
@@ -1742,7 +1871,7 @@ function renderRoute() {
   document.body.classList.toggle("route-materials", state.route === "materials");
 
   const routeTitles = {
-    home: "MatFinder AI",
+    home: t("workspaceTitle"),
     materials: `${t("navMaterials")} - MatFinder AI`,
     families: `${t("navFamilies")} - MatFinder AI`,
     pilot: `${t("navPilot")} - MatFinder AI`,
@@ -1858,6 +1987,7 @@ async function loadOptionalData(key) {
   const resource = optionalLoads[key];
   if (resource.status === "loading" || coolingDown(key)) return;
   resource.status = "loading";
+  if (key === "families") elements.familySearchResults.setAttribute("aria-busy", "true");
   renderLoadNotices();
   try {
     const data = await requestApiJson(resource.path);
@@ -1869,6 +1999,7 @@ async function loadOptionalData(key) {
     } else if (key === "families") {
       if (!Array.isArray(data)) throw new Error("Invalid families");
       polymerFamilies = data;
+      resource.status = "ready";
       renderFamilySearchResults();
       renderFamilyLearningPages();
     } else {
@@ -1885,6 +2016,7 @@ async function loadOptionalData(key) {
       renderCatalogStats();
     } else if (key === "families") {
       polymerFamilies = [];
+      elements.familySearchResults.removeAttribute("aria-busy");
       elements.familySearchResults.replaceChildren();
       elements.familyLearningGrid.replaceChildren();
     } else if (key === "pilot") {
@@ -1950,6 +2082,7 @@ async function loadPublicMaterialPage(page = 1) {
     categories = catalogFacets.categories.options.map(({ value }) => value);
     state.materialsPage = Math.min(safePage, totalPages);
     catalogLoadError = false;
+    if (restoring) restoreGradeSelection();
     if (restoring) renderRecommendations();
     catalogQueryResetPending = false;
     renderCategoryOptions();
@@ -1974,42 +2107,53 @@ async function loadPublicMaterialPage(page = 1) {
   }
 }
 
+let auditRequest = 0;
+let auditRecordsStatus = "";
+
+function auditStatus(key) {
+  elements.auditAuthStatus.dataset.statusKey = key;
+  elements.auditAuthStatus.textContent = key ? t(key) : "";
+}
+
 async function loadAuditRecords() {
   if (!elements.auditRecordsGrid || !adminToken) return;
   const query = elements.auditSearchInput?.value.trim() || "";
-  elements.auditRecordsGrid.innerHTML = `<p class="recommendation-empty">${escapeHtml(t("generating"))}</p>`;
-  let response;
+  const request = ++auditRequest;
+  auditRecordsStatus = "generating";
+  renderAuditRecords();
   try {
-    response = await fetch(
+    const response = await fetch(
       apiUrl(`/api/materials?view=compact&audit=1&limit=48&q=${encodeURIComponent(query)}`),
       { headers: { Authorization: `Bearer ${adminToken}` } }
     );
+    if (request !== auditRequest) return;
+    if (response.status === 401) return clearAuditAccess("auditRejected");
+    if (!response.ok) throw new Error();
+    const payload = await response.json();
+    if (request !== auditRequest) return;
+    if (!Array.isArray(payload.items)) throw new Error();
+    auditMaterials = payload.items;
+    auditMaterialTotal = Number(payload.total) || 0;
+    auditRecordsStatus = "";
   } catch {
-    elements.auditRecordsGrid.innerHTML = `<p class="recommendation-empty">Audit records unavailable.</p>`;
-    return;
+    if (request !== auditRequest) return;
+    auditRecordsStatus = "auditDataUnavailable";
   }
-  if (response.status === 401) {
-    clearAuditAccess("Administrator token was rejected. Please enter it again.");
-    return;
-  }
-  if (!response.ok) {
-    elements.auditRecordsGrid.innerHTML = `<p class="recommendation-empty">Audit records unavailable.</p>`;
-    return;
-  }
-  const payload = await response.json();
-  auditMaterials = payload.items || [];
-  auditMaterialTotal = Number(payload.total) || 0;
   renderAuditRecords();
 }
 
 function clearAuditAccess(message = "") {
+  auditRequest += 1;
+  auditRecordsStatus = "";
   adminToken = null;
   auditSummary = {};
   auditMaterials = [];
   auditMaterialTotal = 0;
   elements.auditAuthForm.hidden = false;
   elements.auditContent.forEach((item) => { item.hidden = true; });
-  elements.auditAuthStatus.textContent = message;
+  auditStatus(message);
+  renderAuditRecords();
+  renderAuditSummary();
 }
 
 function showAuditAccess() {
@@ -2024,33 +2168,69 @@ function showAuditAccess() {
 
 async function authenticateAudit(token) {
   if (new URL(apiUrl("/api/admin/audit-summary"), window.location.href).origin !== window.location.origin) {
-    elements.auditAuthStatus.textContent = "Open the Render-hosted MatFinder app to access administrator audit.";
+    auditStatus("auditOrigin");
     return;
   }
-  elements.auditAuthStatus.textContent = "Checking administrator access…";
-  let response;
+  const request = ++auditRequest;
+  auditStatus("auditChecking");
   try {
-    response = await fetch(apiUrl("/api/admin/audit-summary"), {
+    const response = await fetch(apiUrl("/api/admin/audit-summary"), {
       headers: { Authorization: `Bearer ${token}` }
     });
+    if (request !== auditRequest) return;
+    if (!response.ok) {
+      auditStatus(response.status === 429 ? "auditLimit" : response.status === 401 ? "auditRejected" : "auditUnavailable");
+      return;
+    }
+    const summary = await response.json();
+    if (request !== auditRequest) return;
+    if (!summary || typeof summary !== "object" || Array.isArray(summary)) throw new Error();
+    auditSummary = summary;
   } catch {
-    elements.auditAuthStatus.textContent = "Audit service unavailable.";
+    if (request === auditRequest) auditStatus("auditUnavailable");
     return;
   }
-  if (!response.ok) {
-    elements.auditAuthStatus.textContent = response.status === 429
-      ? "Too many attempts. Please wait and try again."
-      : "Administrator token was rejected.";
-    return;
-  }
-  auditSummary = await response.json();
+  auditStatus("");
   adminToken = token;
   renderAuditSummary();
   showAuditAccess();
 }
 
+const statusText = {
+  legacy: ["Legacy record", "历史记录"], commercial_grade: ["Commercial grade", "商业牌号"],
+  reference: ["Reference", "参考记录"], generated: ["Generated", "合成数据"],
+  imported: ["Imported", "已导入"], in_scope: ["In scope", "范围内"],
+  out_of_scope: ["Out of scope", "范围外"], planned: ["Planned", "计划中"],
+  entered: ["Entered", "已录入"], validation_failed: ["Validation failed", "验证失败"],
+  awaiting_review: ["Awaiting review", "等待复核"], low: ["Low", "低"],
+  medium: ["Medium", "中"], high: ["High", "高"], quarantined: ["Quarantined", "已隔离"],
+  manufacturer: ["Manufacturer", "制造商"], official_datasheet: ["Official datasheet", "官方数据表"],
+  academic: ["Academic publication", "学术文献"], distributor: ["Distributor", "经销商"],
+  secondary_reference: ["Secondary reference", "二手资料"], verified: ["Verified", "已验证"],
+  partially_verified: ["Partially verified", "部分验证"], unverified: ["Unverified", "未验证"],
+  typical: ["Typical", "典型值"], minimum: ["Minimum", "最小值"], maximum: ["Maximum", "最大值"],
+  estimated: ["Estimated", "估算值"], unknown: ["Unknown", "未知"], none: ["None", "无"],
+  unresolved: ["Unresolved", "未解决"], resolved: ["Resolved", "已解决"],
+  compliant: ["Compliant", "合规"], non_compliant: ["Non-compliant", "不合规"],
+  not_compliant: ["Not compliant", "不合规"], "non-compliant": ["Non-compliant", "不合规"],
+  "not compliant": ["Not compliant", "不合规"], expired: ["Expired", "已过期"],
+  failed: ["Failed", "未通过"], pending: ["Pending", "待核"], certified: ["Certified", "已认证"]
+};
+
+function displayStatus(value) {
+  const key = String(value || "unknown").toLowerCase();
+  if (Object.hasOwn(statusText, key)) return keyedText(...statusText[key]);
+  // Preserve free-form source statements, but do not display raw enum identifiers.
+  return /^[a-z]+(_[a-z]+)+$/.test(key) ? keyedText("Unknown", "未知") : String(value);
+}
+
 function renderAuditRecords() {
   if (!elements.auditRecordsGrid) return;
+  if (auditRecordsStatus) {
+    elements.auditResultTitle.textContent = t(auditRecordsStatus);
+    elements.auditRecordsGrid.replaceChildren();
+    return;
+  }
   elements.auditResultTitle.textContent = state.language === "zh"
     ? `${auditMaterialTotal} 条隔离记录`
     : `${auditMaterialTotal} isolated records`;
@@ -2061,13 +2241,11 @@ function renderAuditRecords() {
       : materialName(item);
     return `
     <article class="family-card audit-record-card">
-      <span class="entity-badge">${escapeHtml(item.record_type || "legacy")}</span>
+      <span class="entity-badge">${escapeHtml(displayStatus(item.record_type || "legacy"))}</span>
       <h3>${escapeHtml(title)}</h3>
       <p>${escapeHtml([
         item.material_family || item.family,
-        item.record_origin,
-        item.scope_status,
-        item.data_quality?.level
+        ...[item.record_origin, item.scope_status, item.data_quality?.level].filter(Boolean).map(displayStatus)
       ].filter(Boolean).join(" · "))}</p>
       <small>${state.language === "zh"
         ? "仅限审计；已禁止推荐、比较与 AI 分析。"
@@ -2117,6 +2295,7 @@ function invalidateCatalogEntities() {
   compareSelectionIntents.clear();
   state.selected.clear();
   state.compareErrors.clear();
+  rememberGradeSelection();
   state.activeMaterial = null;
   state.analysisCache.clear();
   state.aiCompareCache.clear();
@@ -2196,8 +2375,17 @@ function bindEvents() {
 
   window.addEventListener("popstate", () => {
     state.route = routeFromPath(window.location.pathname);
+    const familySearch = previousFamilySearch();
+    if (familySearch && elements.searchInput.value !== familySearch) {
+      elements.searchInput.value = familySearch;
+      state.query = familySearch.trim().toLowerCase();
+      window.clearTimeout(materialSearchTimer);
+      loadPublicMaterialPage(1);
+    }
+    if (!catalogInitializing && !catalogLoadError) rememberGradeSelection();
     renderRoute();
     loadRouteExtras();
+    if (state.route === "families") renderFamilyLearningPages();
     if (state.route === "compare") {
       renderCompare();
       renderAiComparePanel();
@@ -2220,16 +2408,15 @@ function bindEvents() {
   });
 
   elements.languageSelect.addEventListener("change", (event) => {
-    state.language = event.target.value;
-    syncAiComparisonContext();
-    document.documentElement.lang = state.language === "zh" ? "zh-CN" : "en";
-    applyLanguage();
-    renderRecommendations();
-    render();
-    rerenderActiveAnalysis();
-    if (state.route === "copilot") {
-      renderCopilotMessages();
-    }
+    const language = event.target.value === "en" ? "en" : "zh";
+    try { window.localStorage.setItem("matfinder.v1.en", JSON.stringify(language === "en")); }
+    catch { /* The language switch still works in memory. */ }
+    changeLanguage(language);
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    const language = preferredLanguage(state.language);
+    if (state.language !== language) changeLanguage(language);
   });
 
   elements.recommendButton.addEventListener("click", runRecommendation);
@@ -2321,12 +2508,14 @@ function bindEvents() {
 
   elements.tempRange.addEventListener("input", (event) => {
     state.minTemp = Number(event.target.value);
+    renderRangeValues();
     resetMaterialsPage(true);
     loadPublicMaterialPage(1);
   });
 
   elements.strengthRange.addEventListener("input", (event) => {
     state.minStrength = Number(event.target.value);
+    renderRangeValues();
     resetMaterialsPage(true);
     loadPublicMaterialPage(1);
   });
@@ -2364,6 +2553,7 @@ function bindEvents() {
     selectedMaterialEntities.clear();
     compareSelectionIntents.clear();
     state.compareErrors.clear();
+    rememberGradeSelection();
     syncAiComparisonContext(true);
     render();
     renderRecommendations();
@@ -2425,8 +2615,28 @@ function validateRecommendationEnvelope(payload) {
   }
 }
 
-// Only the displayed groups and the full rejection index survive candidate recall.
-// The cache, on-screen explanation and export share this immutable decision.
+const recommendationPageSize = 5;
+const recommendationGroupKeys = { verified: "verifiedMatches", potential: "potentialMatches", rejected: "rejectedMaterials" };
+
+// Keep one decision for every candidate. A disclosure changes the visible
+// immutable slice used by the cards, detail view and export together.
+function recommendationView(result, order = "id", extend = "") {
+  const allGroups = result.allGroups || result.groups;
+  const ranking = window.MatFinderAI.orderVerified(allGroups.verifiedMatches, order);
+  const groups = {};
+  for (const [bucket, key] of Object.entries(recommendationGroupKeys)) {
+    const entries = bucket === "verified" ? ranking.sorted : allGroups[key];
+    const current = result.allGroups ? result.groups[key].length : recommendationPageSize;
+    const count = extend === bucket ? current + recommendationPageSize : current;
+    groups[key] = Object.freeze(entries.slice(0, count));
+  }
+  return Object.freeze({
+    ...result, allGroups, groups: Object.freeze(groups),
+    recommendations: Object.freeze([...groups.verifiedMatches, ...groups.potentialMatches]),
+    tieOrder: ranking.order, marginOptions: Object.freeze(ranking.options)
+  });
+}
+
 function snapshotRecommendation(result, payload) {
   const generation = payload.generation;
   if ((generation && !sameCatalogGeneration(generation, generation)) ||
@@ -2443,7 +2653,7 @@ function snapshotRecommendation(result, payload) {
     Object.values(value).forEach(freeze);
   }
   freeze(snapshot);
-  return snapshot;
+  return recommendationView(snapshot);
 }
 
 function invalidateRecommendations() {
@@ -2478,13 +2688,15 @@ async function runRecommendation() {
       if (requestId !== recommendationRequestId) return;
       validateRecommendationEnvelope(payload);
       const service = window.MatFinderAI.createRecommendationService({ materials: payload.items });
-      result = snapshotRecommendation(await service.recommend(query, { limit: 5 }), payload);
+      result = snapshotRecommendation(await service.recommend(query, { limit: payload.total }), payload);
       if (requestId !== recommendationRequestId) return;
-      setBoundedCache(state.recommendationCache, query, result, 20);
+      // Large full-result snapshots must not accumulate across searches.
+      setBoundedCache(state.recommendationCache, query, result, payload.total > recommendationPageSize ? 1 : 20);
     }
     state.recommendations = result.recommendations;
     state.recommendationCriteria = result.criteria;
     state.recommendationResult = result;
+    if (state.selected.size) rememberGradeSelection();
   } catch (error) {
     if (requestId === recommendationRequestId) {
       rememberCooldown("candidates", error);
@@ -2736,7 +2948,7 @@ function renderSources(item) {
           return `
             <article class="source-item">
               <h4>${escapeHtml(source.source_title)}</h4>
-              <p><strong>${t("sourceType")}:</strong> ${escapeHtml(source.source_type)}</p>
+              <p><strong>${t("sourceType")}:</strong> ${escapeHtml(displayStatus(source.source_type))}</p>
               <p><strong>${t("sourceNotes")}:</strong> ${escapeHtml(source.notes)}</p>
               ${
                 isLink
@@ -3202,11 +3414,11 @@ function renderPropertyEvidence(item) {
       const sourceUrl = parseExternalSourceUrl(source.sourceUrl);
       const isVerifiedLink = sourceTitle && sourceUrl;
       const value = claim?.value === null || claim?.value === undefined || claim?.value === ""
-        ? "Property data unavailable"
-        : `${claim.value}${claim.unit ? ` ${claim.unit}` : " (Unit unavailable)"}`;
+        ? keyedText("Property data unavailable", "缺少物性数据")
+        : `${claim.value}${claim.unit ? ` ${claim.unit}` : keyedText(" (Unit unavailable)", "（缺少单位）")}`;
       const sourceMarkup = isVerifiedLink
         ? `<a href="${escapeAttribute(sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(sourceTitle)}</a>`
-        : `<span class="property-missing">Source not verified</span>`;
+        : `<span class="property-missing">${escapeHtml(t("sourceUnverified"))}</span>`;
 
       return `
         <article class="property-evidence-row" data-property-key="${escapeAttribute(propertyKey)}">
@@ -3215,13 +3427,13 @@ function renderPropertyEvidence(item) {
             <span>${escapeHtml(value)}</span>
           </div>
           <dl>
-            <div><dt>${languageIsZh ? "测试标准" : "Test standard"}</dt><dd>${escapeHtml(claim?.testStandard || "Test standard unavailable")}</dd></div>
-            <div><dt>${languageIsZh ? "测试条件" : "Test condition"}</dt><dd>${escapeHtml(claim?.testCondition || "Test condition unavailable")}</dd></div>
-            <div><dt>${languageIsZh ? "数值类型" : "Value type"}</dt><dd>${escapeHtml(claim?.valueType || "unknown")}</dd></div>
-            <div><dt>${languageIsZh ? "验证状态" : "Verification status"}</dt><dd>${escapeHtml(claim?.verificationStatus || "unverified")}</dd></div>
-            <div><dt>${languageIsZh ? "可信度" : "Confidence"}</dt><dd>${escapeHtml(claim?.confidenceLevel || "low")}</dd></div>
+            <div><dt>${languageIsZh ? "测试标准" : "Test standard"}</dt><dd>${escapeHtml(claim?.testStandard || keyedText("Test standard unavailable", "缺少测试标准"))}</dd></div>
+            <div><dt>${languageIsZh ? "测试条件" : "Test condition"}</dt><dd>${escapeHtml(claim?.testCondition || keyedText("Test condition unavailable", "缺少测试条件"))}</dd></div>
+            <div><dt>${languageIsZh ? "数值类型" : "Value type"}</dt><dd>${escapeHtml(displayStatus(claim?.valueType || "unknown"))}</dd></div>
+            <div><dt>${languageIsZh ? "验证状态" : "Verification status"}</dt><dd>${escapeHtml(displayStatus(claim?.verificationStatus || "unverified"))}</dd></div>
+            <div><dt>${languageIsZh ? "可信度" : "Confidence"}</dt><dd>${escapeHtml(displayStatus(claim?.confidenceLevel || "low"))}</dd></div>
             <div><dt>${languageIsZh ? "证据版本" : "Evidence version"}</dt><dd>${escapeHtml([claim?.evidenceId, claim?.evidenceVersion ?? t("notSpecified")].filter(Boolean).join(" · "))}</dd></div>
-            <div><dt>${languageIsZh ? "冲突状态" : "Conflict status"}</dt><dd>${escapeHtml(claim?.conflictStatus || "none")}</dd></div>
+            <div><dt>${languageIsZh ? "冲突状态" : "Conflict status"}</dt><dd>${escapeHtml(displayStatus(claim?.conflictStatus || "none"))}</dd></div>
             <div><dt>${languageIsZh ? "来源" : "Source"}</dt><dd>${sourceMarkup}</dd></div>
           </dl>
         </article>
@@ -3235,7 +3447,7 @@ function renderPropertyEvidence(item) {
 function renderIdentityEvidence(item) {
   const identity = item.evidence?.identity || {};
   const languageIsZh = state.language === "zh";
-  const valueOrUnknown = (value) => escapeHtml(value || "unknown");
+  const valueOrUnknown = (value) => escapeHtml(value || displayStatus("unknown"));
   const sources = Array.isArray(identity.sources) ? identity.sources : [];
   const sourceCards = sources.length
     ? sources.map((source) => {
@@ -3243,15 +3455,15 @@ function renderIdentityEvidence(item) {
         const verifiedLink = source.sourceTitle && sourceUrl;
         return `
           <article class="source-item">
-            <h4>${verifiedLink ? escapeHtml(source.sourceTitle) : "Source not verified"}</h4>
-            <p><strong>${languageIsZh ? "来源类型" : "Source type"}:</strong> ${escapeHtml(source.sourceType || "unknown")}</p>
-            <p><strong>${languageIsZh ? "验证状态" : "Verification status"}:</strong> ${escapeHtml(source.verificationStatus || "unverified")}</p>
-            <p><strong>${languageIsZh ? "可信度" : "Confidence"}:</strong> ${escapeHtml(source.confidenceLevel || "low")}</p>
-            ${verifiedLink ? `<a href="${escapeAttribute(sourceUrl)}" target="_blank" rel="noopener noreferrer">${languageIsZh ? "查看来源" : "View source"}</a>` : `<p class="property-missing">Source not verified</p>`}
+            <h4>${verifiedLink ? escapeHtml(source.sourceTitle) : escapeHtml(t("sourceUnverified"))}</h4>
+            <p><strong>${languageIsZh ? "来源类型" : "Source type"}:</strong> ${escapeHtml(displayStatus(source.sourceType || "unknown"))}</p>
+            <p><strong>${languageIsZh ? "验证状态" : "Verification status"}:</strong> ${escapeHtml(displayStatus(source.verificationStatus || "unverified"))}</p>
+            <p><strong>${languageIsZh ? "可信度" : "Confidence"}:</strong> ${escapeHtml(displayStatus(source.confidenceLevel || "low"))}</p>
+            ${verifiedLink ? `<a href="${escapeAttribute(sourceUrl)}" target="_blank" rel="noopener noreferrer">${languageIsZh ? "查看来源" : "View source"}</a>` : `<p class="property-missing">${escapeHtml(t("sourceUnverified"))}</p>`}
           </article>
         `;
       }).join("")
-    : `<p class="property-missing">Source not verified</p>`;
+    : `<p class="property-missing">${escapeHtml(t("sourceUnverified"))}</p>`;
 
   return `
     <div class="quality-facts identity-evidence-facts">
@@ -3259,7 +3471,7 @@ function renderIdentityEvidence(item) {
       <span>${languageIsZh ? "品牌" : "Brand"}: <strong>${valueOrUnknown(identity.brand)}</strong></span>
       <span>${languageIsZh ? "商业牌号" : "Commercial grade"}: <strong>${valueOrUnknown(identity.commercialGrade)}</strong></span>
       <span>${languageIsZh ? "材料家族" : "Material family"}: <strong>${valueOrUnknown(identity.materialFamily)}</strong></span>
-      <span>${languageIsZh ? "验证状态" : "Verification status"}: <strong>${valueOrUnknown(identity.verificationStatus)}</strong></span>
+      <span>${languageIsZh ? "验证状态" : "Verification status"}: <strong>${escapeHtml(displayStatus(identity.verificationStatus))}</strong></span>
       <span>${languageIsZh ? "最后验证" : "Last verified"}: <strong>${valueOrUnknown(identity.lastVerifiedAt)}</strong></span>
     </div>
     <div class="source-list">${sourceCards}</div>
@@ -3282,18 +3494,18 @@ function renderCertificationEvidence(item) {
         const verifiedLink = source.sourceTitle && sourceUrl;
         const sourceMarkup = verifiedLink
           ? `<a href="${escapeAttribute(sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.sourceTitle)}</a>`
-          : `<span class="property-missing">Source not verified</span>`;
+          : `<span class="property-missing">${escapeHtml(t("sourceUnverified"))}</span>`;
         return `
           <article class="property-evidence-row certification-evidence-row">
             <div class="property-evidence-value">
-              <strong>${escapeHtml(certification.certificationName || "unknown")}</strong>
-              <span>${escapeHtml(certification.certificationStatus || "unknown")}</span>
+              <strong>${escapeHtml(certification.certificationName || displayStatus("unknown"))}</strong>
+              <span>${escapeHtml(displayStatus(certification.certificationStatus || "unknown"))}</span>
             </div>
             <dl>
               <div><dt>${languageIsZh ? "证据版本" : "Evidence version"}</dt><dd>${escapeHtml([certification.evidenceId, certification.evidenceVersion ?? t("notSpecified")].filter(Boolean).join(" · "))}</dd></div>
-              <div><dt>${languageIsZh ? "范围" : "Scope"}</dt><dd>${escapeHtml(certification.scope || "unknown")}</dd></div>
-              <div><dt>${languageIsZh ? "验证状态" : "Verification status"}</dt><dd>${escapeHtml(certification.verificationStatus || "unverified")}</dd></div>
-              <div><dt>${languageIsZh ? "可信度" : "Confidence"}</dt><dd>${escapeHtml(certification.confidenceLevel || "low")}</dd></div>
+              <div><dt>${languageIsZh ? "范围" : "Scope"}</dt><dd>${escapeHtml(certification.scope || displayStatus("unknown"))}</dd></div>
+              <div><dt>${languageIsZh ? "验证状态" : "Verification status"}</dt><dd>${escapeHtml(displayStatus(certification.verificationStatus || "unverified"))}</dd></div>
+              <div><dt>${languageIsZh ? "可信度" : "Confidence"}</dt><dd>${escapeHtml(displayStatus(certification.confidenceLevel || "low"))}</dd></div>
               <div><dt>${languageIsZh ? "来源" : "Source"}</dt><dd>${sourceMarkup}</dd></div>
             </dl>
           </article>
@@ -3450,7 +3662,7 @@ function copilotPropertyAnswer(item, key, question) {
       !["high", "medium"].includes(claim.confidenceLevel) ||
       !["typical", "minimum", "maximum"].includes(claim.valueType);
     return [reference ? keyedText("Reference only", "仅供参考") : projectionVerificationLabel(claim.verificationStatus),
-      `${claim.value} ${claim.unit}`, claim.valueType, claim.testStandard, condition, ...gaps,
+      `${claim.value} ${claim.unit}`, claim.valueType && displayStatus(claim.valueType), claim.testStandard, condition, ...gaps,
       claim.evidenceVersion && `v${claim.evidenceVersion}`, copilotSourceLabel(source)].filter(Boolean).join(" · ");
   });
   return `${label}\n${copilotLineList(lines)}`;
@@ -3699,6 +3911,13 @@ function familyDisplayName(family) {
 
 function renderFamilySearchResults() {
   if (!elements.familySearchResults) return;
+  if (!polymerFamilies.length && optionalLoads.families.status !== "ready") {
+    if (optionalLoads.families.status === "loading") {
+      elements.familySearchResults.textContent = t("catalogLoading");
+    }
+    return;
+  }
+  elements.familySearchResults.removeAttribute("aria-busy");
   const matches = polymerFamilies.filter((family) =>
     window.MatFinderPolymerFamilies.matchesFamily(family, state.query)
   );
@@ -3709,49 +3928,67 @@ function renderFamilySearchResults() {
         <h3>${escapeHtml(familyDisplayName(family))}</h3>
         <p>${escapeHtml(state.language === "zh" ? family.description.zh : family.description.en)}</p>
         <p class="family-warning">${escapeHtml(t("familyTypicalWarning"))}</p>
-        <button type="button" data-family-route="${escapeHtml(family.familyId)}">${escapeHtml(t("openLearningPages"))}</button>
+        <button type="button" data-family-route="${escapeAttribute(family.familyId)}"
+          aria-label="${escapeAttribute(t("openLearningPages") + " · " + familyDisplayName(family))}">${escapeHtml(t("openLearningPages"))}</button>
       </article>
     `).join("")
     : `<p class="recommendation-empty">${escapeHtml(t("noMatches"))}</p>`;
   elements.familySearchResults.querySelectorAll("[data-family-route]").forEach((button) => {
-    button.addEventListener("click", () => setRoute("families"));
+    button.addEventListener("click", () => setRoute("families", { family: button.dataset.familyRoute }));
   });
 }
 
 function renderFamilyLearningPages() {
   if (!elements.familyLearningGrid) return;
-  const thermalTerms = window.MatFinderPolymerFamilies.thermalTerms;
+  const { thermalTerms, familyTerm, propertyName, reviewedRange } = window.MatFinderPolymerFamilies;
+  const zh = state.language === "zh";
+  const list = (items) => items.map(item => `<li>${escapeHtml(familyTerm(item, state.language))}</li>`).join("");
+  const sections = [
+    ["advantages", zh ? "优点" : "Advantages"],
+    ["limitations", zh ? "局限" : "Limitations"],
+    ["commonApplications", zh ? "常见应用" : "Common applications"],
+    ["processingMethods", zh ? "加工方式" : "Processing methods"],
+    ["modificationMethods", zh ? "增强或改性" : "Enhancement and modification"]
+  ];
   elements.familyLearningGrid.innerHTML = polymerFamilies.map((family) => {
-    const typicalRows = family.typicalProperties.map((property) => `
-      <li><strong>${escapeHtml(property.propertyKey)}</strong>: ${escapeHtml(
-        state.language === "zh" ? property.note.zh : property.note.en
-      )}</li>
-    `).join("");
+    const missing = [];
+    const typicalRows = family.typicalProperties.map((property) => {
+      const name = propertyName(property.propertyKey, state.language);
+      const reviewed = reviewedRange(property);
+      if (!reviewed) {
+        missing.push(name);
+        return "";
+      }
+      return `<li><strong>${escapeHtml(name)}</strong> ${escapeHtml(reviewed.value)}
+        <p>${escapeHtml(reviewed.context)}</p>
+        <a href="${escapeAttribute(reviewed.url)}" rel="noreferrer">${escapeHtml(reviewed.title)}</a></li>`;
+    }).join("");
+    const pending = missing.length ? `
+      <p class="family-ranges-pending"><strong>${zh ? "尚未收录经复核的范围" : "No reviewed range recorded"}</strong>
+      <br>${escapeHtml(missing.join(zh ? "、" : ", "))}</p>` : "";
     const learningSources = family.learningSources.length
       ? family.learningSources.map((source) => `<li>${escapeHtml(source.sourceTitle)}</li>`).join("")
       : `<li>${escapeHtml(t("familySourcesPending"))}</li>`;
     return `
-      <article class="family-learning-card" id="${escapeHtml(family.familyId)}">
+      <article class="family-learning-card" id="${escapeAttribute(family.familyId)}">
         <div class="card-head">
           <div>
-            <span class="entity-badge">${escapeHtml(family.polymerType)}</span>
-            <h2>${escapeHtml(family.chineseName)}</h2>
-            <p>${escapeHtml(family.canonicalName)} · ${escapeHtml(family.abbreviations.join(" / "))}</p>
+            <span class="entity-badge">${escapeHtml(familyTerm(family.polymerType, state.language))}</span>
+            <h2 tabindex="-1">${escapeHtml(familyDisplayName(family))}</h2>
           </div>
-          <span class="quality-badge is-low">${escapeHtml(family.verificationStatus)}</span>
+          <span class="quality-badge is-low">${family.verificationStatus === "verified"
+            ? (zh ? "学习资料已复核" : "Learning material reviewed")
+            : (zh ? "学习资料待复核" : "Learning material awaiting review")}</span>
         </div>
         <p>${escapeHtml(state.language === "zh" ? family.description.zh : family.description.en)}</p>
         <div class="family-learning-columns">
-          <section><h3>${state.language === "zh" ? "典型性能范围" : "Typical property ranges"}</h3><ul>${typicalRows}</ul></section>
-          <section><h3>${state.language === "zh" ? "优点" : "Advantages"}</h3><ul>${family.advantages.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>
-          <section><h3>${state.language === "zh" ? "局限" : "Limitations"}</h3><ul>${family.limitations.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>
-          <section><h3>${state.language === "zh" ? "常见应用" : "Common applications"}</h3><ul>${family.commonApplications.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>
-          <section><h3>${state.language === "zh" ? "加工方式" : "Processing methods"}</h3><ul>${family.processingMethods.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>
-          <section><h3>${state.language === "zh" ? "增强或改性" : "Enhancement and modification"}</h3><ul>${family.modificationMethods.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>
+          <section><h3>${zh ? "典型性能范围" : "Typical property ranges"}</h3>
+            ${typicalRows ? `<ul>${typicalRows}</ul>` : ""}${pending}</section>
+          ${sections.map(([key, label]) => `<section><h3>${label}</h3><ul>${list(family[key])}</ul></section>`).join("")}
         </div>
         <section class="thermal-term-grid">
           ${Object.values(thermalTerms).map((term) => `
-            <div><strong>${term.label}</strong><p>${escapeHtml(state.language === "zh" ? term.zh : term.en)}</p></div>
+            <div><strong>${escapeHtml(term.label)}</strong><p>${escapeHtml(zh ? term.zh : term.en)}</p></div>
           `).join("")}
         </section>
         <section>
@@ -3762,24 +3999,24 @@ function renderFamilyLearningPages() {
       </article>
     `;
   }).join("");
+  if (state.route !== "families") return;
+  const target = new URLSearchParams(window.location.search).get("family");
+  if (!target || !polymerFamilies.some(family => family.familyId === target)) return;
+  const heading = document.getElementById(target)?.querySelector("h2");
+  if (heading && elements.familyLearningGrid.contains(heading)) {
+    window.requestAnimationFrame(() => {
+      if (!heading.isConnected || state.route !== "families") return;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+  }
 }
 
 function renderPilotStatus() {
   if (!elements.pilotStatusGrid || !elements.pilotPlanGrid) return;
-  const statusLabels = state.language === "zh"
-    ? {
-        planned: "计划中",
-        entered: "已录入",
-        validation_failed: "验证失败",
-        awaiting_review: "等待复核",
-        Medium: "Medium",
-        High: "High",
-        imported: "已导入"
-      }
-    : {};
   elements.pilotStatusGrid.innerHTML = Object.entries(pilotStatus.counts || {}).map(([status, count]) => `
     <div class="catalog-stat">
-      <span>${escapeHtml(statusLabels[status] || status)}</span>
+      <span>${escapeHtml(displayStatus(status))}</span>
       <strong>${Number(count) || 0}</strong>
     </div>
   `).join("");
@@ -3787,7 +4024,7 @@ function renderPilotStatus() {
     <article class="family-card">
       <span class="entity-badge">${escapeHtml(slot.materialFamily)}</span>
       <h3>${escapeHtml(slot.slotId)}</h3>
-      <p>${escapeHtml(statusLabels[slot.status] || slot.status)}</p>
+      <p>${escapeHtml(displayStatus(slot.status))}</p>
       <small>${state.language === "zh" ? "仅为录入流程位置，不是商业牌号。" : "Planning slot only; not a commercial grade."}</small>
     </article>
   `).join("");
@@ -3887,14 +4124,20 @@ function renderCatalogHeading() {
   elements.emptyState.textContent = catalogLoadError ? t("unavailable") : hasFilters ? t("noMatches") : t("noCatalogGrades");
 }
 
+function renderRangeValues() {
+  for (const [control, output, value, initial, unit] of [
+    [elements.tempRange, elements.tempOutput, state.minTemp, DEFAULT_MIN_TEMP, "°C"],
+    [elements.strengthRange, elements.strengthOutput, state.minStrength, DEFAULT_MIN_STRENGTH, "MPa"]
+  ]) {
+    output.textContent = value === initial ? keyedText("Any", "不限") : `≥ ${value} ${unit}`;
+    control.setAttribute("aria-valuetext", value === initial ? output.textContent :
+      keyedText(`At least ${value} ${unit}`, `至少 ${value} ${unit}`));
+  }
+}
+
 function render() {
   const needsMaterialGrid = state.route === "materials";
-  elements.tempOutput.textContent = state.minTemp === DEFAULT_MIN_TEMP
-    ? (state.language === "zh" ? "不限" : "Any")
-    : `>= ${state.minTemp} deg C`;
-  elements.strengthOutput.textContent = state.minStrength === DEFAULT_MIN_STRENGTH
-    ? (state.language === "zh" ? "不限" : "Any")
-    : `>= ${state.minStrength} MPa`;
+  renderRangeValues();
   elements.selectedCount.textContent = state.selected.size;
   renderCatalogStats();
   renderFamilySearchResults();
@@ -3918,6 +4161,41 @@ function render() {
     updateCopilotContext();
   }
   renderRoute();
+}
+
+function marginOrderLabel(result, index) {
+  const row = result.allGroups.verifiedMatches[0].requirementResults[index];
+  return requirementLabel(row) + " " + window.MatFinderAI.describeNumeric(row.bound);
+}
+
+function rankingExplanation(result) {
+  const rule = keyedText(
+    "Evidence scores reflect requirement checks, sources and data quality. Equal scores share a rank. The default tie order uses grade ID.",
+    "证据评分综合条件核对结果、来源和数据质量。同分并列，默认按牌号 ID 展示。");
+  if (!result?.tieOrder?.startsWith("margin-")) return rule;
+  const label = marginOrderLabel(result, Number(result.tieOrder.slice(7)));
+  return rule + keyedText(
+    " Verified ties show the largest margin first for " + label + ". The closest limit across comparable measurements is used, then grade ID.",
+    " 已验证组同分时按「" + label + "」余量从大到小展示。多条可比测量取离边界最近的余量，余量相同按牌号 ID 展示。");
+}
+
+function renderRankingControls(result) {
+  const options = result?.marginOptions || [];
+  const partialReport = result?.groups?.verifiedMatches?.length && (result.groups.verifiedMatches.length < result.totals?.verified ||
+    result.groups.potentialMatches?.length < result.totals?.potential);
+  return `<p class="profile-muted" id="rankingHelp">${escapeHtml(rankingExplanation(result))}${partialReport ? keyedText(
+    " The report includes displayed verified and pending entries. Expand a group before export to include more.",
+    " 报告只收录当前显示的已验证和待核实条目。需要更多条目时，请展开后再导出。") : ""}</p>
+    ${options.length ? `<label>${keyedText("Order verified ties by", "已验证组同分排序")}
+      <select data-tie-order="verified" aria-describedby="rankingHelp">
+        <option value="id">${keyedText("Grade ID", "牌号 ID")}</option>
+        ${options.map(i => `<option value="margin-${i}" ${result.tieOrder === "margin-" + i ? "selected" : ""}>${escapeHtml(
+          keyedText("Larger margin · ", "余量较大优先 · ") + marginOrderLabel(result, i))}</option>`).join("")}
+      </select></label>` : ""}`;
+}
+
+function evidenceRankLabel(candidate, index) {
+  return (candidate.tied ? keyedText("Tied ", "并列 ") : "") + (candidate.evidenceRank ?? index + 1);
 }
 
 function renderRecommendations(result = state.recommendationResult) {
@@ -3967,6 +4245,7 @@ function renderRecommendations(result = state.recommendationResult) {
       </div>
       ${groups.verifiedMatches?.length ? `<button class="report-export-button" type="button" data-export-report>${t("exportReport")}</button>` : ""}
     </div>
+    ${renderRankingControls(result)}
     ${renderRecommendationGroup(
       state.language === "zh" ? "已验证匹配" : "Verified Matches",
       groups.verifiedMatches || [],
@@ -3993,10 +4272,29 @@ function renderRecommendations(result = state.recommendationResult) {
     });
   });
   elements.recommendationResults.querySelector("[data-export-report]")?.addEventListener("click", exportMaterialSelectionReport);
+  function showView(order, bucket) {
+    if (state.recommendationResult !== result || !result?.allGroups) return;
+    const view = recommendationView(result, order, bucket);
+    state.recommendationResult = view;
+    state.recommendations = view.recommendations;
+    renderRecommendations();
+    if (bucket) {
+      const priorCount = result.groups[recommendationGroupKeys[bucket]].length;
+      elements.recommendationResults.querySelectorAll(".recommendation-card.is-" + bucket)[priorCount]?.focus();
+    } else {
+      elements.recommendationResults.querySelector("[data-tie-order]")?.focus({ preventScroll: true });
+    }
+  }
+  elements.recommendationResults.querySelector("[data-tie-order]")?.addEventListener("change", event => showView(event.target.value));
+  elements.recommendationResults.querySelectorAll("[data-more-group]").forEach(button => {
+    button.addEventListener("click", () => showView(result.tieOrder, button.dataset.moreGroup));
+  });
 }
 
 function renderRecommendationGroup(title, candidates, bucket) {
   const languageIsZh = state.language === "zh";
+  const total = state.recommendationResult?.totals?.[bucket] ?? candidates.length;
+  const more = Math.min(total - candidates.length, recommendationPageSize);
   const emptyText = {
     verified: languageIsZh ? "没有材料满足全部硬条件及证据要求。" : "No material satisfies every hard constraint and evidence requirement.",
     potential: languageIsZh ? "没有仅因证据缺失而保留的候选。" : "No candidate is retained solely because of missing evidence.",
@@ -4006,12 +4304,13 @@ function renderRecommendationGroup(title, candidates, bucket) {
     <section class="recommendation-group is-${bucket}">
       <div class="recommendation-group-heading">
         <h3>${escapeHtml(title)}</h3>
-        <span>${candidates.length}${state.recommendationResult?.totals?.[bucket] > candidates.length
-          ? " / " + escapeHtml(state.recommendationResult.totals[bucket]) : ""}</span>
+        <span>${escapeHtml(keyedText(`Showing ${candidates.length} of ${total}`, `已显示 ${candidates.length} 条，共 ${total} 条`))}</span>
       </div>
       ${candidates.length
         ? candidates.map((candidate, index) => renderRecommendationCard(candidate, index, bucket)).join("")
         : `<p class="profile-muted">${escapeHtml(emptyText[bucket])}</p>`}
+      ${more > 0 ? `<button class="report-export-button" type="button" data-more-group="${bucket}">${escapeHtml(
+        keyedText(`Show ${more} more · ${title}`, `再显示 ${more} 条 · ${title}`))}</button>` : ""}
     </section>
   `;
 }
@@ -4244,8 +4543,8 @@ function renderRecommendationCard(candidate, index, bucket = candidate.bucket ||
     rejected: state.language === "zh" ? "已拒绝" : "Rejected"
   }[bucket];
   return `
-    <article class="recommendation-card is-${bucket}" data-grade-id="${escapeAttribute(item.id)}">
-      <span class="rank">${escapeHtml(bucketLabel)} ${index + 1}</span>
+    <article class="recommendation-card is-${bucket}" data-grade-id="${escapeAttribute(item.id)}" tabindex="-1">
+      <span class="rank">${escapeHtml(bucketLabel)} ${escapeHtml(evidenceRankLabel(candidate, index))}</span>
       <div>
         <div class="recommendation-card-labels">
           <span class="category">${escapeHtml(materialCategory(item))}</span>
@@ -4353,11 +4652,11 @@ function renderRequirementEvidenceTable(requirementResults) {
         return `
           <article class="requirement-evidence-row is-${escapeAttribute(result.status)}">
             <div>
-              <strong>${escapeHtml(requirement || "unknown")}</strong>
-              <small>${escapeHtml(detected || "unknown")}</small>
+              <strong>${escapeHtml(requirement || statusLabels.unknown)}</strong>
+              <small>${escapeHtml(detected || statusLabels.unknown)}</small>
             </div>
             <div><span>${languageIsZh ? "材料值" : "Material value"}</span><strong>${escapeHtml(result.materialValue || (languageIsZh ? "缺少物性证据" : "Property data unavailable"))}</strong></div>
-            <div><span>${languageIsZh ? "状态" : "Status"}</span><strong>${escapeHtml(statusLabels[result.status] || result.status || "unknown")}</strong></div>
+            <div><span>${languageIsZh ? "状态" : "Status"}</span><strong>${escapeHtml(statusLabels[result.status] || displayStatus(result.status))}</strong></div>
             <div class="requirement-evidence-sources"><span>${languageIsZh ? "证据来源" : "Evidence source"}</span>${sourceMarkup}</div>
             <p>${escapeHtml(requirementExplanation(result))}</p>
           </article>
@@ -4486,6 +4785,7 @@ function buildMaterialSelectionReportHtml(result = state.recommendationResult) {
 
         <section>
           <h2>${keyedText("Verified matches", "已验证匹配")} · ${escapeHtml(countLabel(verified, "verified"))}</h2>
+          <p class="muted">${escapeHtml(rankingExplanation(result))}</p>
           ${verified.map((candidate, index) => renderReportMaterial(candidate, index, verified)).join("")}
         </section>
         ${pending.length ? `<section class="pending">
@@ -4502,13 +4802,15 @@ function renderReportMaterial(candidate, index, verified = []) {
   const reasons = decisionReasons(candidate);
   if (!reasons.length) reasons.push(t("notSpecified"));
   const limitations = recommendationLimitations(candidate);
-  const alternatives = verified.filter(entry => entry.bucket === "verified" && entry.material.id !== item.id);
+  // Bound repeated cross-references while keeping every displayed grade's evidence in the report.
+  const alternatives = verified.slice(0, recommendationPageSize)
+    .filter(entry => entry.bucket === "verified" && entry.material.id !== item.id).slice(0, recommendationPageSize - 1);
 
   return `
     <article class="material" data-grade-id="${escapeAttribute(item.id)}">
       <div class="material-head">
         <div>
-          <h3>#${index + 1} ${escapeHtml(materialName(item))} (${escapeHtml(item.abbr)})</h3>
+          <h3>${escapeHtml(evidenceRankLabel(candidate, index))} · ${escapeHtml(materialName(item))} (${escapeHtml(item.abbr)})</h3>
           <p class="muted">${escapeHtml(item.id)} · ${escapeHtml(materialCategory(item))} · ${escapeHtml(decisionLabel(candidate))}</p>
         </div>
         <div class="score">${escapeHtml(t("matchScore"))}<strong>${escapeHtml(candidate.score)}</strong></div>
@@ -4525,7 +4827,7 @@ function renderReportMaterial(candidate, index, verified = []) {
       </div>
       ${renderRequirementEvidenceTable(candidate.requirementResults || [])}
       ${alternatives.length ? `<div class="alternatives">
-        <h3>${escapeHtml(t("reportAlternatives"))}</h3>
+        <h3>${escapeHtml(t("reportAlternatives"))} · ${alternatives.length} / ${verified.length - 1}</h3>
         <ul>${alternatives.map(entry => `<li>${escapeHtml(materialName(entry.material))} · ${escapeHtml(entry.material.id)} · ${escapeHtml(t("matchScore"))} ${escapeHtml(entry.score)}</li>`).join("")}</ul>
       </div>` : ""}
     </article>
@@ -4649,6 +4951,7 @@ function renderMaterialsPagination(totalItems, totalPages) {
 
   const previous = document.createElement("button");
   previous.type = "button";
+  previous.setAttribute("aria-label", keyedText("Previous page", "上一页"));
   previous.textContent = "‹";
   previous.disabled = state.materialsPage <= 1;
   previous.addEventListener("click", () => {
@@ -4657,6 +4960,7 @@ function renderMaterialsPagination(totalItems, totalPages) {
 
   const next = document.createElement("button");
   next.type = "button";
+  next.setAttribute("aria-label", keyedText("Next page", "下一页"));
   next.textContent = "›";
   next.disabled = state.materialsPage >= totalPages;
   next.addEventListener("click", () => {
@@ -4702,12 +5006,13 @@ function chooseComparisonReplacement(id) {
   dialog.showModal();
 }
 
-async function toggleCompare(id, replaceId = null) {
+async function toggleCompare(id, replaceId = null, restoring = false) {
   state.compareErrors.delete(id);
   if (state.selected.has(id) || compareSelectionIntents.has(id)) {
     state.selected.delete(id);
     selectedMaterialEntities.delete(id);
     compareSelectionIntents.delete(id);
+    rememberGradeSelection();
     syncAiComparisonContext();
     render();
     renderRecommendations();
@@ -4733,6 +5038,8 @@ async function toggleCompare(id, replaceId = null) {
   try {
     const item = await resolveMaterialById(id);
     if (compareSelectionIntents.get(id) !== intent) return;
+    if (restoring && !restorableGrade(item)) throw new Error(keyedText(
+      "Saved grade no longer available. Please select it again.", "已保存的牌号不再可用，请重新选择。"));
     if (rejectedForCurrentRequest(item)) throw new Error(keyedText(
       "Rejected for these requirements. Comparison blocked.", "本次需求已拒绝该材料，无法加入对比。"));
     if (item.data_quality.level === "quarantined") throw new Error(state.language === "zh"
@@ -4758,6 +5065,7 @@ async function toggleCompare(id, replaceId = null) {
     compareSelectionIntents.delete(id);
     setBoundedCache(state.compareErrors, id, error.message, 3);
   }
+  rememberGradeSelection();
   syncAiComparisonContext();
   render();
   renderRecommendations();

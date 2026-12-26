@@ -1,5 +1,5 @@
 const http = require("node:http");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
@@ -42,6 +42,13 @@ const port = Number(process.env.PORT || 3000);
 const model = resolveAiModel(process.env.OPENAI_MODEL);
 const databasePath = path.resolve(rootDir, process.env.MATFINDER_DB_PATH || "matfinder.db");
 const allowedOrigins = parseList(process.env.MATFINDER_ALLOWED_ORIGINS);
+// The supported deployment serves both UIs and the API from one origin.
+// Inline CSS is used by the print document and the explorer's computed styles.
+const cspHeader = process.env.MATFINDER_CSP_MODE === "report-only"
+  ? "Content-Security-Policy-Report-Only" : "Content-Security-Policy";
+const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+  "img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; " +
+  "object-src 'none'; frame-ancestors 'none'; form-action 'self'";
 
 const startupMemorySamples = [];
 logMemory("before_sqlite_connection");
@@ -236,7 +243,16 @@ const server = http.createServer(async (request, response) => {
   try {
     const requestUrl = new URL(request.url, `http://localhost:${port}`);
     const requestPath = requestUrl.pathname;
-    response.acceptsGzip = /\bgzip\b/i.test(String(request.headers["accept-encoding"] || ""));
+    response.setHeader(cspHeader, csp);
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("X-Frame-Options", "DENY");
+    response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("Cache-Control", "no-store");
+    if (requestPath !== "/" && requestPath !== "/materials" && requestPath !== "/families") {
+      response.setHeader("X-Robots-Tag", "noindex");
+    }
+    response.acceptsGzip = String(request.headers["accept-encoding"] || "").split(",")
+      .some(value => /^\s*gzip\s*(?:;\s*q\s*=\s*(?:1(?:\.0*)?|0\.\d*[1-9]\d*))?\s*$/i.test(value));
     attachCorsHeaders(request, response, requestPath);
 
     if (request.method === "OPTIONS" && requestPath.startsWith("/api/")) {
@@ -416,12 +432,13 @@ const server = http.createServer(async (request, response) => {
       return;
     }
 
-    if (request.method !== "GET") {
+    if (request.method !== "GET" && !(request.method === "HEAD" && !requestPath.startsWith("/api/"))) {
       sendJson(response, 405, { error: "Method not allowed" });
       return;
     }
 
-    serveStatic(request, response);
+    if (requestPath.startsWith("/api/")) return sendJson(response, 404, { error: "Not found" });
+    serveStatic(request, response, requestUrl);
   } catch (error) {
     if (response.headersSent) {
       response.destroy();
@@ -897,25 +914,22 @@ function attachCorsHeaders(request, response, requestPath) {
   response.setHeader("Access-Control-Allow-Headers", "Content-Type");
 }
 
-function serveStatic(request, response) {
-  const url = new URL(request.url, `http://localhost:${port}`);
+function serveStatic(request, response, url) {
   // Keep the general explorer separate from the grade-qualified API and workspace.
   if (url.pathname === "/") {
-    servePublicFile(path.join(publicDir, "assets", "explorer", "index.html"), response);
-    return;
+    return servePublicFile(path.join(publicDir, "assets", "explorer", "index.html"), response, url);
   }
   if (appRoutes.has(url.pathname)) {
-    servePublicFile(path.join(publicDir, "index.html"), response);
-    return;
+    return servePublicFile(path.join(publicDir, "index.html"), response, url);
   }
 
-  const filePath = resolvePublicFile(url.pathname);
+  const filePath = resolvePublicFile(url.pathname === "/favicon.ico" ? "/assets/polymer-network.svg" : url.pathname);
   if (!filePath) {
     sendNotFound(response);
     return;
   }
 
-  servePublicFile(filePath, response);
+  servePublicFile(filePath, response, url);
 }
 
 function resolvePublicFile(requestPath) {
@@ -942,35 +956,94 @@ function resolvePublicFile(requestPath) {
   return filePath;
 }
 
-function servePublicFile(filePath, response) {
+function checkedPublicPath(filePath) {
+  if (!filePath || !fs.statSync(filePath).isFile()) return null;
+  const real = fs.realpathSync(filePath);
+  const relative = path.relative(realPublicDir, real);
+  return relative.startsWith("..") || path.isAbsolute(relative) ? null : real;
+}
+
+function servePublicFile(filePath, response, url) {
   try {
-    if (!fs.statSync(filePath).isFile()) {
-      sendNotFound(response);
-      return;
-    }
-
-    const realFilePath = fs.realpathSync(filePath);
-    const relativePath = path.relative(realPublicDir, realFilePath);
-    if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
-      sendNotFound(response);
-      return;
-    }
-
-    serveFile(realFilePath, response);
+    const file = checkedPublicPath(filePath);
+    if (!file) return sendNotFound(response);
+    serveFile(file, response, url);
   } catch {
     sendNotFound(response);
   }
 }
 
 function sendNotFound(response) {
-  response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-  response.end("Not found");
+  // Navigation help is for page-like paths. Denied files and internal trees
+  // retain the same short generic response even with a browser Accept header.
+  const pathname = response.req.url.split("?")[0];
+  const html = /\btext\/html\b/i.test(response.req.headers.accept || "") &&
+    /^\/(?!assets\b|data\b|scripts\b|docs\b|api\b)[\w/-]+(?:\.html)?$/i.test(pathname);
+  const body = html
+    ? '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<title>404 · MatFinder AI</title><main><h1>404 · 页面不存在 / Page not found</h1>' +
+      '<p><a href="/">材料探索 / Explore materials</a></p><p><a href="/materials">牌号工作台 / Grade workspace</a></p></main></html>'
+    : "Not found";
+  response.writeHead(404, { "Content-Type": (html ? "text/html" : "text/plain") + "; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body), "Vary": "Accept", "X-Robots-Tag": "noindex" });
+  response.end(body);
 }
 
-function serveFile(filePath, response) {
-  const ext = path.extname(filePath);
-  response.writeHead(200, { "Content-Type": mimeTypes[ext] || "application/octet-stream" });
-  fs.createReadStream(filePath).pipe(response);
+// Cache only the small set of real files, never a request URL or user data.
+const assets = new Map();
+function representation(bytes) {
+  const version = createHash("sha256").update(bytes).digest("hex").slice(0, 24);
+  return { bytes, version, gzip: bytes.length > 1024 ? zlib.gzipSync(bytes) : null };
+}
+
+function asset(file) {
+  const stat = fs.statSync(file, { bigint: true });
+  const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("/");
+  if (assets.get(file)?.stamp !== stamp) {
+    assets.set(file, { stamp, ...representation(fs.readFileSync(file)) });
+  }
+  return assets.get(file);
+}
+
+function initialRoute(html, pathname) {
+  // Match renderRoute before the browser's first paint. The value can only
+  // come from our literal route set, never from query or history content.
+  const route = appRoutes.has(pathname) ? pathname.slice(1) : "home";
+  const body = route === "materials" ? '<body class="route-materials"' : "<body";
+  return html.replace("<body>", body + ' data-route="' + route + '">')
+    .replace(/<[^>]*\bdata-route-pages="([^"]+)"[^>]*>/g, (tag, pages) =>
+      pages.split(/\s+/).includes(route) || /\shidden\b/.test(tag) ? tag : tag.slice(0, -1) + " hidden>");
+}
+
+function serveFile(file, response, url) {
+  const ext = path.extname(file);
+  let data = asset(file);
+  if (ext === ".html") {
+    // A changed dependency must also invalidate a previously validated shell.
+    const html = data.bytes.toString("utf8").replace(/\b(src|href)="(\/?[\w./-]+\.(?:js|css|svg))"/g,
+      (original, attribute, resource) => {
+        const target = checkedPublicPath(resolvePublicFile(resource.startsWith("/") ? resource : "/" + resource));
+        return target ? `${attribute}="${resource}?v=${asset(target).version}"` : original;
+      });
+    data = representation(Buffer.from(file === path.join(realPublicDir, "index.html")
+      ? initialRoute(html, url.pathname) : html));
+  }
+  const immutable = [".js", ".css", ".svg"].includes(ext) && url.search === "?v=" + data.version;
+  const etag = 'W/"' + data.version + '"';
+  response.setHeader("ETag", etag);
+  response.setHeader("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "public, no-cache");
+  response.setHeader("Vary", "Accept-Encoding");
+  response.setHeader("Content-Type", mimeTypes[ext] || "application/octet-stream");
+  const validators = String(response.req.headers["if-none-match"] || "").split(",");
+  if (validators.some(value => value.trim() === "*" || value.trim().replace(/^W\//, "") === etag.slice(2))) {
+    response.writeHead(304);
+    return response.end();
+  }
+  const gzip = response.acceptsGzip && data.gzip;
+  if (gzip) response.setHeader("Content-Encoding", "gzip");
+  const body = gzip || data.bytes;
+  response.setHeader("Content-Length", body.length);
+  response.end(body);
 }
 
 function sendJson(response, status, payload, adminTicket) {

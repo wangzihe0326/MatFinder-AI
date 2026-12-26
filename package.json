@@ -26,6 +26,8 @@
     "catalog:prepare": "python -B scripts/catalog_release.py",
     "test:ai-evidence": "node scripts/test-ai-evidence.js && node scripts/test-api-protection.js --evidence-only && node scripts/test-ai-roundtrip.js",
     "test:phase-e": "npm run test:ai-evidence && npm run test:phase-d",
+    "test:ux": "node scripts/test-phase-f-ranking.js && node scripts/test-phase-f-explorer.js && node scripts/test-phase-f-workbench.js && node scripts/test-phase-f-http.js",
+    "test:phase-f": "npm run test:ux && npm run test:phase-e",
     "test:phase-d": "npm run test:real-material-importer && node scripts/test-synthetic-labels.js && node scripts/test-authorized-workflow.js && npm run test:phase-c",
     "test:phase-c": "node scripts/test-selection-report.js && node scripts/test-copilot-evidence.js && node scripts/test-evidence-layout.js && node scripts/test-catalog-counts.js && npm run test:phase-b",
     "test:phase-b": "npm run test:engineering && npm run test:phase-a && npm run test:safe-rendering",

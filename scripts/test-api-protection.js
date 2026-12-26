@@ -1005,11 +1005,15 @@ async function testFrontendStartupContract() {
   const app = fs.readFileSync(path.join(root, "public", "app.js"), "utf8");
   const dataState = app.slice(0, app.indexOf("let recommendationRequestId ="));
   const loaders = app.slice(app.indexOf("function retryAfterMs("), app.indexOf("async function loadAuditRecords("));
+  const gradeHelpers = app.slice(app.indexOf("const gradeSelectionKey ="), app.indexOf("async function init()"));
+  assert.ok(gradeHelpers.includes("function restoreGradeSelection()"));
   assert.ok(loaders.includes("async function loadMaterials()"), "Public startup loader exists.");
   const requestedPaths = [];
   const context = {
     URLSearchParams, DEFAULT_MIN_TEMP: 0, DEFAULT_MIN_STRENGTH: 0,
-    elements: { loadNotices: { querySelectorAll: () => [] } },
+    elements: { loadNotices: { querySelectorAll: () => [] }, familySearchResults: {
+      setAttribute(name, value) { assert.equal(name, "aria-busy"); assert.equal(value, "true"); }
+    } },
     state: { route: "home", materialsPageSize: 48, category: "all", domain: "all", property: "all",
       minTemp: 0, minStrength: 0, sort: "match" },
     // The production render is tested in the complete browser harness.
@@ -1030,7 +1034,7 @@ async function testFrontendStartupContract() {
   };
   const generationHelpers = app.slice(app.indexOf("function sameCatalogGeneration("),
     app.indexOf("function renderCatalogStats("));
-  const startup = vm.runInNewContext(`${dataState}\n${generationHelpers}\n${loaders}
+  const startup = vm.runInNewContext(`${dataState}\n${generationHelpers}\n${gradeHelpers}\n${loaders}
     ({ loadMaterials, loadRouteExtras, optionalLoads, grades: () => materials })`, context);
   await startup.loadMaterials();
   assert.equal(startup.grades()[0].id, "AD02-TEST-STARTUP", "Public startup succeeds without admin token.");

@@ -183,6 +183,91 @@
     }
   };
 
+  // Display vocabulary only. Keep the catalog payload and its evidence
+  // status independent of the language used in the learning library.
+  const familyTermsZh = {
+    "Thermoplastic": "热塑性塑料",
+    "High-performance thermoplastic": "高性能热塑性塑料",
+    "Thermoplastic elastomer": "热塑性弹性体",
+    "Balanced toughness and processability": "韧性和加工性较均衡",
+    "Commonly modified for appearance or impact performance": "常通过改性改善外观或抗冲击性能",
+    "Known for toughness": "以韧性见长",
+    "Transparent grades are available": "有透明牌号可选",
+    "Mechanical and wear performance can be useful in engineering parts": "力学与耐磨性能适用于部分工程零件",
+    "Reinforced grades are widely used": "增强牌号应用广泛",
+    "Often selected for dimensional and sliding applications": "常用于对尺寸稳定性或滑动性能有要求的场合",
+    "Good processability for precision parts": "适合加工精密部件",
+    "Low-density family": "密度较低",
+    "Broad processing and modification options": "加工和改性方式多样",
+    "Designed for demanding thermal and mechanical environments": "面向对耐热和力学性能要求较高的环境",
+    "Reinforced and unreinforced grades exist": "有增强和未增强牌号可选",
+    "Elastic grades with thermoplastic processing are available": "有可热塑加工的弹性牌号",
+    "Formulations cover different hardness and application needs": "可通过配方调整适应不同硬度和用途",
+    "Performance depends strongly on formulation and grade": "性能受配方和牌号影响较大",
+    "Weathering performance requires grade-specific verification": "耐候性需按具体牌号核实",
+    "Chemical compatibility is grade- and environment-dependent": "化学相容性取决于牌号和使用环境",
+    "Processing and moisture control require grade-specific guidance": "加工和水分控制须遵循具体牌号的指导要求",
+    "Moisture conditioning can change properties": "调湿处理可能改变性能",
+    "All design values require grade-specific conditioning and test evidence": "设计取值须有具体牌号的调湿条件和试验依据",
+    "Chemical and thermal limits must be checked for the exact grade": "耐化学性和耐热限值须按具体牌号核实",
+    "Combustion and processing controls require supplier guidance": "燃烧与加工控制须遵循供应商指导",
+    "Impact, weathering, and heat performance vary substantially by grade": "不同牌号的抗冲击、耐候和耐热性能差异较大",
+    "Compliance claims require independent grade-level evidence": "合规声明须有具体牌号的独立证据",
+    "Processing requirements are demanding": "加工要求较高",
+    "Suitability and compliance must be established from the exact grade evidence": "适用性和合规性须根据具体牌号的证据判断",
+    "Hydrolysis, weathering, and temperature behavior depend on chemistry and grade": "耐水解、耐候和温度特性取决于化学组成和牌号",
+    "Hardness alone does not establish full performance": "仅凭硬度无法判断完整性能",
+    "Housings": "外壳", "Consumer products": "消费品", "Interior components": "内饰件",
+    "Protective components": "防护部件", "Optical parts": "光学件", "Electrical housings": "电气外壳",
+    "Mechanical components": "机械部件", "Electrical parts": "电气零件", "Under-hood components": "发动机舱部件",
+    "Gears": "齿轮", "Bearings": "轴承", "Precision mechanisms": "精密机构",
+    "Packaging": "包装", "Household products": "家居用品", "Automotive components": "汽车部件",
+    "Aerospace components": "航空航天部件", "Electrical components": "电气部件", "Industrial parts": "工业零件",
+    "Flexible components": "柔性部件", "Cable jackets": "电缆护套", "Seals": "密封件", "Footwear": "鞋材",
+    "Injection molding": "注塑", "Extrusion": "挤出", "Thermoforming": "热成型",
+    "Blow molding": "吹塑", "Compression molding": "模压",
+    "Impact modification": "抗冲击改性", "Flame-retardant formulation": "阻燃配方", "Reinforcement": "增强改性",
+    "UV stabilization": "紫外线稳定处理", "Glass-fiber reinforcement": "玻璃纤维增强", "Heat stabilization": "热稳定处理",
+    "Lubricated formulation": "润滑配方", "Mineral filling": "矿物填充", "Carbon-fiber reinforcement": "碳纤维增强",
+    "Bearing formulations": "轴承用配方", "Hardness adjustment": "硬度调节", "Hydrolysis stabilization": "耐水解改性"
+  };
+
+  const propertyNames = {
+    density: ["密度", "Density"],
+    tensile_strength: ["拉伸强度", "Tensile strength"],
+    glass_transition_temperature: ["玻璃化转变温度", "Glass transition temperature"],
+    melting_temperature: ["熔融温度", "Melting temperature"],
+    heat_deflection_temperature: ["热变形温度", "Heat deflection temperature"],
+    continuous_use_temperature: ["连续使用温度", "Continuous use temperature"]
+  };
+
+  function familyTerm(text, language) {
+    return language === "zh" && Object.hasOwn(familyTermsZh, text) ? familyTermsZh[text] : text;
+  }
+
+  function propertyName(key, language) {
+    const names = Object.hasOwn(propertyNames, key) ? propertyNames[key] : ["其他性能", "Other property"];
+    return names[language === "zh" ? 0 : 1];
+  }
+
+  // A learning range can only be shown alongside its own citation and test
+  // context. An empty or unreviewed property never inherits another's source.
+  function reviewedRange(property) {
+    const { range, unit, materialState, testStandard, testCondition, source } = property;
+    if (property.verificationStatus !== "verified" || !Object.hasOwn(propertyNames, property.propertyKey) ||
+        !Array.isArray(range) || range.length !== 2 || !range.every(Number.isFinite) || range[0] > range[1] ||
+        ![unit, materialState, testStandard, testCondition, source?.sourceTitle, source?.sourceUrl]
+          .every(value => typeof value === "string" && value.trim())) return null;
+    try {
+      const url = new URL(source.sourceUrl);
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+      return { value: range.join("–") + " " + unit, context: [materialState, testStandard, testCondition].join(" · "),
+        title: source.sourceTitle, url: url.href };
+    } catch {
+      return null;
+    }
+  }
+
   function normalize(value) {
     return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
   }
@@ -201,12 +286,13 @@
       family.chineseName,
       ...(family.abbreviations || []),
       family.polymerType,
+      familyTerm(family.polymerType, "zh"),
       family.description?.en,
       family.description?.zh,
-      ...(family.commonApplications || [])
+      ...(family.commonApplications || []).flatMap(item => [item, familyTerm(item, "zh")])
     ].join(" "));
     return query.split(/\s+/).every((token) => text.includes(token));
   }
 
-  return { families, thermalTerms, matchesFamily, RANGE_NOTICE };
+  return { families, thermalTerms, matchesFamily, RANGE_NOTICE, familyTerm, propertyName, reviewedRange };
 });
