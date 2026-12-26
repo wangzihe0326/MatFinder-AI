@@ -2,8 +2,6 @@
 **
 !matfinder.db
 !database-schema-contract.json
-!package.json
-!package-lock.json
 !api-protection.js
 !catalog-policy.js
 !catalog-stats-artifact.js

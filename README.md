@@ -1,6 +1,6 @@
 # MatFinder AI
 
-MatFinder AI is an AI-assisted polymer material recommendation platform. It combines a local, source-tracked SQLite material database with a browser-based search and filtering interface, a local requirement-matching recommendation engine, and optional OpenAI-assisted selection of verified evidence for analysis and comparison.
+MatFinder AI has two entry points. The [general explorer](#site-structure) helps people learn about materials and compare examples. The engineering workbench screens commercial grades against local SQLite evidence, with optional OpenAI-assisted evidence selection. The explorer works with an empty public grade catalog. Engineering matches and reports require approved, eligible grades.
 
 The local material database is the source of truth. The model can select evidence group IDs. The server looks up each selected group locally and returns the original measurements, test conditions and source references.
 
@@ -10,7 +10,7 @@ The local material database is the source of truth. The model can select evidenc
 - Multi-condition filtering for category, performance focus, continuous use temperature, tensile strength, and recyclability.
 - Local recommendation engine that ranks materials from natural language requirement descriptions.
 - Focused primary workflow: requirement input, material recommendation, material explanation, and PDF report export.
-- Multi-page application structure with Home, Materials Database, Compare, contextual AI Copilot, and About pages.
+- Two interfaces with a shared language preference, separate comparison lists and local rule-based Q&A in the workbench.
 - SQLite material database with normalized tables for materials, tags, uses, and sources.
 - Source tracking for material records, including source title, URL, source type, and notes.
 - AI material analysis panel for selected materials, powered by the OpenAI API when configured.
@@ -21,14 +21,21 @@ The local material database is the source of truth. The model can select evidenc
 
 ## Site Structure
 
-MatFinder AI is served as a lightweight multi-page app with client-side routing and server fallback to `index.html` for clean URLs.
+Run the Node server at the origin root. It serves two different HTML files.
+Direct visits and refreshes use the same routing rules as in-app navigation.
+An unknown page returns HTTP 404. Rewriting every URL to `public/index.html`
+would bypass the explorer and break these rules.
 
 | Route | Page | Purpose |
 | --- | --- | --- |
-| `/` | Home | Primary material-selection workflow with requirement input, recommendations, material explanation, and report export. |
-| `/materials` | Materials Database | Browse all materials, search, filter by category/performance, and view the total material count. |
+| `/` | General explorer | Search and compare educational examples from `public/assets/explorer/materials.json`. The entry document is `public/assets/explorer/index.html`. |
+| `/index.html` | Workbench home | Enter engineering requirements, review grade evidence and print the selection report when verified matches exist. |
+| `/materials` | Grade catalog | Search and filter paged public grades. Family learning cards are displayed separately. |
+| `/families` | Learning library | Open a family directly, for example `/families?family=PF-PEEK`. Educational ranges stay outside grade matching. |
+| `/pilot` | Data intake plan | View the status of planning slots. Slots have no commercial standing. |
+| `/audit` | Administrator audit | Sign in on the same origin to inspect isolated inventory. This route is omitted from the public navigation. |
 | `/compare` | Compare | First-class shortlist workflow for selecting up to 3 materials and reviewing a side-by-side property table plus optional AI comparison. |
-| `/copilot` | AI Copilot | Contextual assistant for follow-up questions after a material has been opened from recommendations or the database. |
+| `/copilot` | Local Q&A | Ask about a selected material using local evidence. External analysis requires a separate button press and permission. |
 | `/about` | About | End-user explanation of the dataset, scoring model, and validation expectations before final selection. |
 
 ## Tech Stack
@@ -43,24 +50,28 @@ MatFinder AI is served as a lightweight multi-page app with client-side routing 
 
 ```mermaid
 flowchart TD
-  User["User Browser"] --> UI["HTML/CSS/JavaScript UI"]
+  User["User Browser"] --> Explorer["General explorer at /"]
+  Explorer --> Examples["Static learning examples"]
+  User --> UI["Grade workbench at /index.html and its routes"]
   UI --> Search["Search, Filters, Local Recommendation Engine"]
   UI --> API["Node.js API Server"]
 
   API --> Materials["GET /api/materials"]
+  API --> Candidates["GET /api/recommendation-candidates"]
   API --> Health["GET /api/health"]
   API --> Analysis["POST /api/material-analysis"]
   API --> Comparison["POST /api/material-comparison"]
 
-  Materials --> Reader["SQLite Reader Script"]
+  Materials --> Reader["Read-only Node material repository"]
+  Candidates --> Reader
   Reader --> DB[("Prepared formal v1 SQLite database")]
 
   Analysis --> OpenAI["OpenAI API"]
   Comparison --> OpenAI
   OpenAI --> API
 
-  SourceData["data/materials.js + scripts/additional-materials.js"] --> Migration["Generator with explicit new target"]
-  Migration --> DB
+  Intake["Empty build or reviewed catalog intake"] --> Prepare["Offline build and catalog statistics"]
+  Prepare --> DB
 ```
 
 ## Project Structure
@@ -73,14 +84,19 @@ flowchart TD
 |   |-- app.js
 |   |-- recommendation-engine.js
 |   |-- config.js
-|   `-- assets/
+|   `-- assets/explorer/
 |-- server.js
+|-- material-repository.js
+|-- catalog-policy.js
+|-- catalog-stats-artifact.js
 |-- matfinder.db
 |-- data/
 |   `-- materials.js
 |-- scripts/
 |   |-- additional-materials.js
 |   |-- build-frontend-config.js
+|   |-- build-catalog-stats.js
+|   |-- catalog_release.py
 |   |-- migrate-materials-to-sqlite.js
 |   |-- read-materials-sqlite.py
 |   |-- smoke-openai-analysis.js
@@ -98,66 +114,99 @@ flowchart TD
 ### Prerequisites
 
 - Node.js 22.13 or newer, below 25 (the range in `package.json`).
-- Python 3 with the standard-library `sqlite3` module for offline database preparation and generation.
-- Optional: an OpenAI API key for AI analysis and comparison.
+- Python 3.11+ with the standard-library `sqlite3` module on the `python` command for offline database preparation.
+- Playwright and Chromium or a locally installed Chrome for browser tests. The web server uses Node built-ins. No provider key is needed for local setup.
 
-### Install and Run
+### Install test dependencies
+
+Run this once in a clean checkout for the browser suites. The isolated
+demo itself needs only Node and Python.
 
 ```bash
-npm install
+npm ci
 ```
+
+### Isolated demo with valid catalog statistics
+
+Run from the project root in a fresh terminal. Use a new directory outside
+the repository for each run. The preparation command creates the database
+and its statistics together. Test mode ignores local environment files.
+Leave any real credentials out of the test process.
+
+POSIX shell
+
+```bash
+demo="$(mktemp -d)" &&
+npm run catalog:prepare -- --empty --output "$demo/catalog" &&
+NODE_ENV=test OPENAI_API_KEY='' MATFINDER_ADMIN_TOKEN='' MATFINDER_DB_PATH="$demo/catalog/matfinder.db" npm start
+```
+
+PowerShell
+
+```powershell
+$demo = Join-Path ([IO.Path]::GetTempPath()) ("matfinder-" + [guid]::NewGuid().ToString("N"))
+npm.cmd run catalog:prepare -- --empty --output $demo
+if ($LASTEXITCODE) { throw "Catalog preparation failed" }
+$env:NODE_ENV = "test"
+$env:OPENAI_API_KEY = ""
+$env:MATFINDER_ADMIN_TOKEN = ""
+$env:MATFINDER_DB_PATH = Join-Path $demo "matfinder.db"
+npm.cmd start
+```
+
+Open and refresh [the explorer](http://localhost:3000/), [the workbench](http://localhost:3000/index.html)
+and [the catalog](http://localhost:3000/materials) in separate tabs.
+Expect HTTP 200 for all three. The explorer shows general examples. The
+workbench accepts requirements and explains that no public grades are available.
+The catalog shows zero public grades. Verify the [probe and API checks](DEPLOYMENT.md#smoke-tests)
+before interpreting the empty state.
+
+### Inspect a historical database copy
 
 The checked-in `matfinder.db` is an unprepared `legacy_current` v0 source database.
 Runtime accepts formal v1 only. Keep the tracked source unchanged and prepare a
 separate local copy before starting the application.
 
-Replace `<local-db-copy>` with an absolute path outside the checkout that does
-not already exist; its parent directory must exist. Choose the block for your
-shell, run it from the project root, and continue to startup only after `prepare`
-exits 0.
+Choose an unused absolute path outside the checkout for `<local-db-copy>`.
+Its parent directory must exist. Run one block from the project root.
+Stop on any failure.
 
-POSIX shell:
+POSIX shell
 
 ```bash
 local_db="<local-db-copy>"
-cp ./matfinder.db "$local_db"
-npm run migrate -- inspect --database "$local_db"
-npm run migrate -- prepare --database "$local_db"
-MATFINDER_DB_PATH="$local_db" npm start
+test ! -e "$local_db" && test ! -L "$local_db" &&
+cp ./matfinder.db "$local_db" &&
+npm run migrate -- inspect --database "$local_db" &&
+npm run migrate -- prepare --database "$local_db" &&
+NODE_ENV=test OPENAI_API_KEY='' MATFINDER_ADMIN_TOKEN='' MATFINDER_DB_PATH="$local_db" npm start
 ```
 
-PowerShell:
+PowerShell
 
 ```powershell
 $db = "<local-db-copy>"
-Copy-Item -LiteralPath ./matfinder.db -Destination $db
-npm run migrate -- inspect --database "$db"
-npm run migrate -- prepare --database "$db"
+if (Test-Path -LiteralPath $db) { throw "Choose a new database path" }
+Copy-Item -LiteralPath ./matfinder.db -Destination $db -ErrorAction Stop
+npm.cmd run migrate -- inspect --database "$db"
+if ($LASTEXITCODE) { throw "Database inspection failed" }
+npm.cmd run migrate -- prepare --database "$db"
+if ($LASTEXITCODE) { throw "Database preparation failed" }
+$env:NODE_ENV = "test"
+$env:OPENAI_API_KEY = ""
+$env:MATFINDER_ADMIN_TOKEN = ""
 $env:MATFINDER_DB_PATH = $db
-npm start
+npm.cmd start
 ```
 
 On Windows, use `npm.cmd` in these commands if execution policy blocks `npm.ps1`.
 Without a `MATFINDER_DB_PATH` override, `npm start` selects the tracked v0 database
 and intentionally exits 1 with `SCHEMA_OFFLINE_PREPARATION` before listening.
-Supply the prepared copy; the web process does not migrate the database or use a
-v0 fallback.
-
-Open the app:
-
-```txt
-http://localhost:3000
-```
-
-Check server health:
-
-```txt
-http://localhost:3000/api/health
-```
-
-Schema-compatible startup should return `{"status":"ok"}` from `/api/health`.
-This does not establish catalog readiness: a local copy without matching AD-08
-catalog-stats can still return 503 from `/api/ready`.
+The web process never upgrades the database on startup. The technical
+health endpoint at [`/api/health`](http://localhost:3000/api/health)
+should return `{"status":"ok"}`. A copy without matching statistics
+returns 503 with `catalog_stats_unavailable` from `/api/ready`.
+Use the isolated demo above to check a valid empty catalog.
 
 ### Environment Variables
 
@@ -177,10 +226,12 @@ Common variables:
 | `PORT` | Local or platform HTTP port. Defaults to `3000`. |
 | `NODE_ENV` | Use `production` for production deployments. |
 | `MATFINDER_DB_PATH` | Prepared formal-v1 SQLite database path. Defaults to the tracked `matfinder.db`, which currently requires offline preparation of a separate copy. |
-| `OPENAI_API_KEY` | Enables AI material analysis and comparison. |
+| `OPENAI_API_KEY` | Enables the optional provider connection for separately authorized grades. |
 | `OPENAI_MODEL` | Leave unset or set to `gpt-6-luna`. See [deployment notes](DEPLOYMENT.md#production-configuration) for legacy settings. |
-| `MATFINDER_ALLOWED_ORIGINS` | Comma-separated CORS allowlist for separate frontend deployments. |
-| `MATFINDER_API_BASE_URL` | Frontend API origin used when hosting the frontend separately. |
+| `MATFINDER_ADMIN_TOKEN` | Backend-only secret for the administrator inventory. Keep it unset for anonymous demos. |
+| `MATFINDER_CSP_MODE` | The default enforces the response CSP. Use `report-only` only to investigate a compatibility problem in an isolated run. |
+| `MATFINDER_ALLOWED_ORIGINS` | Optional comma-separated API origin allowlist. Leave empty for the single-service setup. |
+| `MATFINDER_API_BASE_URL` | Build-time setting for the unverified split-frontend experiment. The supported same-origin configuration leaves this empty. |
 
 With a compatible database, the local database, search, filters, local recommendation engine, material details, and comparison table work without `OPENAI_API_KEY`.
 
@@ -244,7 +295,7 @@ npm run migrate -- bootstrap --database "<new-empty-db>"
 ```
 
 - `inspect` classifies and validates an existing database without changing it. It exits 0 for recognized blank, legacy-current v0, or formal-v1 inputs, and 1 for unsupported, drifted, future-version, or unreadable inputs.
-- `prepare` works offline on an existing local copy. It applies a supported transition to formal v1, or returns `already_current` for a compatible v1 database; success exits 0. It rejects arbitrary old, drifted, or future databases with exit 1 rather than repairing or simply stamping them.
+- `prepare` works offline on an existing local copy. It applies a supported transition to formal v1 or returns `already_current` for a compatible v1 database. Success exits 0. Unsupported old, drifted or future databases fail with exit 1.
 - `bootstrap` requires a new, absent path and creates an empty formal-v1 database. Material population is a separate step.
 
 ### Reviewed catalog snapshots
@@ -280,7 +331,7 @@ tests exist only in temporary fixtures.
 ### Generate an isolated test database
 
 To populate a new disposable database from the checked-in material source files,
-provide one explicit positional target; no output flag is supported:
+provide one explicit positional target. The generator takes no output flag.
 
 ```bash
 npm run migrate:materials -- "<new-generated-db>"
@@ -306,11 +357,33 @@ The database includes:
 - `material_uses`
 - `material_sources`
 
-The frontend-facing API keeps the existing material array format:
+## Catalog API
 
-```txt
-GET /api/materials
-```
+`GET /api/materials?limit=48&offset=0` returns a JSON **object**. Read
+`items` for compact grade rows, `total` for the number matching all current
+filters and `limit`, `offset` and `hasMore` for paging. The `X-Total-Count`
+header repeats `total`. Advance the offset by the returned page size while
+`hasMore` is true. The default limit is 48 and the allowed range is 1–200.
+The `facets` object supplies category, performance and domain counts.
+`generation` carries `formatVersion`, `datasetDigest` and `policyDigest`
+when the statistics are verified. A null generation means the statistics
+are unavailable.
+
+Supported filters are `q`, `category`, `performance`, `domain`, `minTempC`,
+`minTensileMpa` and `recyclable`. Use `sort=match`, `temperature`, `strength`,
+`density` or `name`. Repeating a supported parameter or passing an invalid
+limit returns HTTP 400. Request `GET /api/materials/{id}` for a single
+public grade with full evidence, using a URL-encoded ID.
+
+`GET /api/recommendation-candidates` has no query parameters. The response
+includes the complete candidate set, `total`, `eligibleTotal`, `referenceTotal`,
+`complete`, `bounded` and `generation`. The workbench evaluates the full set
+before showing results in groups of five. The workbench can share one
+in-flight candidate request for the same origin and verified generation.
+It holds a validated response in memory for up to 30 seconds. Reuse requires
+a conditional GET and a 304 with the matching validator. A changed or
+expired generation requires a fresh candidate response.
+Catalog filters and the visible page do not restrict engineering recall.
 
 ## AI Behavior
 
@@ -367,30 +440,17 @@ reviewed snapshot. Keep intermediate build data private. See
 
 ### Render
 
-Configuration reference for a separately authorized rollout.
+The [Render configuration](DEPLOYMENT.md#render) uses one Docker web
+service for both entry points and the API. Its health check is `/api/health`.
+Each build prepares SQLite offline and regenerates the statistics from the
+final database bytes. A successful technical health check can coexist with
+zero reviewed public grades. A rollout needs separate approval.
 
-- Deploy as a Docker Web Service.
-- Use the included `render.yaml` or configure the service manually.
-- Set health check path to `/api/health`.
-- Configure `OPENAI_API_KEY` if AI panels should be enabled.
+### Alternative hosting
 
-### Railway
-
-Configuration reference for a separately authorized rollout.
-
-- Deploy from the repository.
-- Railway uses the included `Dockerfile` and `railway.json`.
-- Configure environment variables in the Railway project settings.
-- Verify the public service with `/api/health`.
-
-### Vercel Frontend
-
-Vercel is recommended for static frontend hosting only. Deploy the backend to Render or Railway first.
-
-- Set `MATFINDER_API_BASE_URL` to the backend URL.
-- Use `npm run build:frontend-config` as the build command.
-- Use `public` as the output directory.
-- Add the Vercel origin to the backend `MATFINDER_ALLOWED_ORIGINS` value.
+Railway and the split Vercel frontend are **unverified and unsupported**.
+Their configuration files are retained for reference. See
+[routing requirements](DEPLOYMENT.md#alternative-hosting) before evaluating them.
 
 ## Quality Checks
 
@@ -405,16 +465,16 @@ node --check public/recommendation-engine.js
 ```
 
 - `npm run test:api-protection` checks the AI routes offline using a simulated OpenAI service.
-- `npm run smoke:openai` is optional and sends one billable request using `OPENAI_API_KEY` and a fixed connectivity ID. It reads no material records and cannot verify production evidence selection.
+- `npm run test:ux` checks ranking, both UIs, routing, keyboard access, caching, security headers and browser layout. `npm run test:phase-f` includes these checks plus phases A–E. Set `MATFINDER_UX_DIR` to a private output directory outside the checkout for the local browser measurements.
+- `npm run smoke:openai` sends one billable request using `OPENAI_API_KEY` and a fixed connectivity ID. Run it only with separate approval. It reads no material records and cannot verify production evidence selection.
 
 ## Roadmap
 
 - Add an admin workflow for reviewing and editing material records.
-- Add source visibility in the material detail panel.
-- Add grade-level material records with clearer property ranges and uncertainty metadata.
+- Expand coverage with individually reviewed commercial grades and documented conditions.
 - Add export options for recommendations and comparisons.
 - Add vector or embedding-based requirement matching while keeping local SQLite as the source of truth.
-- Add automated data validation checks for numeric ranges, missing sources, and duplicate materials.
+- Extend validation to additional property families and source formats.
 - Add user-selectable OpenAI model settings for deployed environments.
 - Add persistent storage support for future write-enabled deployments.
 

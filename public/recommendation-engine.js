@@ -1044,15 +1044,6 @@
     };
   }
 
-  function createOpenAIRecommendationProviderPlaceholder() {
-    return {
-      id: "openai-provider-placeholder",
-      async recommend() {
-        throw new Error("OpenAI recommendation provider is not configured. Local recommendation uses the local provider.");
-      }
-    };
-  }
-
   function createRecommendationService({ provider = createLocalRecommendationProvider(), materials = [] } = {}) {
     return {
       provider,
@@ -1068,7 +1059,6 @@
 
   window.MatFinderAI = {
     createLocalRecommendationProvider,
-    createOpenAIRecommendationProviderPlaceholder,
     createRecommendationService,
     orderVerified,
     parseRequirement,

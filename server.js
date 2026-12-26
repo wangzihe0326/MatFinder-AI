@@ -381,9 +381,25 @@ const server = http.createServer(async (request, response) => {
       }
       try {
         const generation = repository.getCatalogGeneration();
+        // Only an anonymous, sealed public dataset can be reused. The policy
+        // digest covers projection and eligibility. Bump the DTO revision here
+        // if the response format changes outside that manifest.
+        const tag = generation && !request.headers.authorization && !request.headers.cookie
+          ? `W/"public-candidates-v1-${generation.formatVersion}-${generation.datasetDigest}-${generation.policyDigest}"`
+          : null;
+        if (tag && request.headers["if-none-match"] === tag && repository.getCatalogGeneration() === generation) {
+          response.setHeader("ETag", tag);
+          const vary = response.getHeader("Vary");
+          response.setHeader("Vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");
+          response.writeHead(304);
+          response.end();
+          return;
+        }
         const candidates = repository.getRecommendationCandidates();
+        const current = generation && repository.getCatalogGeneration() === generation ? generation : null;
+        if (tag && current) response.setHeader("ETag", tag);
         sendJson(response, 200, {
-          generation: generation && repository.getCatalogGeneration() ? generation : null,
+          generation: current,
           items: candidates,
           total: candidates.length,
           eligibleTotal: candidates.filter((item) => item.data_quality.recommendation_eligible).length,
@@ -392,6 +408,7 @@ const server = http.createServer(async (request, response) => {
           bounded: false
         });
       } catch {
+        response.removeHeader("ETag");
         recordServerFailure(response, "candidate_recall");
         sendJson(response, 500, { error: "Recommendation candidate recall failed" });
       }

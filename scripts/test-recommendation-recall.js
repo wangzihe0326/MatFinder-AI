@@ -575,6 +575,18 @@ async function fullDetailedOracleChecks(databasePath) {
         controller.signal.throwIfAborted();
         assert.deepEqual(semanticResult(actual), semanticResult(expected),
           "F3-C: complete compact/detailed evidence semantics must match.");
+        // F30: exercise every batch with a broad query where all 201 pass.
+        // A default five-card slice cannot establish complete recall.
+        const allIds = async materials => {
+          const result = await engine.createRecommendationService({ materials })
+            .recommend("tensile strength at least 40 MPa", { limit: materials.length });
+          assert.equal(result.totals.verified, 201);
+          return Array.from(result.groups.verifiedMatches, entry => entry.material.id);
+        };
+        const detailedIds = await allIds(detailed);
+        assert.equal(new Set(detailedIds).size, 201);
+        assert.deepEqual(await allIds(response.json.items), detailedIds);
+        console.log("F30 all 201 verified IDs in seven compact batches match the complete detailed oracle.");
         assert.equal(actual.status, "verified_matches");
         assert.equal(actual.groups.verifiedMatches[0].material.id, "Z999-BEST");
         assert.equal(actual.groups.verifiedMatches[0].score, 100);

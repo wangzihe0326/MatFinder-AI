@@ -44,7 +44,9 @@
     "scripts/test-phase-f-ranking.js",
     "scripts/test-phase-f-explorer.js",
     "scripts/test-phase-f-workbench.js",
-    "scripts/test-phase-f-http.js"
+    "scripts/test-phase-f-http.js",
+    "scripts/test-phase-g-candidates.js",
+    "scripts/test-phase-g-detail.js"
   ],
   "productionFiles": [
     "api-protection.js",
@@ -111,14 +113,14 @@
     "openai-responses.js": "5135fb5f74e9d12cd844075db8318c0aae2bd11c95d1a480a259d651b3d2bf49",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
     "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
-    "public/app.js": "e7a0f1382e2df4e4c7674dea9c788a19effa384c9445619e698d75a8ded17432",
+    "public/app.js": "1dfba439b709485ae10b5d8f6a5c759ddabc90a9870dd9b58922515ddb69bf1f",
     "public/assets/explorer/explorer.js": "d19cf9eeb1da2e5288c17da7d2adab2deefb9333e2ef84fa7e52f8aaffa0014e",
     "public/assets/explorer/samples.js": "b1f90f9071f4cb7cd392ab6763e1b81f6c3d39ca59fd879909f2cc60b560f62f",
     "public/catalog-layer.js": "933b580b5a1695caf90816c1ea53e12879c02e6831ae25152761621d88454a08",
     "public/catalog-search.js": "3aa192ef608f264096e66a76066199e33b353d23c7e6afe64efdd2fbc3052cf5",
     "public/config.js": "ca0ccabb8f0605989cc36f5b57e64aa32d482f95bd3d82336dae9146c5a36a36",
     "public/polymer-families.js": "00b9084cad9137aeca68843f649b55652af1cd69078290e99d4fc999e2dcacb9",
-    "public/recommendation-engine.js": "6d7d1cd9254610a4de040dc85e23b15cf93094e387e90ce4b06749c0e04b76b4",
+    "public/recommendation-engine.js": "084d48b923781eb28cb86dfb4bdff6adc241a2d89d55504b15592f75c492fce8",
     "schema-contract.js": "7febf91aaf81cab477c1f5f521da8edb9265455aff8e1af26ff753d0e414e8c3",
     "scripts/additional-materials.js": "ce099c5de919255196f23982d3ef58d2454f9759448f6defcdfbd23703b007dd",
     "scripts/analyze-database-storage.py": "47633ad999f25c070273db6c978fbe57d3c9591f0eabc2bdf65438e58b43a137",
@@ -149,7 +151,7 @@
     "scripts/validate-material-database.js": "99954781d5d23e34c878e91caf6eaa6b864b54a97880409542ee4381151c019a",
     "scripts/validate-real-material-import.js": "046a4a341abb5de3537355fae78634da819f8a95fe04c55188e0ff3572d5a24e",
     "scripts/write-materials-sqlite.py": "bc52f72f554965a2e8b8d6ee827c8982456666412b8e269453445aecd0b0ff2a",
-    "server.js": "7894d4be61d41a7ac2451a94b7cc32b0342bae176ff653817d1027a650c1d7de",
+    "server.js": "9d0781a5d3f0547bdd3efe0b685a2ad2c33d69fba8b660af1ca2720d24777403",
     "scripts/catalog_release.py": "f6d3b383bb2ab6b657cc98d6b283a02b07e13d5d3afa546fd440b3577275b554"
   },
   "owners": [
@@ -1021,8 +1023,12 @@
     {
       "file": "public/app.js",
       "owner": "runRecommendation",
-      "bodySHA256": "6388105a15b72ff1e93b5ade9c94c205e93888a45abef567789f5cfb11240365",
+      "bodySHA256": "3d2fed701e5a87edc410871cca22009c6f74d54ce1bfde61eee465121f3c1332",
       "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "bd0ea07d23921f88428f5fc07fefbbff401d6974489beae722353b8345148db3"
+        },
         {
           "api": "get",
           "expressionSHA256": "bd0ea07d23921f88428f5fc07fefbbff401d6974489beae722353b8345148db3"
@@ -1034,7 +1040,7 @@
     {
       "file": "public/app.js",
       "owner": "showDetail",
-      "bodySHA256": "ed4914bb605e7a4e968f6e0278daaf8298d3ae6138f05dcb49e9bdaf0ca901c9",
+      "bodySHA256": "efea37a222bc6d81d7d1fcb7eb283495d38d740ad13bd93e6a1003b14106a2f4",
       "sites": [
         {
           "api": "get",
@@ -2301,7 +2307,7 @@
     {
       "file": "server.js",
       "owner": "<module>",
-      "bodySHA256": "d51372f0442a0527fbb4d60ec18e5144e72802497e911b6f830de746e6ef28b7",
+      "bodySHA256": "27f52783cd05ffce30ee82def9d4949297c0d04eb0f96b561d632e3fe4c17ebd",
       "sites": [
         {
           "api": "get",
@@ -2626,6 +2632,19 @@
       ],
       "classification": "non-SQL",
       "purpose": "Read a validated real path from the in-memory static asset Map."
+    },
+    {
+      "file": "public/app.js",
+      "owner": "fetchCandidatePool",
+      "bodySHA256": "91c857c32e382282c9242b58610532b6557f7fe0fe76599ff994b94dd2792d3e",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "ec8a69ff020f10f3598e8f7dff1eb83bc72dd429a8df237e20e1fd35126981f6"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Read the ETag response header for a public recommendation request."
     }
   ]
 }

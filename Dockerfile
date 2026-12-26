@@ -180,9 +180,9 @@ ENV NODE_ENV=production \
     MATFINDER_DB_PATH=/app/matfinder.db
 
 FROM node-base AS node-finalize
-COPY package*.json ./
-RUN npm install --omit=dev
-COPY . .
+# Production uses Node built-ins only. Keep build-only database inputs out
+# of the Node layers as well as the runtime. The context is default-deny.
+COPY --exclude=matfinder.db --exclude=scripts/migrate.py . .
 COPY --from=db-prepare /out/matfinder.db /app/matfinder.db
 COPY --from=db-prepare /out/prepared-db.json /build/prepared-db.json
 
@@ -214,7 +214,6 @@ async function main() {
     console.log(JSON.stringify({ status: "finalized-artifact-verified", ...generation }));
   } finally { repository.close(); }
   // Only the finalized application crosses the next stage boundary.
-  fs.unlinkSync("scripts/migrate.py");
   fs.unlinkSync("scripts/build-catalog-stats.js");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

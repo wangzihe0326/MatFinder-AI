@@ -14,7 +14,7 @@ const guard = require("./schema-authority-guard");
 const root = path.resolve(__dirname, "..");
 const quarantinedDigest = "7b880358c6d36eb07365ba6323770cef27f8b9a5c1cc2f6292cc92c36c56cb46";
 const runtimeInputs = [
-  "matfinder.db", "database-schema-contract.json", "package.json", "package-lock.json",
+  "matfinder.db", "database-schema-contract.json",
   "api-protection.js", "catalog-policy.js", "catalog-stats-artifact.js", "evidence-model.js",
   "material-quality.js", "material-repository.js", "openai-responses.js", "pilot-status.js",
   "property-projection-policy.js", "schema-contract.js", "server.js", "data/pilot/pilot-plan.json",
@@ -136,16 +136,20 @@ function dockerInstructions(text) {
 function copy(instruction) {
   const tokens = words(instruction.args);
   const from = tokens[0]?.startsWith("--from=") ? tokens.shift().slice(7) : undefined;
+  const exclude = [];
+  while (tokens[0]?.startsWith("--exclude=")) exclude.push(tokens.shift().slice(10));
+  if (exclude.length) contract(!from && tokens[0] === "." &&
+    exclude.join("|") === "matfinder.db|scripts/migrate.py", "unsupported build input exclusions");
   contract(tokens.length === 2 && !tokens.some(value => value.startsWith("--") || value.startsWith("[")),
-    "COPY supports one literal source/destination and only --from=stage");
+    "COPY supports one literal source/destination with reviewed options only");
   const [source, destination] = tokens;
-  contract(from || source === "." || source === "package*.json" || !/[?*[\]]/.test(source), "unsupported context COPY glob");
-  const directory = source === "." || destination === "." || destination.endsWith("/") || source === "package*.json";
+  contract(!/[?*[\]]/.test(source), "unsupported COPY glob");
+  const directory = source === "." || destination === "." || destination.endsWith("/");
   const destinationRoot = dockerPath(destination, instruction.cwd);
   const resolvedSource = from ? dockerPath(source, "/") : path.posix.normalize(source);
   contract(from || (!resolvedSource.startsWith("/") && !resolvedSource.split("/").includes("..")), "context COPY escapes its root");
-  return { from, source: resolvedSource, destination: destinationRoot,
-    target: directory && source !== "." && source !== "package*.json"
+  return { from, exclude, source: resolvedSource, destination: destinationRoot,
+    target: directory && source !== "."
       ? path.posix.join(destinationRoot, path.posix.basename(resolvedSource)) : destinationRoot, directory };
 }
 function inlinePaths(instruction, language, count) {
@@ -213,18 +217,17 @@ function dockerPlan(text) {
   const node = finalize.stage, [finalDB, finalProof] = inlinePaths(finalize, "node", 2);
   const nodeCopies = node.instructions.filter(item => item.op === "COPY");
   const applicationCopy = nodeCopies.find(item => !copy(item).from && copy(item).source === ".");
-  const packageCopy = nodeCopies.find(item => !copy(item).from && copy(item).source === "package*.json");
   const preparedCopy = nodeCopies.find(item => copy(item).from === python.name && copy(item).source === outputDB);
   const proofCopy = nodeCopies.find(item => copy(item).from === python.name && copy(item).source === outputProof);
-  const install = node.instructions.find(item => item.op === "RUN" && item.argv[0] === "npm");
-  contract(nodeCopies.length === 4 && applicationCopy && packageCopy && preparedCopy && proofCopy && install, "missing/ambiguous application, prepared DB or proof COPY source");
-  contract(install.argv.join("|") === "npm|install|--omit=dev" && node.instructions.filter(item => item.op === "RUN").length === 2, "unsupported install/finalization command");
+  contract(nodeCopies.length === 3 && applicationCopy && preparedCopy && proofCopy, "missing/ambiguous application, prepared DB or proof COPY source");
+  contract(copy(applicationCopy).exclude.length === 2, "Node must exclude the raw DB and migration script");
+  contract(node.instructions.filter(item => item.op === "RUN").length === 1, "only the offline Node finalizer may run");
   const app = copy(applicationCopy).target;
-  contract(copy(packageCopy).target === app && install.cwd === app && finalize.cwd === app, "Node WORKDIR differs from application/package COPY destination");
+  contract(finalize.cwd === app, "Node WORKDIR differs from application COPY destination");
   contract(copy(preparedCopy).target === finalDB, "prepared DB COPY destination differs from finalizer DB argument");
   contract(copy(proofCopy).target === finalProof, "proof COPY destination differs from finalizer proof argument");
   contract(finalize.env.MATFINDER_DB_PATH && dockerPath(finalize.env.MATFINDER_DB_PATH, finalize.cwd) === finalDB, "finalizer DB argument differs from runtime DB environment");
-  contract(packageCopy.index < install.index && install.index < applicationCopy.index && applicationCopy.index < preparedCopy.index &&
+  contract(applicationCopy.index < preparedCopy.index &&
     applicationCopy.index < proofCopy.index && preparedCopy.index < finalize.index && proofCopy.index < finalize.index, "application/DB/proof placement order changed");
   contract(!node.instructions.some(item => item.index > finalize.index && ["COPY", "RUN"].includes(item.op)), "mutation after finalization");
   contract(/const\s*\[\s*databasePath\s*,\s*proofPath\s*\]\s*=\s*process\.argv\.slice\(\s*2\s*\)/.test(finalize.body), "unsupported finalizer argv binding");
@@ -257,7 +260,7 @@ function dockerPlan(text) {
     !base.instructions.some(item => ["RUN", "COPY"].includes(item.op)), "unsupported Node base/inheritance");
   contract(base.env.NODE_ENV === "production" && base.env.PORT === "3000", "required runtime environment changed");
   return { copying, prepare, validate, finalize, verify, python, node, runtime, inputCopies,
-    packageCopy, applicationCopy, preparedCopy, proofCopy, runtimeCopy, sourceDB, outputDB, outputProof,
+    applicationCopy, preparedCopy, proofCopy, runtimeCopy, sourceDB, outputDB, outputProof,
     finalDB, finalProof, runtimeDB, app, runtimeApp, stages: stages.map(stage => stage.name) };
 }
 function changeHeader(text, instruction, args) {
@@ -277,6 +280,9 @@ function contractCases(text, plan) {
   };
   const input = source => plan.inputCopies.find(item => copy(item).source === source);
   const cases = [
+    ["G1-raw-input-in-Node", changeHeader(text, plan.applicationCopy, ". .")],
+    ["G2-unexpected-install", insertBefore(plan.finalize, "RUN npm install --omit=dev")],
+    ["G3-unreviewed-exclusion", changeHeader(text, plan.applicationCopy, "--exclude=server.js --exclude=scripts/migrate.py . .")],
     ["M1-wrong-final-DB-argument", argument(plan.finalize, 2, path.posix.join(path.posix.dirname(plan.finalDB), "missing-final-db.db"))],
     ["M2-wrong-prepared-COPY-destination", argument(plan.preparedCopy, 2, different(plan.finalDB))],
     ["M3-wrong-prepared-COPY-source", argument(plan.preparedCopy, 1, different(plan.outputDB))],
@@ -363,6 +369,7 @@ function contextGate(text) {
     ".agents/local.json", "worktrees/copy/Dockerfile", "review-output/results.json",
     "TEMP-openai-migration-ledger.md", "local-review.pdf", "private-ledger.json", "docs/audit.md",
     "outputs/review/report.json", "data/audits/private.csv", "data/materials-bilingual.json",
+    "package.json", "package-lock.json", "node_modules/.package-lock.json",
     "data/materials.js", "data/pilot/private.xlsx", "public/private.zip", "scripts/private.json"])
     assert.equal(ignored(file, text), true, "Context leaked: " + file);
   const policy = JSON.parse(fs.readFileSync(path.join(root, "scripts/schema-authority-policy.json"), "utf8"));
@@ -519,12 +526,11 @@ function makeHarness(plan, directory, ignore, python, steps) {
     fs.copyFileSync(source, destination);
   }
   function contextCopy(instruction, target) {
-    const item = copy(instruction), selected = item.source === "." ? contexts : item.source === "package*.json"
-      ? contexts.filter(file => /^package[^/]*\.json$/.test(file)) : [item.source];
+    const item = copy(instruction), selected = item.source === "."
+      ? contexts.filter(file => !item.exclude.includes(file)) : [item.source];
     contract(selected.length && selected.every(file => contexts.includes(file)), "mapped COPY input absent/excluded");
     for (const file of selected) {
-      const destination = item.source === "." ? path.posix.join(item.target, file) : item.source === "package*.json"
-        ? path.posix.join(item.target, path.posix.basename(file)) : item.target;
+      const destination = item.source === "." ? path.posix.join(item.target, file) : item.target;
       copyFile(file === "matfinder.db" ? target.input : path.join(root, file), target.at(instruction.stage, destination));
     }
   }
@@ -606,6 +612,7 @@ async function main() {
   assert.throws(() => contextGate(ignore + "\n!matfinder.db.catalog-stats.json\n"), /Context leaked/);
   assert.throws(() => contextGate(ignore + "\n!data/audits/private.csv\n"), /Context leaked/);
   assert.throws(() => contextGate(ignore + "\n!scripts/test-schema-build.js\n"), /Context leaked/);
+  assert.throws(() => contextGate(ignore + "\n!package-lock.json\n"), /Context leaked/);
   assert.throws(() => contextGate(ignore + "\nmatfinder.db\n"), /Required context input excluded/);
   if (process.argv.includes("--contract-only")) return;
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));

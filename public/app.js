@@ -27,6 +27,9 @@ const optionalLoads = {
 };
 const retryDeadlines = Object.create(null);
 let recommendationRequestId = 0;
+let candidatePool = null;
+let candidateFlight = null;
+const candidateRetentionMs = 30_000;
 const materialDetailCache = new Map();
 const MATERIAL_DETAIL_CACHE_LIMIT = 30;
 const materialDetailRequests = new Map();
@@ -1372,11 +1375,6 @@ function legacyMaterialSummary(item) {
   return `${materialName(item)}属于${materialCategory(item)}，典型用途包括${uses || t("notSpecified")}，连续使用温度约 ${formatValue(item.maxTemp, " deg C")}。`;
 }
 
-function materialNotes(item) {
-  if (state.language !== "zh") return item.notes;
-  return `请结合工况、加工方式、长期载荷和环境介质进一步验证；本地数据库备注：${item.notes}`;
-}
-
 function materialSummary(item) {
   if (item.data_quality?.level === "quarantined") {
     return state.language === "zh"
@@ -1907,17 +1905,22 @@ function retryAfterMs(response) {
   return response.status === 429 ? 1000 : 0;
 }
 
-async function requestApiJson(path) {
+async function requestApiResponse(path, options = {}) {
   // The signal also covers a stalled body after the response headers arrive.
   const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout?.(12000);
-  const response = await fetch(apiUrl(path), signal ? { signal } : {});
+  const response = await fetch(apiUrl(path), signal ? { ...options, signal } : options);
+  if (response.status === 304 && options.headers?.["If-None-Match"]) return response;
   if (!response.ok || (response.status !== undefined && response.status !== 200)) {
     const error = new Error("Request failed");
     error.status = response.status;
     error.retryAfterMs = retryAfterMs(response);
     throw error;
   }
-  return response.json();
+  return response;
+}
+
+async function requestApiJson(path) {
+  return (await requestApiResponse(path)).json();
 }
 
 function coolingDown(key) {
@@ -2145,6 +2148,7 @@ async function loadAuditRecords() {
 function clearAuditAccess(message = "") {
   auditRequest += 1;
   auditRecordsStatus = "";
+  if (adminToken) invalidateRecommendations();
   adminToken = null;
   auditSummary = {};
   auditMaterials = [];
@@ -2191,6 +2195,7 @@ async function authenticateAudit(token) {
     return;
   }
   auditStatus("");
+  if (adminToken !== token) invalidateRecommendations();
   adminToken = token;
   renderAuditSummary();
   showAuditAccess();
@@ -2656,6 +2661,52 @@ function snapshotRecommendation(result, payload) {
   return recommendationView(snapshot);
 }
 
+const candidatePath = "/api/recommendation-candidates";
+
+function candidatePoolKey() {
+  const generation = catalogPageGeneration;
+  if (!sameCatalogGeneration(generation, generation)) return null;
+  const url = new URL(apiUrl(candidatePath), window.location.href);
+  if (url.origin !== window.location.origin) return null;
+  return [url.href, generation.formatVersion, generation.datasetDigest, generation.policyDigest].join("|");
+}
+
+function clearCandidatePool() {
+  candidatePool = candidateFlight = null;
+  state.recommendationCache.clear();
+}
+
+async function fetchCandidatePool(key) {
+  // A fresh entry only permits a conditional request. No local hit, including
+  // a repeated query, can skip the server's public eligibility check.
+  const prior = key && candidatePool?.key === key && candidatePool.expires > Date.now() ? candidatePool : null;
+  const response = await requestApiResponse(candidatePath, {
+    cache: "no-store", credentials: "omit", headers: prior ? { "If-None-Match": prior.etag } : {}
+  });
+  const etag = response.headers?.get?.("ETag");
+  if (response.status === 304) {
+    if (!prior || prior.etag !== etag) throw new Error("Invalid candidate revalidation.");
+    return prior;
+  }
+  const payload = await response.json();
+  validateRecommendationEnvelope(payload);
+  const generation = payload.generation;
+  const reusable = key && sameCatalogGeneration(generation, catalogPageGeneration) &&
+    etag === `W/"public-candidates-v1-${generation.formatVersion}-${generation.datasetDigest}-${generation.policyDigest}"`;
+  return { key, payload, etag: reusable ? etag : null, expires: Date.now() + candidateRetentionMs };
+}
+
+function requestCandidatePool(key) {
+  if (!key) return fetchCandidatePool(null);
+  if (candidateFlight?.key === key) return candidateFlight.promise;
+  const flight = { key };
+  candidateFlight = flight;
+  flight.promise = fetchCandidatePool(key).finally(() => {
+    if (candidateFlight === flight) candidateFlight = null;
+  });
+  return flight.promise;
+}
+
 function invalidateRecommendations() {
   recommendationRequestId += 1;
   state.recommendationLoading = false;
@@ -2664,7 +2715,7 @@ function invalidateRecommendations() {
   state.recommendationCriteria = [];
   state.recommendationQuery = "";
   state.recommendationResult = null;
-  state.recommendationCache.clear();
+  clearCandidatePool();
   renderRecommendations();
   if (state.activeMaterial) rerenderActiveAnalysis();
 }
@@ -2682,16 +2733,27 @@ async function runRecommendation() {
   state.recommendationLoading = true;
   renderRecommendations();
   try {
-    let result = state.recommendationCache.get(query);
+    const key = candidatePoolKey();
+    // Older catalogs omit generation altogether and support only the original
+    // exact-query cache. An explicit null means verification failed: never cache it.
+    let result = !catalogPageGeneration && state.recommendationCache.get(query);
     if (!result) {
-      const payload = await requestApiJson("/api/recommendation-candidates");
+      const pool = await requestCandidatePool(key);
       if (requestId !== recommendationRequestId) return;
-      validateRecommendationEnvelope(payload);
-      const service = window.MatFinderAI.createRecommendationService({ materials: payload.items });
-      result = snapshotRecommendation(await service.recommend(query, { limit: payload.total }), payload);
-      if (requestId !== recommendationRequestId) return;
-      // Large full-result snapshots must not accumulate across searches.
-      setBoundedCache(state.recommendationCache, query, result, payload.total > recommendationPageSize ? 1 : 20);
+      if (key !== candidatePoolKey()) throw new Error("Candidate catalog changed.");
+      const payload = pool.payload;
+      if (pool === candidatePool) result = state.recommendationCache.get(query);
+      else if (key || Object.hasOwn(payload, "generation")) state.recommendationCache.clear();
+      if (!result) {
+        const service = window.MatFinderAI.createRecommendationService({ materials: payload.items });
+        result = snapshotRecommendation(await service.recommend(query, { limit: payload.total }), payload);
+        if (requestId !== recommendationRequestId) return;
+        candidatePool = pool.etag ? pool : null;
+        if (candidatePool || (!catalogPageGeneration && !Object.hasOwn(payload, "generation"))) {
+          // Large full-result snapshots must not accumulate across searches.
+          setBoundedCache(state.recommendationCache, query, result, payload.total > recommendationPageSize ? 1 : 20);
+        }
+      }
     }
     state.recommendations = result.recommendations;
     state.recommendationCriteria = result.criteria;
@@ -2699,6 +2761,7 @@ async function runRecommendation() {
     if (state.selected.size) rememberGradeSelection();
   } catch (error) {
     if (requestId === recommendationRequestId) {
+      clearCandidatePool();
       rememberCooldown("candidates", error);
       state.recommendationLoadError = true;
     }
@@ -2913,54 +2976,8 @@ function materialDisadvantageList(item) {
   return [...new Set(disadvantages)].slice(0, 6);
 }
 
-function similarMaterials(item) {
-  return materials
-    .filter((candidate) => candidate.id !== item.id && candidate.data_quality?.recommendation_eligible !== false)
-    .map((candidate) => {
-      const sharedTags = candidate.tags.filter((tag) => item.tags.includes(tag)).length;
-      const sameCategory = candidate.category === item.category ? 8 : 0;
-      const densityFit = item.density && candidate.density ? Math.max(0, 3 - Math.abs(item.density - candidate.density)) : 0;
-      const tempFit = item.maxTemp !== null && candidate.maxTemp !== null ? Math.max(0, 4 - Math.abs(item.maxTemp - candidate.maxTemp) / 40) : 0;
-      return { material: candidate, score: sameCategory + sharedTags * 3 + densityFit + tempFit };
-    })
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || a.material.name.localeCompare(b.material.name))
-    .slice(0, 4)
-    .map((entry) => entry.material);
-}
-
 function renderProfileList(items) {
   return `<ul class="profile-list">${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
-}
-
-function renderSources(item) {
-  const sources = Array.isArray(item.sources) ? item.sources : [];
-  if (!sources.length) {
-    return `<p class="profile-muted">${t("noSources")}</p>`;
-  }
-
-  return `
-    <div class="source-list">
-      ${sources
-        .map((source) => {
-          const url = String(source.source_url || "");
-          const isLink = /^https?:\/\//i.test(url);
-          return `
-            <article class="source-item">
-              <h4>${escapeHtml(source.source_title)}</h4>
-              <p><strong>${t("sourceType")}:</strong> ${escapeHtml(displayStatus(source.source_type))}</p>
-              <p><strong>${t("sourceNotes")}:</strong> ${escapeHtml(source.notes)}</p>
-              ${
-                isLink
-                  ? `<a href="${escapeAttribute(url)}" target="_blank" rel="noopener noreferrer">${t("viewSource")}</a>`
-                  : `<code>${escapeHtml(url)}</code>`
-              }
-            </article>
-          `;
-        })
-        .join("")}
-    </div>
-  `;
 }
 
 function dataQualityMeta(item) {
@@ -3010,29 +3027,6 @@ function renderDataQuality(item) {
           : "Numeric values are comparable only when grade, specimen, standard, temperature, and media conditions match."
       }</p>
     </section>
-  `;
-}
-
-function renderSimilarMaterials(item) {
-  const similar = similarMaterials(item);
-  if (!similar.length) {
-    return `<p class="profile-muted">${t("notSpecified")}</p>`;
-  }
-
-  return `
-    <div class="similar-grid">
-      ${similar
-        .map(
-          (candidate) => `
-            <button class="similar-card" type="button" data-profile-id="${candidate.id}">
-              <span>${candidate.abbr}</span>
-              <strong>${materialName(candidate)}</strong>
-              <small>${materialCategory(candidate)}</small>
-            </button>
-          `
-        )
-        .join("")}
-    </div>
   `;
 }
 
@@ -5530,41 +5524,6 @@ function renderAiComparisonError(pair, blockedIds) {
   renderAiFallback(elements.aiCompareContent, pair, blockedIds);
 }
 
-function legacyShowDetail(id) {
-  const item = materials.find((material) => material.id === id);
-  if (!item) return;
-
-  selectMaterialForAnalysis(item);
-
-  renderRecommendationDetail(item);
-  return;
-
-  elements.detailContent.innerHTML = `
-    <span class="category">${materialCategory(item)}</span>
-    <h2>${materialName(item)} (${item.abbr})</h2>
-    <p class="summary">${materialSummary(item)}</p>
-    <div class="detail-grid">
-      <div class="metric"><span>${t("density")}</span><strong>${formatValue(item.density, " g/cm3")}</strong></div>
-      <div class="metric"><span>Tg / Tm</span><strong>${formatValue(item.tg, " deg C")} / ${formatValue(item.tm, " deg C")}</strong></div>
-      <div class="metric"><span>${t("continuousUse")}</span><strong>${formatValue(item.maxTemp, " deg C")}</strong></div>
-      <div class="metric"><span>${t("tensileStrength")}</span><strong>${formatValue(item.tensile, " MPa")}</strong></div>
-      <div class="metric"><span>${t("elongation")}</span><strong>${formatValue(item.elongation, "%")}</strong></div>
-      <div class="metric"><span>${t("dielectricConstant")}</span><strong>${formatValue(item.dielectric)}</strong></div>
-    </div>
-    <div class="detail-section">
-      <h3>${t("typicalUses")}</h3>
-      <p>${materialUses(item).join(state.language === "zh" ? "、" : ", ")}</p>
-    </div>
-    <div class="detail-section">
-      <h3>${t("selectionNotes")}</h3>
-      <p>${materialNotes(item)}</p>
-    </div>
-    <div class="tag-list">${materialTags(item).map((tag) => `<span class="tag">${tag}</span>`).join("")}</div>
-  `;
-
-  elements.detailDialog.showModal();
-}
-
 async function showDetail(id) {
   const requestId = ++detailRequestId;
   elements.analysisSlot.append(elements.analysisPanel);
@@ -5608,84 +5567,6 @@ async function showDetail(id) {
   }
 
   selectMaterialForAnalysis(item, requestId);
-  return;
-
-  elements.detailContent.innerHTML = `
-    <div class="profile-hero">
-      <div>
-        <span class="category">${materialCategory(item)}</span>
-        <p class="result-label">${t("materialProfile")}</p>
-        <h2>${materialName(item)} (${item.abbr})</h2>
-        <p class="summary">${materialSummary(item)}</p>
-      </div>
-      <span class="profile-abbr">${item.abbr}</span>
-    </div>
-
-    <div class="profile-tags">${materialTags(item).map((tag) => `<span class="tag">${tag}</span>`).join("")}</div>
-
-    <section class="profile-section">
-      <h3>${t("basicProperties")}</h3>
-      <div class="detail-grid">
-        <div class="metric"><span>${t("density")}</span><strong>${formatValue(item.density, " g/cm3")}</strong></div>
-        <div class="metric"><span>${t("glassTransition")}</span><strong>${formatValue(item.tg, " deg C")}</strong></div>
-        <div class="metric"><span>${t("meltingPoint")}</span><strong>${formatValue(item.tm, " deg C")}</strong></div>
-        <div class="metric"><span>${t("continuousUse")}</span><strong>${formatValue(item.maxTemp, " deg C")}</strong></div>
-        <div class="metric"><span>${t("tensileStrength")}</span><strong>${formatValue(item.tensile, " MPa")}</strong></div>
-        <div class="metric"><span>${t("flexuralStrength")}</span><strong>${formatValue(item.flexural_strength, " MPa")}</strong></div>
-        <div class="metric"><span>${t("impactStrength")}</span><strong>${formatValue(item.impact_strength)}</strong></div>
-        <div class="metric"><span>${t("hardness")}</span><strong>${formatValue(item.hardness)}</strong></div>
-        <div class="metric"><span>${t("elongation")}</span><strong>${formatValue(item.elongation, "%")}</strong></div>
-        <div class="metric"><span>${t("thermalConductivity")}</span><strong>${formatValue(item.thermal_conductivity, " W/mK")}</strong></div>
-        <div class="metric"><span>${t("dielectricConstant")}</span><strong>${formatValue(item.dielectric)}</strong></div>
-        <div class="metric"><span>${t("chemicalResistance")}</span><strong>${formatValue(item.chemical_resistance)}</strong></div>
-        <div class="metric"><span>${t("waterAbsorption")}</span><strong>${formatValue(item.water_absorption, "%")}</strong></div>
-        <div class="metric"><span>${t("flammability")}</span><strong>${formatValue(item.flammability)}</strong></div>
-        <div class="metric"><span>${t("recyclable")}</span><strong>${formatValue(item.recyclability || (item.recyclable ? t("yes") : t("specialtyStream")))}</strong></div>
-        <div class="metric"><span>${t("costLevel")}</span><strong>${formatValue(item.cost_level)}</strong></div>
-      </div>
-    </section>
-
-    <div class="profile-grid">
-      <section class="profile-section">
-        <h3>${t("advantages")}</h3>
-        ${renderProfileList(materialAdvantageList(item))}
-      </section>
-      <section class="profile-section">
-        <h3>${t("disadvantages")}</h3>
-        ${renderProfileList(materialDisadvantageList(item))}
-      </section>
-      <section class="profile-section">
-        <h3>${t("typicalUses")}</h3>
-        ${renderProfileList(materialUses(item))}
-      </section>
-      <section class="profile-section">
-        <h3>${t("processingMethods")}</h3>
-        ${renderProfileList(item.processing_methods?.length ? item.processing_methods : [t("notSpecified")])}
-      </section>
-      <section class="profile-section">
-        <h3>${t("similarMaterials")}</h3>
-        ${renderSimilarMaterials(item)}
-      </section>
-    </div>
-
-    <section class="profile-section">
-      <h3>${t("selectionNotes")}</h3>
-      <p>${escapeHtml(materialNotes(item))}</p>
-    </section>
-
-    <section class="profile-section">
-      <h3>${t("materialSources")}</h3>
-      ${renderSources(item)}
-    </section>
-  `;
-
-  elements.detailContent.querySelectorAll("[data-profile-id]").forEach((button) => {
-    button.addEventListener("click", () => showDetail(button.dataset.profileId));
-  });
-
-  if (!elements.detailDialog.open) {
-    elements.detailDialog.showModal();
-  }
 }
 
 function selectMaterialForAnalysis(item, requestId = detailRequestId) {
