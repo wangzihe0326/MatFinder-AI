@@ -25,6 +25,7 @@ def main():
     with closing(sqlite3.connect(db_path.as_uri() + "?mode=rw", uri=True)) as connection, connection:
         connection.execute("PRAGMA foreign_keys = ON")
         for item in materials:
+            generated = is_generated_fixture(item)
             connection.execute(
                 """
                 INSERT INTO materials (
@@ -42,7 +43,7 @@ def main():
                   limitations, alternatives, source_note,
                   typical_applications, advantages, disadvantages, summary, notes,
                   tags_en, tags_zh, description_en, description_zh,
-                  translation_quality, translation_status
+                  translation_quality, translation_status, record_origin, scope_status
                 )
                 VALUES (
                   :material_id, :name, :name_en, :name_zh, :abbreviation,
@@ -60,11 +61,14 @@ def main():
                   :limitations, :alternatives, :source_note,
                   :typical_applications, :advantages, :disadvantages, :summary,
                   :notes, :tags_en, :tags_zh, :description_en, :description_zh,
-                  :translation_quality, :translation_status
+                  :translation_quality, :translation_status, :record_origin, :scope_status
                 )
                 """,
                 {
                     "material_id": material_id(item),
+                    # Creation-only schema defaults keep every row legacy/admin_only.
+                    "record_origin": "generated" if generated else "legacy",
+                    "scope_status": "out_of_scope" if generated else "in_scope",
                     "name": item["name"],
                     "name_en": item.get("name_en", item["name"]),
                     "name_zh": item.get("name_zh", item["name"]),
@@ -157,6 +161,24 @@ def main():
         connection.commit()
 
     print(json.dumps({"database": str(db_path), "materials": len(materials)}))
+
+
+def is_generated_fixture(item):
+    """Refuse old unsanitized generator payloads instead of relabeling them as legacy."""
+    generated_sources = {"generated", "generated_reference_catalog", "generated_commercial_catalog", "internal_seed"}
+    if not (item.get("record_origin") == "generated" or material_id(item).startswith(("comm-", "gen-"))
+            or any(src.get("source_type") in generated_sources for src in item.get("sources", []))):
+        return False
+
+    evidence = item.get("evidence") or {}
+    identity = evidence.get("identity") or {}
+    if (item.get("record_origin") != "generated" or item.get("catalog_visibility") != "admin_only"
+            or item.get("record_type") != "legacy" or item.get("scope_status") != "out_of_scope"
+            or identity.get("verificationStatus") != "quarantined" or evidence.get("certifications")
+            or any(item.get(key) for key in ("manufacturer", "trade_name", "supplier_or_brand", "grade_name", "brand"))
+            or any(identity.get(key) for key in ("manufacturer", "brand", "commercialGrade"))):
+        raise ValueError("Synthetic rows require isolated, quarantined fixture labels.")
+    return True
 
 
 def insert_evidence(connection, item):

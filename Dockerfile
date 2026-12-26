@@ -54,26 +54,120 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path("scripts").resolve()))
-from migrate import classify_connection, load_contract, readonly_connection, validate_target
+from migrate import (bootstrap_database, classify_connection, load_contract,
+                     quote, readonly_connection, validate_target)
 
 source, output, proof_path = map(Path, sys.argv[1:4])
 proof = json.loads(proof_path.read_text(encoding="utf-8"))
 contract = load_contract()
-with closing(readonly_connection(output)) as conn:
+def verify_v1(conn):
     conn.execute("BEGIN")
     info = classify_connection(conn, contract)
     if info["userVersion"] != 1 or info["classification"] != "current" or info["compatible"] is not True:
         raise RuntimeError("prepared database is not formal v1")
     validate_target(conn, contract)
+    return info
+
+def verify_release(conn):
+    def require(condition, reason):
+        if not condition:
+            raise RuntimeError("not a reviewed release: " + reason)
+
+    count = conn.execute("SELECT COUNT(*) FROM materials").fetchone()[0]
+    if count == 0:
+        for table in contract["structure"]["tables"]:
+            require(not conn.execute("SELECT 1 FROM " + quote(table["name"]) + " LIMIT 1").fetchone(),
+                    "nonempty table in empty catalog")
+        return 0
+
+    # A release is a single export into a fresh database, never a working ledger.
+    batches = conn.execute("""
+        SELECT import_batch_id, import_source, status, report_json, rolled_back_at,
+               input_file_hash, imported_record_count, rejected_record_count
+          FROM import_batches LIMIT 2
+    """).fetchall()
+    require(len(batches) == 1, "expected one batch")
+    batch, origin, status, raw, rollback, input_hash, imported, rejected = batches[0]
+    require(batch and origin == "reviewed-release-v1" and status == "committed" and rollback is None
+            and imported == count and rejected == 0,
+            "invalid batch")
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), "duplicate report fields")
+        return fields
+    try:
+        report = json.loads(raw, object_pairs_hook=unique_fields)
+    except ValueError:
+        raise RuntimeError("not a reviewed release: invalid batch report") from None
+    require(isinstance(report, dict) and set(report) ==
+            {"format", "inputSha256", "reviewSha256", "approvedIds", "externalAiIds"}
+            and report["format"] == 1 and report["inputSha256"] == input_hash,
+            "invalid batch report")
+    for value in (input_hash, report["reviewSha256"]):
+        require(isinstance(value, str) and len(value) == 64 and
+                all(ch in "0123456789abcdef" for ch in value), "invalid receipt digest")
+    approved = report["approvedIds"]
+    require(isinstance(approved, list) and len(approved) == count and
+            all(isinstance(key, str) and key.strip() for key in approved), "invalid approvedIds")
+    ids = {row[0] for row in conn.execute("""
+        SELECT m.material_id FROM materials m
+          JOIN real_material_identities i ON i.material_id = m.material_id
+         WHERE i.active = 1 AND i.created_by_batch_id = ?
+           AND m.record_type = 'commercial_grade' AND m.record_origin = 'imported'
+           AND m.catalog_visibility = 'public' AND m.scope_status = 'in_scope'
+           AND m.material_id NOT LIKE 'gen-%' AND m.material_id NOT LIKE 'comm-%'
+    """, (batch,))}
+    require(len(ids) == count and ids == set(approved), "unapproved or nonpublic material")
+    require(conn.execute("SELECT COUNT(*) FROM real_material_identities").fetchone()[0] == count,
+            "detached identity")
+    external = report["externalAiIds"]
+    require(isinstance(external, list) and all(isinstance(key, str) and key in ids for key in external),
+            "unknown external AI ID")
+
+    # Polymorphic links and source ownership have no complete FK coverage in v1.
+    expected = {(kind, key) for key in ids for kind in ("material", "material_identity")}
+    sources = set()
+    for table, kind in (("material_evidence", "identity_evidence"),
+                        ("material_property_evidence", "property_evidence"),
+                        ("material_certifications", "certification")):
+        for key, source_id, owner in conn.execute("SELECT id, source_id, import_batch_id FROM " + table):
+            require(source_id is not None and owner == batch, "detached evidence")
+            expected.add((kind, str(key)))
+            sources.add(source_id)
+    require({(row[0], row[1]) for row in conn.execute("SELECT source_id, created_by_batch_id FROM evidence_sources")}
+            == {(key, batch) for key in sources}, "detached source")
+    expected.update(("source", str(key)) for key in sources)
+    links = set(conn.execute("SELECT entity_type, entity_id FROM import_entity_links"))
+    require(links == expected, "detached batch link")
+    for table in ("material_sources", "material_tags", "material_uses"):
+        require(not conn.execute("SELECT 1 FROM " + table + " LIMIT 1").fetchone(), "legacy detail rows")
+    return count
+
 def digest(file):
     with file.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+with closing(readonly_connection(output)) as conn:
+    info = verify_v1(conn)
 if digest(source) != proof["sourceDigest"] or os.path.samefile(source, output):
     raise RuntimeError("build source changed or output became aliased")
-prepared_digest = digest(output)
-if proof["sourceVersion"] == 0 and prepared_digest == proof["sourceDigest"]:
+if proof["sourceVersion"] == 0 and digest(output) == proof["sourceDigest"]:
     raise RuntimeError("v0 adoption did not change database bytes")
-proof.update({"preparedDigest": prepared_digest, "userVersion": info["userVersion"],
+
+# Validate the exact quarantined source above, then replace the independent copy
+# with new bytes. Deleting rows in place could retain data in SQLite free pages.
+quarantined = proof["sourceDigest"] == "7b880358c6d36eb07365ba6323770cef27f8b9a5c1cc2f6292cc92c36c56cb46"
+if quarantined:
+    blank = output.with_name("blank-runtime.db")
+    bootstrap_database(blank, contract)
+    blank.replace(output)
+with closing(readonly_connection(output)) as conn:
+    if quarantined:
+        info = verify_v1(conn)
+    count = verify_release(conn)
+if quarantined and count:
+    raise RuntimeError("quarantined source must produce an empty runtime")
+proof.update({"preparedDigest": digest(output), "userVersion": info["userVersion"],
+              "materialCount": count, "quarantinedSource": quarantined,
               "classification": info["classification"], "compatible": info["compatible"]})
 proof_path.write_text(json.dumps(proof), encoding="utf-8")
 print(json.dumps({"status": "prepared-v1-verified", **proof}))
@@ -106,7 +200,8 @@ async function main() {
   const frozenDigest = await digestFile(databasePath);
   assert.equal(frozenDigest, proof.preparedDigest, "Prepared bytes changed during placement");
   const policy = loadCanonicalPolicy();
-  await buildCatalogStats(databasePath);
+  const artifact = await buildCatalogStats(databasePath);
+  assert.equal(artifact.publicMaterialTotal, proof.materialCount, "Runtime policy excluded release rows");
   assert.equal(await digestFile(databasePath), frozenDigest, "Stats builder changed DB bytes");
   const repository = new policy.repository.MaterialRepository(databasePath);
   try {
@@ -118,6 +213,9 @@ async function main() {
     assert.equal(await digestFile(databasePath), frozenDigest, "DB changed during verification");
     console.log(JSON.stringify({ status: "finalized-artifact-verified", ...generation }));
   } finally { repository.close(); }
+  // Only the finalized application crosses the next stage boundary.
+  fs.unlinkSync("scripts/migrate.py");
+  fs.unlinkSync("scripts/build-catalog-stats.js");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
 JS_FINALIZE

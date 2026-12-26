@@ -1,0 +1,308 @@
+"use strict";
+// F01 / F14. Five TEST ONLY records in a canonical temporary database. Public
+// test visibility exercises the UI and is not a production approval or import.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+const { chromium } = require("playwright");
+const { runtimeEnvironment, inputMaterial, prepareEmptyRuntime, importTestFixtures,
+  buildFixtureStats, startServer, stopServer } = require("./test-safe-rendering");
+
+const output = process.env.MATFINDER_AUTHORIZED_DIR;
+const query = "拉伸强度至少 50 MPa，连续使用温度至少 100°C，RoHS";
+const summary = { testOnly: true, query, readiness: [], blocked: [], grades: [] };
+const fixtures = ["TEST-ONLY-D01", "TEST-ONLY-D02", "TEST-ONLY-REVIEW", "TEST-ONLY-ADMIN", "TEST-ONLY-GENERATED"]
+  .map((name, index) => {
+    const item = inputMaterial(name);
+    // Bind the identity, property and certificate references to this grade.
+    // The source registry distinguishes the grade context of these documents.
+    item.identitySources[0].sourceUrl += "/" + name;
+    item.officialTdsLinks = [item.identitySources[0].sourceUrl];
+    item.certifications[0].sourceUrl += "/" + name + "-rohs";
+    for (const { propertyKey, measurements: [claim] } of item.properties) {
+      if (propertyKey === "tensile_strength") claim.value = 82 - index;
+      if (propertyKey === "continuous_use_temperature") claim.value = 107 + index;
+      claim.sourceUrl += "/" + name + ".pdf#page=4";
+    }
+    item.certifications[0].scope = name;
+    return item;
+  });
+
+function fixtureRows(database) {
+  const db = new DatabaseSync(database, { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT material_id AS id, grade_name AS grade, catalog_visibility AS visibility FROM materials").all();
+    assert.equal(rows.length, fixtures.length);
+    assert.ok(rows.every(row => row.visibility === "review"), "Fresh imports must await review");
+    return fixtures.map(item => {
+      const row = rows.find(r => r.grade === item.commercialGrade);
+      assert.ok(row?.id, item.commercialGrade);
+      return row;
+    });
+  } finally { db.close(); }
+}
+
+function configureTestVisibility(database, rows) {
+  const db = new DatabaseSync(database);
+  try {
+    const publish = db.prepare("UPDATE materials SET catalog_visibility='public' WHERE material_id=?");
+    for (const { id } of rows.slice(0, 2)) assert.equal(publish.run(id).changes, 1);
+    // Keep row 3 in review. Exercise two independent exclusions for rows 4 and 5.
+    assert.equal(db.prepare("UPDATE materials SET catalog_visibility='admin_only' WHERE material_id=?")
+      .run(rows[3].id).changes, 1);
+    assert.equal(db.prepare("UPDATE materials SET record_origin='generated', catalog_visibility='public' WHERE material_id=?")
+      .run(rows[4].id).changes, 1);
+  } finally { db.close(); }
+}
+
+// Run only after all HTTP/browser tests have stopped. Exercise the actual
+// repository against altered approval metadata in the disposable database.
+function verifyBatchGrants(database, rows) {
+  const { MaterialRepository } = require("../catalog-policy").loadCanonicalPolicy().repository;
+  const db = new DatabaseSync(database);
+  const repo = new MaterialRepository(database);
+  try {
+    const [first, second] = rows.map(row => row.id);
+    const update = db.prepare("UPDATE import_batches SET import_source=?, status=?, report_json=? " +
+      "WHERE operator='TEST ONLY' AND import_batch_id=(SELECT created_by_batch_id FROM real_material_identities WHERE material_id=?)");
+    const reviewed = "reviewed-release-v1";
+    const allowFirst = JSON.stringify({ externalAiIds: [first] });
+    for (const [source, status, report] of [
+      ["manual", "committed", allowFirst],
+      [reviewed, "rolled_back", allowFirst],
+      [reviewed, "committed", "broken json"],
+      [reviewed, "committed", "{}"],
+      [reviewed, "committed", JSON.stringify({ externalAiIds: first })],
+      [reviewed, "committed", JSON.stringify({ externalAiIds: [[first]] })]
+    ]) {
+      assert.equal(update.run(source, status, report, first).changes, 1);
+      assert.equal(repo.getMaterialById(first).externalAiAllowed, false);
+    }
+    assert.equal(update.run(reviewed, "committed", allowFirst, first).changes, 1);
+    for (const items of [repo.listMaterials().items, repo.getRecommendationCandidates(),
+      [repo.getMaterialById(first), repo.getMaterialById(second)]]) {
+      assert.deepEqual(Object.fromEntries(items.map(item => [item.id, item.externalAiAllowed])),
+        { [first]: true, [second]: false });
+      assertAbsent(items, rows.slice(2));
+    }
+    console.log("Independent per-grade AI grants and invalid batch rejection PASS");
+  } finally { repo.close(); db.close(); }
+}
+
+async function request(origin, uri, status, body) {
+  const response = await fetch(origin + uri, {
+    redirect: "error", signal: AbortSignal.timeout(10000),
+    ...(body ? { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language: "zh", ...body }) } : {})
+  });
+  assert.equal(response.status, status, uri);
+  return response.json();
+}
+
+async function probe(runtime, db, label, reason, run) {
+  const child = await startServer(runtime, db);
+  try {
+    assert.deepEqual(await request(child.origin, "/api/health", 200), { status: "ok" });
+    const http = reason ? 503 : 200;
+    const result = await request(child.origin, "/api/ready", http);
+    assert.deepEqual(result, reason ? { status: "not_ready", reason } : { status: "ready" });
+    summary.readiness.push({ label, http, ...result });
+    await run(child.origin);
+    assert.ok(!child.logs().includes("SEC01_UNEXPECTED_OUTBOUND"));
+    console.log("F01", label, http, reason || "ready", "PASS");
+  } finally { await stopServer(child); }
+}
+
+async function expectNoPublicGrades(origin) {
+  const stats = await request(origin, "/api/catalog-stats", 200);
+  assert.equal(stats.verifiedCommercialGrades, 0);
+  assert.equal(stats.materialsAwaitingVerification, 0);
+  assert.equal(stats.verifiedPropertyDataPoints, 0);
+  for (const uri of ["/api/materials", "/api/recommendation-candidates"]) {
+    const data = await request(origin, uri, 200);
+    assert.equal(data.total, 0);
+    assert.deepEqual(data.items, []);
+  }
+}
+
+async function expectUnavailableStats(origin) {
+  const unavailable = await request(origin, "/api/catalog-stats", 503);
+  assert.equal(unavailable.reason, "catalog_stats_unavailable");
+}
+
+function assertAbsent(data, hidden) {
+  const text = JSON.stringify(data);
+  assert.doesNotMatch(text, /importBatchId|importedAt|created_by_batch_id|import_source|report_json|externalAiIds/);
+  for (const { id, grade } of hidden) {
+    assert.equal(text.includes(id), false, id);
+    assert.equal(text.includes(grade), false, grade);
+  }
+}
+
+async function runBrowser(origin, rows) {
+  const visible = rows.slice(0, 2), hidden = rows.slice(2);
+  const ids = visible.map(r => r.id);
+  const browser = await chromium.launch({ headless: true, env: runtimeEnvironment(),
+    ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
+  try {
+    const ctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 950 } });
+    ctx.setDefaultTimeout(10000);
+    const errors = [], calls = [];
+    ctx.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
+    await ctx.route("**/*", route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== origin || req.method() !== "GET") {
+        errors.push(req.method() + " " + url.pathname);
+        return route.abort();
+      }
+      if (url.pathname.startsWith("/api/")) calls.push(url.pathname);
+      return route.continue();
+    });
+    await ctx.routeWebSocket("**/*", socket => { errors.push(socket.url()); socket.close(); });
+    await ctx.addInitScript(() => { window.print = () => { document.body.dataset.printed = "true"; }; });
+    const page = await ctx.newPage();
+    const response = pathname => page.waitForResponse(r => new URL(r.url()).pathname === pathname).then(r => {
+      assert.equal(r.status(), 200, pathname);
+      return r.json();
+    });
+    const [stats, catalog] = await Promise.all([
+      response("/api/catalog-stats"), response("/api/materials"), page.goto(origin + "/index.html")
+    ]);
+    assert.equal(stats.verifiedCommercialGrades, 2);
+    assert.equal(stats.materialsAwaitingVerification, 0);
+    assert.equal(stats.verifiedPropertyDataPoints, 8);
+    assert.match(stats.generation.datasetDigest, /^[a-f0-9]{64}$/);
+    await page.selectOption("#languageSelect", "zh");
+    await page.fill("#requirementInput", query);
+    const [recall] = await Promise.all([response("/api/recommendation-candidates"), page.click("#recommendButton")]);
+    await page.waitForFunction(() => state.recommendationResult && !state.recommendationLoading);
+    const result = await page.evaluate(() => state.recommendationResult);
+    assert.deepEqual(result.totals, { verified: 2, potential: 0, rejected: 0 });
+    assert.equal(recall.eligibleTotal, 2);
+    for (const data of [catalog, recall]) {
+      assert.deepEqual(data.generation, stats.generation);
+      assert.equal(data.total, 2);
+      assert.deepEqual(data.items.map(item => item.id).sort(), [...ids].sort());
+      assert.ok(data.items.every(item => item.externalAiAllowed === false));
+    }
+    assertAbsent([stats, catalog, recall, result], hidden);
+    const tables = [];
+    for (const [index, { id, grade }] of visible.entries()) {
+      const candidate = result.groups.verifiedMatches.find(c => c.material.id === id);
+      assert.equal(candidate.material.commercialGrade, grade);
+      const requirements = candidate.requirementResults;
+      assert.equal(requirements.length, 3);
+      assert.ok(requirements.every(row => row.status === "satisfied"));
+      const [strength, temp] = ["tensile_strength", "continuous_use_temperature"]
+        .map(key => requirements.find(row => row.propertyKey === key).evidenceDetails[0]);
+      assert.deepEqual([strength.value, strength.standard, strength.condition],
+        [(82 - index) + " MPa", "ASTM D638", "23 degC; dry"]);
+      assert.deepEqual([temp.value, temp.standard, temp.condition],
+        [(107 + index) + " degC", "IEC 60216", "20,000 h criterion"]);
+      const evidenceIds = requirements.flatMap(row => row.evidenceDetails.map(e => e.evidenceId)).sort();
+      assert.deepEqual(evidenceIds.map(ref => ref.slice(0, 2)), ["C-", "P-", "P-"]);
+      const card = page.locator('.recommendation-card[data-grade-id="' + id + '"]');
+      tables.push(await card.locator(".requirement-evidence-table").textContent());
+      const [detail] = await Promise.all([response("/api/materials/" + id), card.locator("[data-detail-id]").click()]);
+      assert.equal(detail.id, id);
+      assert.equal(detail.externalAiAllowed, false);
+      assert.deepEqual(detail.generation, stats.generation);
+      assertAbsent(detail, hidden);
+      const claims = [...Object.values(detail.evidence.properties).flat(), ...detail.evidence.certifications];
+      assert.ok(evidenceIds.every(ref => claims.some(claim => claim.evidenceId === ref)));
+      assert.equal(await page.locator("#detailContent .requirement-evidence-table").textContent(), tables[index]);
+      assert.equal(await page.locator("#runAiAnalysisButton").isDisabled(), true);
+      assert.match(await page.locator("#analysisContent").textContent(), /未获向外部 AI/);
+      await page.locator("#detailContent [data-ask-copilot]").click();
+      assert.ok((await page.locator("#copilotContext").textContent()).includes("分数 " + candidate.score));
+      await page.fill("#copilotInput", "拉伸强度");
+      await page.locator('#copilotForm button[type="submit"]').click();
+      assert.match(await page.locator(".copilot-message").last().textContent(), new RegExp(strength.value));
+      await page.locator('a[data-route-link="home"]').click();
+      await card.locator("[data-compare-id]").click();
+      await page.waitForFunction(id => state.selected.has(id), id);
+      summary.grades.push({ id, grade, evidenceIds, strength, temp });
+    }
+    await page.locator('a[data-route-link="compare"]').click();
+    assert.deepEqual(await page.locator(".comparison-evidence .requirement-evidence-table").allTextContents(), tables);
+    assert.equal(await page.locator("#runAiCompareButton").isDisabled(), true);
+    assert.match(await page.locator("#aiCompareContent").textContent(), /未获向外部 AI/);
+    assertAbsent(await page.locator("#comparePanel").innerText(), hidden);
+    if (output) await page.locator("#comparePanel").screenshot({ path: path.join(output, "comparison.png") });
+    await page.locator('a[data-route-link="home"]').click();
+    const [popup] = await Promise.all([page.waitForEvent("popup"), page.locator("[data-export-report]").click()]);
+    await popup.waitForFunction(() => document.body.dataset.printed === "true");
+    assert.equal(await popup.locator(".material").count(), 2);
+    for (const [index, id] of ids.entries()) {
+      const proof = popup.locator('[data-grade-id="' + id + '"] .requirement-evidence-table');
+      assert.equal(await proof.textContent(), tables[index]);
+    }
+    assertAbsent([await popup.content(), calls], hidden);
+    if (output) await popup.pdf({ path: path.join(output, "two-grades.pdf"), format: "A4", printBackground: true });
+    assert.deepEqual(errors, []);
+    Object.assign(summary, { browser: browser.version(), generation: stats.generation, calls, errors });
+    console.log("F01 two-grade catalog, recall, details, same-condition comparison and print PASS");
+  } finally { await browser.close(); }
+}
+
+async function main() {
+  const runtime = fs.mkdtempSync(path.join(os.tmpdir(), "matfinder-phase-d-"));
+  const relative = path.relative(path.resolve(__dirname, ".."), runtime);
+  assert.ok(relative.startsWith(".." + path.sep) || path.isAbsolute(relative));
+  try {
+    if (output) fs.mkdirSync(output, { recursive: true });
+    const database = prepareEmptyRuntime(runtime);
+    await probe(runtime, database, "missing statistics", "catalog_stats_unavailable", expectUnavailableStats);
+    buildFixtureStats(runtime, database);
+    await probe(runtime, database, "empty", "no_verified_public_grades", expectNoPublicGrades);
+    importTestFixtures(runtime, database, fixtures);
+    const rows = fixtureRows(database);
+    buildFixtureStats(runtime, database);
+    await probe(runtime, database, "review only", "no_verified_public_grades", expectNoPublicGrades);
+    configureTestVisibility(database, rows);
+    // Keep the previous statistics to ensure a change of visible rows invalidates them.
+    await probe(runtime, database, "stale statistics", "catalog_stats_unavailable", expectUnavailableStats);
+    buildFixtureStats(runtime, database);
+    // Each server permits exactly three AI requests per client in this interval.
+    // Test both routes with real limits and current statistics on each host.
+    const hidden = rows.slice(2);
+    await probe(runtime, database, "public without external AI permission", null, async origin => {
+      const ids = rows.slice(0, 2).map(row => row.id);
+      const expected = { error: "external_ai_not_authorized" };
+      for (const materialId of ids) {
+        assert.deepEqual(await request(origin, "/api/material-analysis", 403, { materialId }), expected);
+      }
+      assert.deepEqual(await request(origin, "/api/material-comparison", 403, { materialIds: ids }), expected);
+      summary.externalAi = { ids, analysis: 403, comparison: 403 };
+    });
+    await probe(runtime, database, "current statistics and hidden rows", null, async origin => {
+      for (const { id, grade } of hidden) {
+        const search = await request(origin, "/api/materials?q=" + encodeURIComponent(grade), 200);
+        assert.equal(search.total, 0);
+        assert.deepEqual(search.items, []);
+        const detail = await request(origin, "/api/materials/" + id, 404);
+        const analysis = await request(origin, "/api/material-analysis", 404, { materialId: id });
+        assertAbsent([search, detail, analysis], hidden);
+      }
+    });
+    await probe(runtime, database, "same-condition selection", null, async origin => {
+      await runBrowser(origin, rows);
+      for (const { id, grade } of hidden) {
+        const blocked = await request(origin, "/api/material-comparison", 400, { materialIds: [rows[0].id, id] });
+        assertAbsent(blocked, hidden);
+        summary.blocked.push({ id, grade, detail: 404, analysis: 404, comparison: 400 });
+      }
+      console.log("F14 review, admin_only and mislabeled generated grades excluded from public views and both AI endpoints PASS");
+    });
+    verifyBatchGrants(database, rows);
+    if (output) fs.writeFileSync(path.join(output, "workflow.json"), JSON.stringify(summary, null, 2));
+  } finally {
+    const tempPath = path.relative(os.tmpdir(), runtime);
+    assert.ok(tempPath && !tempPath.startsWith("..") && !path.isAbsolute(tempPath));
+    fs.rmSync(runtime, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+  }
+}
+
+if (require.main === module) main().catch(error => { console.error(error.stack); process.exitCode = 1; });

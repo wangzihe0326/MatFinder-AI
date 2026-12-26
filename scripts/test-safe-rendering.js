@@ -9,6 +9,7 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const { once, EventEmitter } = require("node:events");
 const { chromium } = require("playwright");
+const { DatabaseSync } = require("node:sqlite");
 const { bootstrapFixture } = require("./schema-test-fixtures");
 const { python } = require("./schema-authority-guard");
 const root = path.resolve(__dirname, "..");
@@ -46,7 +47,7 @@ function inputMaterial(commercialGrade) {
       certificationStatus: "compliant", scope: "TEST ONLY - NOT A REAL CERTIFICATION SCOPE" }] };
 }
 
-function prepareRuntime(runtime) {
+function prepareEmptyRuntime(runtime) {
   // Copy reviewed runtime sources only, using working-tree bytes for the candidate.
   // Include explicitly bound policy additions before staging; no DB, .env,
   // arbitrary untracked files, handoff carrier, or production material dataset.
@@ -66,14 +67,40 @@ function prepareRuntime(runtime) {
     target: 0, families: [], slots: [], note: "TEST ONLY isolated empty pilot plan" }));
   const database = path.join(runtime, "test-only.db");
   bootstrapFixture(database); // Canonical empty schema; never copy a production DB.
+  return database;
+}
+
+function importTestFixtures(runtime, database, materials) {
+  assert.equal(database, path.join(runtime, "test-only.db"));
   const input = path.join(runtime, "test-only-input.json");
-  fs.writeFileSync(input, JSON.stringify({ templateVersion: "TEST-ONLY", materials:
-    [marker, "TEST ONLY 中文 English ' \" & < > &lt;", "TEST ONLY THIRD", "TEST ONLY FOURTH"].map(inputMaterial) }));
+  fs.writeFileSync(input, JSON.stringify({ templateVersion: "TEST-ONLY", materials }));
   const report = JSON.parse(command(python(), ["-B", "-c",
     "import sys,json; from pathlib import Path; sys.path.insert(0,str(Path('scripts').resolve())); from real_material_importer import execute_import; print(json.dumps(execute_import(Path(sys.argv[1]),Path(sys.argv[2]),allow_test_fixtures=True,operator='TEST ONLY',import_source='SEC-01B browser regression')))",
     database, input], { cwd: runtime }));
   assert.equal(report.status, "committed");
+}
+
+function buildFixtureStats(runtime, database) {
   command(process.execPath, ["scripts/build-catalog-stats.js", database], { cwd: runtime });
+}
+
+function prepareRuntime(runtime) {
+  const database = prepareEmptyRuntime(runtime);
+  const materials = [marker, "TEST ONLY 中文 English ' \" & < > &lt;", "TEST ONLY THIRD", "TEST ONLY FOURTH"].map(inputMaterial);
+  importTestFixtures(runtime, database, materials);
+  // These four synthetic render fixtures are the only records in the empty Temp DB.
+  const db = new DatabaseSync(database);
+  try {
+    const publish = db.prepare("UPDATE materials SET catalog_visibility='public' " +
+      "WHERE grade_name=? AND catalog_visibility='review' RETURNING material_id");
+    const ids = materials.map(grade => publish.get(grade.commercialGrade).material_id);
+    // Exercise the opt-in UI against the intercepted fake transport below.
+    assert.equal(db.prepare("UPDATE import_batches SET import_source='reviewed-release-v1', " +
+      "report_json=json_set(report_json, '$.externalAiIds', json(?)) " +
+      "WHERE operator='TEST ONLY' AND import_source='SEC-01B browser regression' AND status='committed'")
+      .run(JSON.stringify(ids)).changes, 1);
+  } finally { db.close(); }
+  buildFixtureStats(runtime, database);
   pass("A: production importer committed four TEST ONLY records into canonical empty Temp DB");
   return database;
 }
@@ -533,6 +560,12 @@ async function browserChecks(browser, origin) {
   } finally { await context.close(); }
 }
 
+async function stopServer(child) {
+  if (child && child.server.exitCode === null && child.server.signalCode === null) {
+    const exited = once(child.server, "exit"); child.server.kill(); await exited;
+  }
+}
+
 async function main() {
   const runtime = fs.mkdtempSync(path.join(os.tmpdir(), "matfinder-sec01-"));
   const relativeToRepo = path.relative(root, runtime);
@@ -549,9 +582,7 @@ async function main() {
   } finally {
     try { if (browser) await browser.close(); }
     finally {
-      if (child && child.server.exitCode === null && child.server.signalCode === null) {
-        const exited = once(child.server, "exit"); child.server.kill(); await exited;
-      }
+      await stopServer(child);
       const relative = path.relative(os.tmpdir(), runtime);
       assert.ok(relative && !relative.startsWith("..") && !path.isAbsolute(relative), "Cleanup must stay within Temp");
       fs.rmSync(runtime, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
@@ -560,3 +591,6 @@ async function main() {
   pass("SEC-01B browser security regression; isolated runtime cleaned");
 }
 if (require.main === module) main().catch((error) => { console.error(error.stack); process.exitCode = 1; });
+
+module.exports = { runtimeEnvironment, inputMaterial, prepareEmptyRuntime, importTestFixtures,
+  buildFixtureStats, startServer, stopServer };

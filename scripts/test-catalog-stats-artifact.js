@@ -916,7 +916,7 @@ const MATRIX = [
   { id: "T09", name: "unverified", points: 0, grade:"low", reason:"claim_unverified", mutate(db,id) {
     patchRows(db,"material_property_evidence",id,{verification_status:"unverified"});
   }},
-  { id: "T10", name: "resolved generated", points: 0, grade:"quarantined", hold:"quarantined", mutate(db) {
+  { id: "T10", name: "resolved generated", points: 0, grade:"quarantined", hold:"quarantined", access:"audit_only", mutate(db) {
     patchSource(db,{source_type:"generated"});
   }},
   { id: "T10", name: "raw generated lineage cannot be washed", points: 0, hold:"quarantined", access:"audit_only", reason:"raw_generated_source", mutate(db,id) {
@@ -1055,6 +1055,14 @@ async function pilotCases(directory) {
     "--operator","FA-004 permanent isolated regression","--source","archived SEC-02B1, not production-approved"],
     {encoding:"utf8",windowsHide:true});
   assert.equal(imported.status,0,imported.stdout+imported.stderr);
+  const pending=await buildCatalogStats(file);
+  assert.equal(pending.publicMaterialTotal,0,"Historical review is not publication approval");
+  assert.equal(pending.aggregates.verifiedPropertyDataPoints,0);
+  // Only this temporary regression database simulates the old 4+5 public oracle.
+  const isolated=new DatabaseSync(file);
+  try {
+    assert.equal(isolated.prepare("UPDATE materials SET catalog_visibility='public' WHERE catalog_visibility='review'").run().changes,2);
+  } finally { isolated.close(); }
   const artifact=await buildCatalogStats(file);
   assert.equal(artifact.aggregates.verifiedPropertyDataPoints,9,"T29/T30 real archived eligible facts 4+5");
   const expectations=[["T29","REAL-B298D3147EBA26C9FDEA36CC",4],["T30","REAL-80BD014401930A3B62E81176",5]];

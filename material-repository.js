@@ -205,6 +205,21 @@ const CATALOG_JOINS = `
     ON identity_row.material_id = m.material_id
    AND identity_row.active = 1
 `;
+// Publication and external processing are separate grants. Read only a boolean
+// from the active identity's own batch. Invalid JSON and scalar IDs fail closed.
+const EXTERNAL_AI_ALLOWED_SQL = `EXISTS (
+  SELECT 1 FROM import_batches ai_batch
+  WHERE ai_batch.import_batch_id = identity_row.created_by_batch_id
+    AND ai_batch.import_source = 'reviewed-release-v1'
+    AND ai_batch.status = 'committed'
+    AND CASE WHEN json_valid(ai_batch.report_json) THEN
+      json_type(ai_batch.report_json, '$.externalAiIds') = 'array'
+      AND EXISTS (
+        SELECT 1 FROM json_each(ai_batch.report_json, '$.externalAiIds') allowed
+        WHERE allowed.type = 'text' AND allowed.value = m.material_id
+      )
+    ELSE 0 END
+) AS external_ai_allowed`;
 const GRADE_TRIM_CHARACTERS = [
   9, 10, 11, 12, 13, 32, 160, 5760,
   ...Array.from({ length: 11 }, (_, index) => 8192 + index),
@@ -372,7 +387,8 @@ const LIST_COLUMNS = `
 
 const PUBLIC_BOUNDARY = `
   m.record_type = 'commercial_grade'
-  AND m.catalog_visibility IN ('public', 'review')
+  AND m.catalog_visibility = 'public'
+  AND m.material_id NOT LIKE 'comm-%' AND m.material_id NOT LIKE 'gen-%'
   AND m.scope_status <> 'out_of_scope'
   AND m.record_origin <> 'generated'
   AND identity_row.active = 1
@@ -382,6 +398,9 @@ const PUBLIC_BOUNDARY = `
      WHERE blocked_identity.material_id = m.material_id
        AND (
          blocked_identity.source_type = 'generated'
+         OR EXISTS (SELECT 1 FROM evidence_sources blocked_source
+                     WHERE blocked_source.source_id = blocked_identity.source_id
+                       AND blocked_source.source_type = 'generated')
          OR blocked_identity.verification_status = 'quarantined'
          OR blocked_identity.confidence_level = 'quarantined'
        )
@@ -392,9 +411,18 @@ const PUBLIC_BOUNDARY = `
      WHERE blocked_property.material_id = m.material_id
        AND (
          blocked_property.source_type = 'generated'
+         OR EXISTS (SELECT 1 FROM evidence_sources blocked_source
+                     WHERE blocked_source.source_id = blocked_property.source_id
+                       AND blocked_source.source_type = 'generated')
          OR blocked_property.verification_status = 'quarantined'
          OR blocked_property.confidence_level = 'quarantined'
        )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM material_certifications blocked_cert
+      LEFT JOIN evidence_sources blocked_source ON blocked_source.source_id = blocked_cert.source_id
+     WHERE blocked_cert.material_id = m.material_id
+       AND (blocked_cert.source_type = 'generated' OR blocked_source.source_type = 'generated')
   )
 `;
 
@@ -589,6 +617,7 @@ function derivedAuditState(row, material, scoped) {
   }
   if (row.record_type === "legacy") reasons.add("legacy_record");
   if (row.catalog_visibility === "admin_only") reasons.add("admin_only");
+  if (row.catalog_visibility === "review") reasons.add("pending_review");
   if (row.record_origin === "generated") reasons.add("generated_record");
   if (row.scope_status === "out_of_scope") reasons.add("out_of_scope");
   if (material.data_quality.level === "quarantined") reasons.add("canonical_quarantined");
@@ -927,7 +956,7 @@ class MaterialRepository {
     const pageQuery = buildProjectedCatalogQuery(options, undefined, true);
     const order = buildCatalogOrder(options, pageQuery.fields);
     const rows = this._all(
-      `${pageQuery.withSql} SELECT ${LIST_COLUMNS}, NULL AS quality_level
+      `${pageQuery.withSql} SELECT ${LIST_COLUMNS}, NULL AS quality_level, ${EXTERNAL_AI_ALLOWED_SQL}
          FROM ${pageQuery.fromSql} WHERE ${pageQuery.predicate.sql}
          ORDER BY ${order.sql} LIMIT ? OFFSET ?`,
       [...pageQuery.params, ...order.params, limit, offset], "material_list"
@@ -1092,7 +1121,7 @@ class MaterialRepository {
     const boundary = PUBLIC_BOUNDARY;
     const row = this._get(
       `
-        SELECT ${LIST_COLUMNS}, ${qualityLevelSql()} AS quality_level
+        SELECT ${LIST_COLUMNS}, ${qualityLevelSql()} AS quality_level, ${EXTERNAL_AI_ALLOWED_SQL}
           FROM materials m
           LEFT JOIN real_material_identities identity_row
             ON identity_row.material_id = m.material_id
@@ -1105,9 +1134,17 @@ class MaterialRepository {
       "material_detail"
     );
     if (!row) return null;
-    const material = this._hydrateDetailedRows([row], this._all.bind(this), options.audit !== true)[0] || null;
-    return material && options.audit !== true
-      ? propertyProjection.applyPublicProjection(material, material.propertyProjections) : material;
+    const material = this._hydrateDetailedRows([row], this._all.bind(this), true)[0];
+    if (!material) return null;
+    // Full evidence is public here, but the importer ledger stays internal.
+    const { identity, properties, certifications } = material.evidence;
+    for (const claims of [identity.sources, ...Object.values(properties), certifications]) {
+      for (const claim of claims) {
+        delete claim.importBatchId;
+        delete claim.importedAt;
+      }
+    }
+    return propertyProjection.applyPublicProjection(material, material.propertyProjections);
   }
 
   getRecommendationCandidates() {
@@ -1171,7 +1208,7 @@ class MaterialRepository {
       this.metrics.maximumRecommendationBatchSize, ids.length
     );
     const rows = this._all(`
-      SELECT ${LIST_COLUMNS}
+      SELECT ${LIST_COLUMNS}, ${EXTERNAL_AI_ALLOWED_SQL}
         FROM materials m
         JOIN real_material_identities identity_row
           ON identity_row.material_id = m.material_id
@@ -1934,6 +1971,7 @@ function materialFromListRow(row) {
     },
     data_quality: dataQualityFromLevel(row.quality_level)
   };
+  if (Object.hasOwn(row, "external_ai_allowed")) material.externalAiAllowed = row.external_ai_allowed === 1;
   material.features = material.tags;
   return material;
 }
@@ -1959,7 +1997,7 @@ function recommendationCandidateFromMaterial(material) {
   for (const field of [
     "id", "name", "name_en", "name_zh", "abbr", "category", "category_en",
     "category_zh", "summary", "description_en", "description_zh",
-    "continuous_use_temperature", "record_type", "entityType",
+    "continuous_use_temperature", "record_type", "entityType", "externalAiAllowed",
     // Existing export limitations/fallbacks and alternative-material scores.
     // notes is the rendered selection note; import source_note remains excluded.
     "recyclable", "maxTemp", "tensile", "elongation", "density", "tg", "tm", "dielectric", "notes"

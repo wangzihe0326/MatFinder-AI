@@ -735,6 +735,7 @@ function toCompactMaterial(material) {
     "scope_status",
     "catalog_visibility",
     "entityType",
+    "externalAiAllowed",
     "propertyProjections"
   ];
   const compact = {};
@@ -808,11 +809,19 @@ function compactSource(source) {
   };
 }
 
-// A local read-only comparison is separate from sending a record to a provider.
-function canUseExternalAi(material) {
+function passesAiQuality(material) {
   const quality = material.data_quality;
   return quality?.recommendation_eligible === true && quality.reference_only !== true &&
     (quality.level === "high" || quality.level === "medium");
+}
+
+// Recheck the server-side grant before touching the provider or its cache.
+function canUseExternalAi(material) {
+  return material.externalAiAllowed === true && passesAiQuality(material);
+}
+
+function denyExternalAi(response) {
+  sendJson(response, 403, { error: "external_ai_not_authorized" });
 }
 
 async function handleMaterialAnalysis(request, response, identity) {
@@ -826,6 +835,7 @@ async function handleMaterialAnalysis(request, response, identity) {
     return;
   }
   if (!canUseExternalAi(material)) {
+    if (passesAiQuality(material)) return denyExternalAi(response);
     sendJson(response, 422, {
       error: "Material data failed quality checks",
       issues: material.data_quality?.issues || []
@@ -865,9 +875,11 @@ async function handleMaterialComparison(request, response, identity) {
   }
   const blocked = pair.filter((item) => !canUseExternalAi(item));
   if (blocked.length) {
+    const failedQuality = blocked.filter((item) => !passesAiQuality(item));
+    if (!failedQuality.length) return denyExternalAi(response);
     sendJson(response, 422, {
       error: "One or more material records failed quality checks",
-      materialIds: blocked.map((item) => item.id)
+      materialIds: failedQuality.map((item) => item.id)
     });
     return;
   }

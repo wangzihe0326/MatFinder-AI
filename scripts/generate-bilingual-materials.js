@@ -4,20 +4,26 @@ const path = require("node:path");
 const { generateBilingualMaterials } = require("./bilingual-material-rules");
 const { readMaterials } = require("./read-materials-sqlite");
 
-// Generates a JSON snapshot with rule-based bilingual fields.
-// This does not call external translation services and is safe to rerun after
-// database expansion. Human-reviewed terminology can be added to
-// bilingual-material-rules.js over time.
+// This offline snapshot may contain quarantined fixtures. Use only for
+// isolated review and testing. Deployment must use the reviewed catalogue.
 
-const rootDir = path.join(__dirname, "..");
-const inputPath = process.argv[2] || path.join(rootDir, "matfinder.db");
-const outputPath = process.argv[3] || path.join(rootDir, "data", "materials-bilingual.json");
+if (process.argv.length !== 4) {
+  throw new Error("Usage: npm run bilingual:materials -- <input-db> <new-snapshot.json>");
+}
+const inputPath = path.resolve(process.argv[2]);
+const outputPath = path.resolve(process.argv[3]);
+if (fs.existsSync(outputPath)) throw new Error("Snapshot target must be new.");
 
 const materials = readMaterials(inputPath);
 const bilingualMaterials = generateBilingualMaterials(materials);
+const fixtures = bilingualMaterials.filter((row) => row.record_origin === "generated");
+if (fixtures.some((row) => row.catalog_visibility !== "admin_only" ||
+    row.evidence?.identity?.verificationStatus !== "quarantined")) {
+  throw new Error("Refusing to write unquarantined synthetic data.");
+}
 
 fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-fs.writeFileSync(outputPath, `${JSON.stringify(bilingualMaterials, null, 2)}\n`, "utf8");
+fs.writeFileSync(outputPath, `${JSON.stringify(bilingualMaterials, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
 
 const qualityCounts = bilingualMaterials.reduce((counts, item) => {
   const quality = item.translation_quality || item.translation_status || "partial";
@@ -27,4 +33,5 @@ const qualityCounts = bilingualMaterials.reduce((counts, item) => {
 
 console.log(`Generated bilingual material snapshot: ${outputPath}`);
 console.log(`Materials: ${bilingualMaterials.length}`);
+console.log("Synthetic fixtures (isolated tests only):", fixtures.length);
 console.log(`Translation quality: ${JSON.stringify(qualityCounts)}`);

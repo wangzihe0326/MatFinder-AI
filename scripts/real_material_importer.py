@@ -945,7 +945,7 @@ def plan_import(
                     "value": measurement["value"],
                     "unit": measurement["unit"],
                     "path": measurement["_path"],
-                    "sourceFingerprint": source_fingerprint(measurement["source"]),
+                    "sourceFingerprint": registry_fingerprint(connection, measurement["source"]),
                     "evidenceFingerprint": fingerprint,
                 })
             if not fingerprint_exists(
@@ -1019,8 +1019,24 @@ def link_entity(connection, batch_id, entity_type, entity_id, created):
     )
 
 
+def registry_fingerprint(connection, source):
+    # A single URL can describe many grades. Preserve historical document and
+    # claim fingerprints but scope newly registered rows to their exact identity.
+    document = source_fingerprint(source)
+    scope = (source["manufacturer"], source["brand"], source["commercialGrade"],
+             source["materialFamily"])
+    previous = connection.execute(
+        """SELECT manufacturer, brand, commercial_grade, material_family
+             FROM evidence_sources WHERE source_fingerprint = ?""",
+        (document,),
+    ).fetchone()
+    if previous and tuple(previous) == scope:
+        return document
+    return hash_payload({"document": document, "identity": scope})
+
+
 def get_or_create_source(connection, batch_id, source, imported_at):
-    fingerprint = source_fingerprint(source)
+    fingerprint = registry_fingerprint(connection, source)
     row = connection.execute(
         "SELECT source_id FROM evidence_sources WHERE source_fingerprint = ?",
         (fingerprint,),
@@ -1419,6 +1435,14 @@ def insert_certification(
     return True
 
 
+def require_editable_catalog(connection):
+    # A reviewed snapshot cannot be extended or rolled back by the intake CLI.
+    if connection.execute(
+        "SELECT 1 FROM materials WHERE catalog_visibility = 'public' LIMIT 1"
+    ).fetchone():
+        raise ValueError("Public catalog is read-only. Prepare a new reviewed snapshot.")
+
+
 def execute_import(
     database_path,
     file_path,
@@ -1441,6 +1465,7 @@ def execute_import(
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         require_schema(connection)
+        require_editable_catalog(connection)
         plan = plan_import(
             connection, records, input_hash, allow_test_fixtures
         )
@@ -1471,6 +1496,7 @@ def execute_import(
         batch_id = f"IMP-{uuid.uuid4()}"
         connection.execute("BEGIN IMMEDIATE")
         require_schema(connection)
+        require_editable_catalog(connection)
         connection.execute(
             """
             INSERT INTO import_batches (
@@ -1571,7 +1597,9 @@ def execute_import(
             """,
             (
                 imported_records,
-                json.dumps(report, ensure_ascii=False, sort_keys=True),
+                # Never persist local staging paths in a distributable database.
+                json.dumps({} if import_source == "reviewed-release-v1" else report,
+                           ensure_ascii=False, sort_keys=True),
                 batch_id,
             ),
         )
@@ -1606,6 +1634,7 @@ def rollback_import(database_path, batch_id, operator=None):
             )
         connection.execute("BEGIN IMMEDIATE")
         require_schema(connection)
+        require_editable_catalog(connection)
         links = connection.execute(
             """
             SELECT entity_type, entity_id, created_by_batch

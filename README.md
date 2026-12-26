@@ -17,7 +17,7 @@ The system is designed to keep the local material database as the source of trut
 - AI material comparison panel for two selected materials, while preserving the existing comparison table.
 - Material Selection Report export workflow using a clean print-to-PDF report page.
 - Bilingual UI with Chinese as the default language and English as an alternate language.
-- Deployment configuration and health checks for Render, Railway, and Vercel frontend hosting; AD-09 production image preparation is pending Phase 3.
+- Offline preparation of catalog snapshots and separate liveness, health and catalog readiness checks.
 
 ## Site Structure
 
@@ -247,7 +247,37 @@ npm run migrate -- bootstrap --database "<new-empty-db>"
 - `prepare` works offline on an existing local copy. It applies a supported transition to formal v1, or returns `already_current` for a compatible v1 database; success exits 0. It rejects arbitrary old, drifted, or future databases with exit 1 rather than repairing or simply stamping them.
 - `bootstrap` requires a new, absent path and creates an empty formal-v1 database. Material population is a separate step.
 
-### Generate a new material database
+### Reviewed catalog snapshots
+
+Only commercial grades explicitly marked `public` can appear in catalog search,
+recommendations and reports. Intake records start in `review`. A public snapshot
+is read-only to the ordinary importer and rollback tool. A working server with
+a valid empty catalog returns 200 for `/api/health` and 503 for `/api/ready`.
+The checked-in test data does not supply a verified commercial grade.
+
+Use Python 3.11+ and Node from the prerequisites. Keep input, proofs, reviews
+and outputs in a private folder outside the checkout. Each output must be new.
+The first command alone prepares an empty runtime for local demonstrations.
+
+```bash
+npm run catalog:prepare -- --empty --output "<empty-directory-to-create>"
+npm run catalog:prepare -- --file "<intake.json>" --draft "<pending-review.json>"
+npm run catalog:prepare -- --file "<intake.json>" --review "<reviewed.json>" --output "<new-catalog-directory>"
+```
+
+For a populated snapshot, follow the [manual review procedure](data/pilot/README.md#release-review).
+A successful build places only `matfinder.db` and its matching
+`matfinder.db.catalog-stats.json` together. Point `MATFINDER_DB_PATH` at that
+database for local use. The command never changes an existing catalog or
+updates a hosting service. External AI needs a separate per-grade grant in
+addition to the normal quality and request checks. Missing grants return 403.
+
+Run `npm run test:phase-d` with Playwright and a local Chromium browser for
+the isolated two-grade scenario, negative authorization checks, synthetic
+fixtures, and the earlier phase regressions. All grade approvals in these
+tests exist only in temporary fixtures.
+
+### Generate an isolated test database
 
 To populate a new disposable database from the checked-in material source files,
 provide one explicit positional target; no output flag is supported:
@@ -262,7 +292,12 @@ generator exits 1 when the target is omitted or already exists, including the
 tracked `matfinder.db`. It first delegates formal-v1 structure creation to the
 canonical bootstrap, then populates materials. It also refreshes
 `data/database-summary.json` and `data/database-summary.md` in the checkout.
-Generated screening records still require grade-specific source validation.
+The 7,437 synthetic records are identified by neutral bilingual labels and
+quarantined evidence. Legacy IDs remain stable for test reproducibility.
+Never use these rows as a source for commercial intake. To create a separate
+offline JSON snapshot, run `npm run bilingual:materials -- "<input-db>" "<new-snapshot.json>"`.
+The original JSON and DB remain controlled archives. Run fixture generation
+from a disposable checkout to preserve its tracked summary files.
 
 The database includes:
 
@@ -294,15 +329,14 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) for the full deployment guide.
 
 ### Docker
 
-AD-09 production image/build preparation is pending Phase 3. The current Dockerfile
-copies the tracked v0 database without preparing it for the formal-v1 runtime.
-This feature snapshot is not yet a ready AD-09 Docker deployment. See
-[DEPLOYMENT.md](DEPLOYMENT.md) for the current boundary and artifact ordering.
+The multi-stage build validates its source and creates a fresh empty v1
+runtime for the pinned legacy archive. A populated build requires a separately
+reviewed snapshot. Keep intermediate build data private. See
+[the release boundary](DEPLOYMENT.md#docker).
 
 ### Render
 
-The following platform configuration requires Phase-3 image preparation before
-an AD-09 rollout:
+Configuration reference for a separately authorized rollout.
 
 - Deploy as a Docker Web Service.
 - Use the included `render.yaml` or configure the service manually.
@@ -311,7 +345,7 @@ an AD-09 rollout:
 
 ### Railway
 
-AD-09 deployment remains pending Phase-3 image preparation:
+Configuration reference for a separately authorized rollout.
 
 - Deploy from the repository.
 - Railway uses the included `Dockerfile` and `railway.json`.

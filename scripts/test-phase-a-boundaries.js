@@ -35,7 +35,9 @@ function runtime(env) {
     getMaterialById(id) {
       lookups.push(id);
       if (id === "FAIL") throw new Error("internal-only-fixture");
-      return qualities.has(id) ? { id, name: id, data_quality: qualities.get(id) } : null;
+      if (id === "NO-GRANT") return { id, name: id, data_quality: high };
+      if (id === "STRING-GRANT") return { id, name: id, data_quality: high, externalAiAllowed: "true" };
+      return qualities.has(id) ? { id, name: id, data_quality: qualities.get(id), externalAiAllowed: true } : null;
     }
   }
   const modules = {
@@ -147,6 +149,10 @@ async function checkRoutes() {
       const comparison = await ai("comparison", { materialIds: ["HIGH", id] });
       assert.equal(comparison.status, 422, id);
       assert.deepEqual((await comparison.json()).materialIds, [id]);
+    }
+    for (const id of ["NO-GRANT", "STRING-GRANT"]) {
+      assert.equal((await ai("analysis", { materialId: id })).status, 403, id);
+      assert.equal((await ai("comparison", { materialIds: ["HIGH", id] })).status, 403, id);
     }
     assert.deepEqual(providerCalls, []);
     assert.equal((await ai("analysis", { materialId: "HIGH" })).status, 200);

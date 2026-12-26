@@ -41,7 +41,7 @@ scrape data in bulk.
 5. Run the existing validation gate:
 
    ```powershell
-   npm.cmd run validate:real-material-import -- data/pilot/pilot-materials.reviewed.json
+   npm.cmd run validate:real-material-import -- "<private-intake.json>"
    ```
 
 6. Review the current workflow counts:
@@ -53,15 +53,48 @@ scrape data in bulk.
 7. Run the production importer without writing:
 
    ```powershell
-   npm.cmd run import:real-materials -- --file data/pilot/pilot-materials.reviewed.json --dry-run --operator "reviewer name" --source "manual pilot"
+   npm.cmd run migrate -- bootstrap --database "<new-private-review.db>"
+   npm.cmd run import:real-materials -- --database "<new-private-review.db>" --file "<private-intake.json>" --dry-run --operator "reviewer name" --source "manual pilot"
    ```
 
 8. Have a second person review the dry-run report and cited documents.
 9. Import only after the dry-run has zero rejected records:
 
    ```powershell
-   npm.cmd run import:real-materials -- --file data/pilot/pilot-materials.reviewed.json --operator "reviewer name" --source "manual pilot"
+   npm.cmd run import:real-materials -- --database "<new-private-review.db>" --file "<private-intake.json>" --operator "reviewer name" --source "manual pilot"
    ```
 
 Keep the returned `importBatchId`. It is required for a scoped rollback. Update
 the relevant planning slot only after each workflow transition is confirmed.
+
+## Release review
+
+Keep the review DB, ledger and proof documents outside Git and outside the
+Docker context. Ordinary imports remain in `review` until explicitly approved.
+Use the [snapshot commands](../../README.md#reviewed-catalog-snapshots) for
+a separate local build. Each draft binds the exact input bytes and lists
+the identity, every measurement and each certificate. Editing the intake
+requires a fresh review. Never copy a test receipt into a real review.
+
+1. A material reviewer checks manufacturer, grade, family, region and color
+   scope against each original. Check the value type, specimen, units, standard,
+   conditions, page and version. Resolve unknowns in the intake. For every
+   claim fill in `document` (path inside the review folder), `sha256` (lowercase
+   hex), `page` and `version`. Set `approved` only for substantiated claims.
+   Record `region`, `colorScope`, `reviewer` and `reviewDate` for each grade.
+2. For each grade put the permission proof and digest in `rights.document`
+   and `rights.sha256`. Document its exact `scope`. The combined catalog
+   requires explicit grants for `internalDatabase`, `publicValues`,
+   `publicLinks`, `recommendation` and `printedReport`. Record `granted`,
+   `denied` or `pending` separately for `externalAi`, `redistributeOriginal`
+   and `commercialUse`. The builder never includes original documents.
+   Commercial distribution still requires its own review.
+3. The project owner checks the recorded evidence and enters `owner`,
+   `decisionDate` and the final `approved` decision. Use ISO YYYY-MM-DD dates.
+   The tool checks declarations, document hashes and catalog consistency.
+   People must establish reviewer identity, the validity and scope of rights,
+   and whether the claims are accurate. A hash alone cannot do that.
+4. Build into a new directory. Any rejected row, unresolved warning or
+   inconsistent count blocks the batch. Recheck a shared requirement on two
+   approved grades in an isolated runtime before separately authorizing
+   publication. Preserve the original review and matching input privately.

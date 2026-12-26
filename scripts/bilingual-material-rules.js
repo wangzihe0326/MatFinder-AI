@@ -1,7 +1,6 @@
 // Offline Chinese dataset enrichment for MatFinder.
-// This is a deterministic local workflow, not a frontend display dictionary and
-// not an external translation API. It preserves English source fields and creates
-// persistent Chinese display fields that can be manually improved over time.
+const { createHash } = require("node:crypto");
+const { buildLegacyEvidence, normalizeSourceType } = require("../evidence-model");
 
 const CATEGORY_ZH = {
   Plastics: "塑料",
@@ -541,7 +540,59 @@ function translationQuality(fields, material) {
   return "generated";
 }
 
+// Legacy fixture IDs are immutable for reproducibility. They may contain old
+// supplier fragments, so use an opaque, stable code in every display field.
+function syntheticFixture(material) {
+  const id = material.material_id || material.id;
+  const code = createHash("sha256").update(id).digest("hex").slice(0, 12).toUpperCase();
+  const name = `Synthetic fixture ${code}`;
+  const description = "Synthetic data for isolated tests only. Exclude from selection, comparison, export and AI analysis.";
+  const descriptionZh = "合成数据仅供隔离测试。禁止用于选材、对比、导出或 AI 分析。";
+  const category = Object.hasOwn(CATEGORY_ZH, material.category) ? material.category : "General materials";
+  // Rebuild from an allowlist, including nested sources and evidence. Old
+  // snapshots may carry fabricated brands, certifications and test methods.
+  const fixture = {
+    id, material_id: id,
+    record_origin: "generated", record_type: "legacy", entityType: "legacy_record",
+    catalog_visibility: "admin_only", scope_status: "out_of_scope",
+    name, name_en: name, name_zh: `合成测试样本 ${code}`,
+    abbr: `SYN-${code}`, abbreviation: `SYN-${code}`,
+    family: name, material_family: name,
+    category, category_en: category, category_zh: CATEGORY_ZH[category],
+    manufacturer: null, brand: null, supplier_or_brand: null, grade_name: null, trade_name: null,
+    summary: description, description, description_en: description, description_zh: descriptionZh,
+    notes: description, source_note: description,
+    tags: ["synthetic"], tags_en: ["synthetic"], tags_zh: ["合成测试"],
+    applications: [], applications_en: [], applications_zh: [], typical_applications: [],
+    processing_methods: [], limitations: [description], advantages: [], disadvantages: [], alternatives: [],
+    translation_quality: "generated", translation_status: "complete",
+    sources: [{
+      source_type: "generated", source_title: "MatFinder synthetic fixture",
+      source_url: "local:scripts/bilingual-material-rules.js", notes: description,
+      verification_status: "quarantined", confidence_level: "quarantined"
+    }]
+  };
+  for (const key of [
+    "density", "tensile_strength", "flexural_strength", "elongation", "glass_transition_temperature",
+    "melting_temperature", "max_temperature", "continuous_use_temperature",
+    "thermal_conductivity", "dielectric_constant", "water_absorption"
+  ]) {
+    fixture[key] = Number.isFinite(material[key]) ? material[key] : null;
+  }
+  fixture.evidence = buildLegacyEvidence(fixture);
+  for (const claims of Object.values(fixture.evidence.properties)) {
+    for (const claim of claims) claim.source = fixture.evidence.identity.sources[0];
+  }
+  return fixture;
+}
+
 function generateBilingualMaterial(material) {
+  const id = material.material_id || material.id;
+  const generatedSource = (source) => normalizeSourceType(source.source_type || source.sourceType) === "generated";
+  if (material.record_origin === "generated" || /^(comm|gen)-/.test(id) ||
+      material.sources?.some(generatedSource) || material.evidence?.identity?.sources?.some(generatedSource)) {
+    return syntheticFixture(material);
+  }
   const applicationsEn = listValue(material.applications, material.typical_applications, material.uses);
   const tagsEn = listValue(material.tags, material.features);
   const fields = {
@@ -584,6 +635,7 @@ function escapeRegExp(value) {
 }
 
 module.exports = {
+  syntheticFixture,
   CATEGORY_ZH,
   EXACT_TRANSLATIONS,
   generateBilingualMaterial,

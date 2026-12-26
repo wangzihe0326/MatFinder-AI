@@ -111,6 +111,7 @@ async function main() {
       { id: "AD03-LEGACY", recordType: "legacy" },
       { id: "AD03-LEGACY-ORIGIN", recordOrigin: "legacy" },
       { id: "AD03-ADMIN", visibility: "admin_only" },
+      { id: "AD03-REVIEW", visibility: "review" },
       { id: "AD03-QUARANTINED", quarantined: true },
       { id: "AD03-NO-IDENTITY", identity: false },
       { id: "AD03-BLANK-IDENTITY", blankIdentity: true },

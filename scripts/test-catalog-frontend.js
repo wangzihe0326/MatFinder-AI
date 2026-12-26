@@ -523,7 +523,7 @@ function recommendationGrade(id, tensile = 40) {
     id, name: id, name_en: id, name_zh: id, abbr: "PC", category: "Plastics",
     category_en: "Plastics", category_zh: "Plastics", summary: "Frontend fixture",
     description_en: "Frontend fixture", description_zh: "Frontend fixture",
-    record_type: "commercial_grade", entityType: "commercial_grade", uses: [],
+    record_type: "commercial_grade", entityType: "commercial_grade", externalAiAllowed: true, uses: [],
     applications_en: [], applications_zh: [], tags: [], disadvantages: [], recyclable: true,
     maxTemp: 110, continuous_use_temperature: 110, tensile, density: 1.2,
     elongation: null, tg: null, tm: null, dielectric: null, notes: null,

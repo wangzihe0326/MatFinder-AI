@@ -12,6 +12,18 @@ const { digestFile, artifactPath, loadArtifact } = require("../catalog-stats-art
 const { bootstrapFixture } = require("./schema-test-fixtures");
 const guard = require("./schema-authority-guard");
 const root = path.resolve(__dirname, "..");
+const quarantinedDigest = "7b880358c6d36eb07365ba6323770cef27f8b9a5c1cc2f6292cc92c36c56cb46";
+const runtimeInputs = [
+  "matfinder.db", "database-schema-contract.json", "package.json", "package-lock.json",
+  "api-protection.js", "catalog-policy.js", "catalog-stats-artifact.js", "evidence-model.js",
+  "material-quality.js", "material-repository.js", "openai-responses.js", "pilot-status.js",
+  "property-projection-policy.js", "schema-contract.js", "server.js", "data/pilot/pilot-plan.json",
+  "public/app.js", "public/catalog-layer.js", "public/catalog-search.js", "public/config.js",
+  "public/index.html", "public/polymer-families.js", "public/recommendation-engine.js", "public/styles.css",
+  "public/assets/polymer-network.svg", "public/assets/explorer/explorer.js", "public/assets/explorer/index.html",
+  "public/assets/explorer/materials.json", "public/assets/explorer/samples.js", "public/assets/explorer/styles.css"
+];
+const buildInputs = [...runtimeInputs, "scripts/migrate.py", "scripts/build-catalog-stats.js"].sort();
 
 if (process.argv.includes("--runtime-probe")) {
   // These hooks run before server imports: any subprocess/provider or mutation
@@ -174,6 +186,8 @@ function dockerPlan(text) {
   for (const expression of [/inspect_database\(/, /legacy_current/, /current/, /\.open\(["']xb["']\)/, /samefile\(/, /st_dev/, /st_ino/])
     contract(expression.test(copying.body), "missing independent-copy/canonical source gate");
   contract(/readonly_connection\(/.test(validate.body) && /classify_connection\(/.test(validate.body), "missing canonical read-only validation");
+  contract(validate.body.includes(quarantinedDigest) && /bootstrap_database\(blank, contract\)/.test(validate.body) &&
+    /count = verify_release\(conn\)/.test(validate.body), "missing release isolation gate");
   const inputCopies = python.instructions.filter(item => item.op === "COPY"), inputs = inputCopies.map(copy);
   contract(inputs.length === 3 && inputs.every(item => !item.from) &&
     inputs.map(item => item.source).sort().join("|") === ["database-schema-contract.json", "matfinder.db", "scripts/migrate.py"].sort().join("|"), "preparation COPY inputs changed");
@@ -215,6 +229,7 @@ function dockerPlan(text) {
   contract(!node.instructions.some(item => item.index > finalize.index && ["COPY", "RUN"].includes(item.op)), "mutation after finalization");
   contract(/const\s*\[\s*databasePath\s*,\s*proofPath\s*\]\s*=\s*process\.argv\.slice\(\s*2\s*\)/.test(finalize.body), "unsupported finalizer argv binding");
   databaseCalls(finalize, "digestFile"); databaseCalls(finalize, "buildCatalogStats"); databaseCalls(finalize, "MaterialRepository");
+  contract(/assert\.equal\(artifact\.publicMaterialTotal, proof\.materialCount,/.test(finalize.body), "missing public record parity gate");
   contract(/readFileSync\(\s*proofPath\s*,/.test(finalize.body), "proof reader must consume the RUN proof argument");
   bodyPaths(finalize, ["./catalog-policy", "./catalog-stats-artifact", "./scripts/build-catalog-stats"]);
   const runtime = stages.at(-1), runtimeCopies = runtime.instructions.filter(item => item.op === "COPY");
@@ -285,7 +300,10 @@ function contractCases(text, plan) {
     ["A11-Python-startup", text.replace(/CMD\s+\["node",\s*"server\.js"\]/, 'CMD ["python","scripts/migrate.py"]')],
     ["A12-prepare-source-path", argument(plan.prepare, 5, plan.sourceDB)],
     ["A13-runtime-context-COPY", changeHeader(text, plan.runtimeCopy, ". .")],
-    ["A14-lifecycle-COPY-removed", changeHeader(text, input("scripts/migrate.py"), "missing-migrate.py ./scripts/migrate.py")]
+    ["A14-lifecycle-COPY-removed", changeHeader(text, input("scripts/migrate.py"), "missing-migrate.py ./scripts/migrate.py")],
+    ["D1-unpinned-quarantine", text.replace(quarantinedDigest, "0".repeat(64))],
+    ["D2-skip-release-validation", text.replace("count = verify_release(conn)", "count = 0")],
+    ["D3-skip-public-parity", text.replace("artifact.publicMaterialTotal, proof.materialCount", "0, 0")]
   ];
   let renamed = text;
   plan.stages.forEach((name, index) => {
@@ -342,12 +360,19 @@ function contextGate(text) {
     "matfinder.db-wal", "nested/copy.db-shm", "nested/copy.db-journal", "nested/output.db",
     "matfinder.db.catalog-stats.json", "nested/copy.db.catalog-stats.json",
     "nested/copy.db.catalog-stats.json.tmp-1", "server.log", ".codex/local.json",
-    ".agents/local.json", "worktrees/copy/Dockerfile", "review-output/results.json"])
+    ".agents/local.json", "worktrees/copy/Dockerfile", "review-output/results.json",
+    "TEMP-openai-migration-ledger.md", "local-review.pdf", "private-ledger.json", "docs/audit.md",
+    "outputs/review/report.json", "data/audits/private.csv", "data/materials-bilingual.json",
+    "data/materials.js", "data/pilot/private.xlsx", "public/private.zip", "scripts/private.json"])
     assert.equal(ignored(file, text), true, "Context leaked: " + file);
   const policy = JSON.parse(fs.readFileSync(path.join(root, "scripts/schema-authority-policy.json"), "utf8"));
-  for (const file of ["matfinder.db", "database-schema-contract.json", "package.json", "package-lock.json",
-    "scripts/migrate.py", "scripts/build-catalog-stats.js", ...policy.productionFiles])
+  for (const file of buildInputs)
     assert.equal(ignored(file, text), false, "Required context input excluded: " + file);
+  // Production inventory includes offline import tooling and quarantined data.
+  // Audit all of it on the host; only the explicit build inputs may cross over.
+  for (const file of [...policy.productionFiles, ...policy.excluded])
+    if (!buildInputs.includes(file)) assert.equal(ignored(file, text), true, "Context leaked: " + file);
+  assert.deepEqual(contextFiles(text), buildInputs, "Unexpected Docker build context");
 }
 function execute(command, args, input, cwd = root, env = {}) {
   return spawnSync(command, args, { cwd, input, encoding: "utf8", windowsHide: true,
@@ -363,6 +388,34 @@ function lastJSON(output) {
 function mutation(file, sql) {
   const database = new DatabaseSync(file);
   try { database.exec(sql); } finally { database.close(); }
+}
+function reviewedFixture(file, python) {
+  // Synthetic receipt in OS Temp only. Use the actual importer + snapshot
+  // writer so a change in the normalized table/link layout cannot go unnoticed.
+  tempBoundary(file);
+  bootstrapFixture(file);
+  const proof = { sourceType: "official_datasheet", sourceTitle: "TEST ONLY - no real data",
+    sourceUrl: "https://example.invalid/schema-test", sourceDate: "2026-01-01",
+    verificationStatus: "verified", confidenceLevel: "high", lastVerifiedAt: "2026-01-01" };
+  const sample = { manufacturer: "TEST ONLY", brand: null, commercialGrade: "TEST-ONLY-GRADE",
+    materialFamily: "PC", officialTdsLinks: [proof.sourceUrl], identitySources: [proof],
+    properties: [{ propertyKey: "density", measurements: [{ ...proof, value: 1.2, unit: "g/cm3",
+      valueType: "typical", testStandard: "ASTM D792", testCondition: "23 degC" }] }],
+    certifications: [] };
+  fs.writeFileSync(path.join(path.dirname(file), "input.json"), JSON.stringify({ materials: [sample] }), { flag: "wx" });
+  successful(execute(python, ["-B", "-", file], `
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path("scripts").resolve()))
+from catalog_release import activate_snapshot, RECEIPT
+from real_material_importer import execute_import, deterministic_material_id, load_input
+db = Path(sys.argv[1])
+source = db.with_name("input.json")
+batch = execute_import(db, source, allow_test_fixtures=True, import_source=RECEIPT)
+key = deterministic_material_id(load_input(source)[1][0])
+activate_snapshot(db, batch, {"format": 1, "inputSha256": batch["inputFileHash"],
+                             "reviewSha256": "a" * 64, "approvedIds": [key], "externalAiIds": []})
+`), "reviewed export fixture");
 }
 function tempBoundary(directory) {
   const relative = path.relative(path.resolve(os.tmpdir()), path.resolve(directory));
@@ -520,6 +573,10 @@ function makeHarness(plan, directory, ignore, python, steps) {
     placeFinal(target);
     const finalized = lastJSON(run(plan.finalize, target, "finalize").stdout);
     stageCopy(plan.runtimeCopy, target);
+    const files = fs.readdirSync(target.runtimeCwd, { recursive: true })
+      .filter(file => fs.statSync(path.join(target.runtimeCwd, file)).isFile())
+      .map(file => file.replaceAll("\\", "/")).sort();
+    assert.deepEqual(files, [...runtimeInputs, "matfinder.db.catalog-stats.json"].sort(), "Unexpected runtime package");
     const verified = lastJSON(run(plan.verify, target, "verify").stdout);
     return { finalized, verified };
   }
@@ -547,6 +604,8 @@ async function main() {
   contractCases(docker, plan);
   contextGate(ignore);
   assert.throws(() => contextGate(ignore + "\n!matfinder.db.catalog-stats.json\n"), /Context leaked/);
+  assert.throws(() => contextGate(ignore + "\n!data/audits/private.csv\n"), /Context leaked/);
+  assert.throws(() => contextGate(ignore + "\n!scripts/test-schema-build.js\n"), /Context leaked/);
   assert.throws(() => contextGate(ignore + "\nmatfinder.db\n"), /Required context input excluded/);
   if (process.argv.includes("--contract-only")) return;
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -598,11 +657,63 @@ async function main() {
 
     const formal = path.join(directory, "formal-source.db");
     bootstrapFixture(formal);
+    assert.equal(current.evidence.quarantinedSource, sourceDigest === quarantinedDigest);
+    if (sourceDigest === quarantinedDigest) {
+      assert.equal(current.evidence.materialCount, 0);
+      assert.equal(await digestFile(current.runtimeDB), await digestFile(formal),
+        "Quarantined source must be replaced by a freshly bootstrapped database");
+      assert.equal(loadArtifact(artifactPath(current.runtimeDB)).publicMaterialTotal, 0);
+    }
     const already = prepare(formal, "already-v1");
     assert.equal(already.runner.result, "already_current");
     assert.equal(already.evidence.sourceDigest, already.evidence.preparedDigest);
     finalize(already);
     console.log("Already-v1 independent copy / full validation / fresh stats: PASS");
+
+    const release = path.join(directory, "reviewed.db");
+    reviewedFixture(release, python);
+    const approved = prepare(release, "reviewed");
+    assert.equal(approved.evidence.quarantinedSource, false);
+    assert.equal(approved.evidence.materialCount, 1);
+    finalize(approved);
+    assert.equal(await digestFile(approved.runtimeDB), await digestFile(release));
+    assert.equal(loadArtifact(artifactPath(approved.runtimeDB)).publicMaterialTotal, 1);
+    // Change all references together, so the prefix check is the only failure.
+    function renameGrade(id) {
+      return "PRAGMA foreign_keys=OFF;" +
+        ["materials", "real_material_identities", "material_evidence", "material_property_evidence", "material_certifications"]
+          .map(table => `UPDATE ${table} SET material_id='${id}';`).join("") +
+        `UPDATE import_entity_links SET entity_id='${id}' WHERE entity_type IN ('material','material_identity');
+         UPDATE import_batches SET report_json=json_set(report_json,'$.approvedIds',json_array('${id}'));`;
+    }
+    for (const [name, sql] of [
+      ["gen-prefix", renameGrade("GEN-TEST")],
+      ["comm-prefix", renameGrade("comm-test")],
+      ["review-only", "UPDATE materials SET catalog_visibility='review'"],
+      ["not-imported", "UPDATE materials SET record_origin='generated'"],
+      ["legacy-type", "UPDATE materials SET record_type='legacy'"],
+      ["outside-scope", "UPDATE materials SET scope_status='out_of_scope'"],
+      ["inactive", "UPDATE real_material_identities SET active=0"],
+      ["wrong-owner", "UPDATE real_material_identities SET created_by_batch_id='different'"],
+      ["wrong-import", "UPDATE import_batches SET import_source='working-copy'"],
+      ["rolled-back", "UPDATE import_batches SET status='rolled_back'"],
+      ["invalid-report", "UPDATE import_batches SET report_json='not-json'"],
+      ["wrong-ids", "UPDATE import_batches SET report_json=json_set(report_json,'$.approvedIds',json_array('wrong'))"],
+      ["string-ids", "UPDATE import_batches SET report_json=json_set(report_json,'$.approvedIds',json_extract(report_json,'$.approvedIds[0]'))"],
+      ["orphan-source", "INSERT INTO evidence_sources(source_fingerprint,source_type,created_at) VALUES('extra','unknown','2026-01-01')"],
+      ["orphan-link", "UPDATE import_entity_links SET entity_id='orphan' WHERE entity_type='material'"],
+      ["extra-batch", "INSERT INTO import_batches(import_batch_id,imported_at,input_file_hash,input_file_name,imported_record_count,rejected_record_count,status,report_json) VALUES('extra','2026-01-01','test','extra',0,0,'committed','{}')"]
+    ]) {
+      const input = path.join(directory, name + ".db");
+      fs.copyFileSync(release, input);
+      mutation(input, sql);
+      await rejectSource(name, input, /not a reviewed release/, ["copy", "prepare", "validate"]);
+    }
+    const detached = path.join(directory, "detached.db");
+    fs.copyFileSync(formal, detached);
+    mutation(detached, "INSERT INTO evidence_sources(source_fingerprint,source_type,created_at) VALUES('extra','unknown','2026-01-01')");
+    await rejectSource("empty-with-private-data", detached, /nonempty table/, ["copy", "prepare", "validate"]);
+    console.log("Release isolation HOST: fresh empty / single reviewed batch / non-release rejections / exact file set PASS");
 
     const legacy = path.join(directory, "legacy-source.db");
     fs.copyFileSync(formal, legacy); mutation(legacy, "PRAGMA user_version=0");

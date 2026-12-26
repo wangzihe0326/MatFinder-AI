@@ -904,8 +904,9 @@
       id: "evidence-rules-v3",
       async recommend({ description, materials, limit = 5 }) {
         const gradeMaterials = materials.filter((item) =>
-          item?.entityType !== "polymer_family" &&
-          item?.record_type !== "polymer_family"
+          item?.entityType !== "polymer_family" && item?.record_type !== "polymer_family" &&
+          item?.record_origin !== "generated" && !/^(?:comm|gen)-/i.test(item?.id || "") &&
+          (item?.catalog_visibility == null || item.catalog_visibility === "public")
         );
         const trimmed = description.trim();
         const parsedRequirement = parseRequirement(trimmed);

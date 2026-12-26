@@ -35,7 +35,10 @@
     "scripts/test-schema-integration.py",
     "scripts/schema-test-fixtures.js",
     "scripts/schema-authority-guard.js",
-    "scripts/test-schema-build.js"
+    "scripts/test-schema-build.js",
+    "scripts/test_catalog_release.py",
+    "scripts/test-authorized-workflow.js",
+    "scripts/test-synthetic-labels.js"
   ],
   "productionFiles": [
     "api-protection.js",
@@ -64,6 +67,7 @@
     "scripts/bilingual-material-rules.js",
     "scripts/build-catalog-stats.js",
     "scripts/build-frontend-config.js",
+    "scripts/catalog_release.py",
     "scripts/commercial-grade-expansion.js",
     "scripts/generate-bilingual-materials.js",
     "scripts/generate-database-summary.js",
@@ -97,49 +101,50 @@
     "evidence-model.js": "4f5327865b82919845ff5a27a88b73714471ccabaaf5452b29d1b9382a879853",
     "evidence-validator.js": "4016ca606e5ab0ce573669fa15c7236194aea0d512b0cfb6b2a93d0feee49d88",
     "material-quality.js": "99c4569edd33b55728057b63a915a0db0a39bfc660b49597524ce2298892f1ab",
-    "material-repository.js": "494048e60c3434c2b4582c57e787f00c9c70753c4b6bc7b0b300bffd4cf53015",
+    "material-repository.js": "1eee8e851c3b5c92f02870b350ad021adb7c59fc5e5b56aba44a6a967401707d",
     "openai-responses.js": "9b5dcd69ca5e377ba8db96e8639fe3adc469513c27a77f3852b9171f8c3f1c0d",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
     "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
-    "public/app.js": "693b97c98e52a7586492183561a6484a16fc010bfe6688703fe20facf3daf9dd",
+    "public/app.js": "4ee9edfedb99bd28703f50fb4e1d29f882c1440c3d33d0138189d00b21aa7313",
     "public/assets/explorer/explorer.js": "2a854d7eec87cd245c58994e5b210361dccecb32b082b26f6ac16f4c1fa3325b",
     "public/assets/explorer/samples.js": "b1f90f9071f4cb7cd392ab6763e1b81f6c3d39ca59fd879909f2cc60b560f62f",
     "public/catalog-layer.js": "933b580b5a1695caf90816c1ea53e12879c02e6831ae25152761621d88454a08",
     "public/catalog-search.js": "3aa192ef608f264096e66a76066199e33b353d23c7e6afe64efdd2fbc3052cf5",
     "public/config.js": "ca0ccabb8f0605989cc36f5b57e64aa32d482f95bd3d82336dae9146c5a36a36",
     "public/polymer-families.js": "211d25e92dbb91a1f1ee29fc15d995bfaff110ee6d9e3433ff181b237d61a6ec",
-    "public/recommendation-engine.js": "c0cb9d1cc427535e3797195d09c1290bcc680a2d1d6b59579716cab5e0f2528b",
+    "public/recommendation-engine.js": "e94abc1b17dcb91e8f54b1e4bc439ede3b46b47891d74d5ec3ed7d96fbb98d20",
     "schema-contract.js": "7febf91aaf81cab477c1f5f521da8edb9265455aff8e1af26ff753d0e414e8c3",
     "scripts/additional-materials.js": "ce099c5de919255196f23982d3ef58d2454f9759448f6defcdfbd23703b007dd",
     "scripts/analyze-database-storage.py": "47633ad999f25c070273db6c978fbe57d3c9591f0eabc2bdf65438e58b43a137",
     "scripts/audit-evidence-migration.py": "49a494812e96609be35adbf5f49ba8607172aa400784f128683dbe3e37a81baa",
-    "scripts/bilingual-material-rules.js": "344e99e3135b913a23e460173344e3f7fdfad319d784a542569845cedd645718",
+    "scripts/bilingual-material-rules.js": "4b2bd92915a7e17ea16c099cc0320295d7bd437e8f9551439fcc391ba8b3ca7a",
     "scripts/build-catalog-stats.js": "d0f1ea9036de337f0dcbbf617a2d4efe4d2d1f256f8c1299c41dff1521f75052",
     "scripts/build-frontend-config.js": "63de2e1d40a0f71d0e6ca1ba0fb592669aafa7aa97644f0299135e01d4c5c9d3",
-    "scripts/commercial-grade-expansion.js": "931e3c1d64e1f8ae4da710914534b1af4b95075da68f2496cd7a227817bb5aee",
-    "scripts/generate-bilingual-materials.js": "8dd70b1360780960aca4c5687d141483a4b35ce79812c4feb55ba63c6a722869",
+    "scripts/commercial-grade-expansion.js": "b91d58caef59a350d504ca6dfa1be39ca0cbe405d6674d2ab4171c3b255e2887",
+    "scripts/generate-bilingual-materials.js": "959ad082678ee3689f0153755a8511181819a2d5930b3b6258cb96404922e392",
     "scripts/generate-database-summary.js": "78dc1265b8addafed97a7b83289f401284a4616892c766df55c7ae756ec12862",
-    "scripts/generated-material-expansion.js": "cf3c01da77d953a219b4c2ce483f1ab438c9634bb4eae71f3003b3569ef594bc",
+    "scripts/generated-material-expansion.js": "bb0f1ba3761faae7ace620bbfa05c808b929e683ddb52a28dbea8cdf997d05db",
     "scripts/import-real-materials.py": "d841d7f7df1d120ca385d3b34e5c22caf5ef7ae28e1b6161139b8ee6de36bc4f",
     "scripts/material_import_schema.py": "c67b5d9ddbeec369f9b0f72bf01043d7223e006bdba59a35598a0f68bc2ba534",
     "scripts/matweb-style-expansion.js": "c409c0126eb0c727fa03e40f35c2699e693aa00c66691a289a00c0b72d8b28f2",
     "scripts/migrate-catalog-layer.py": "f882cf04f28cbd8477005e189ac511964af64cf3c8492bd477d07f06e1584e79",
     "scripts/migrate-evidence-schema.py": "dfd9e2e492fb95ba36a53e1545fd5141d33a3c14d2504870ebe254f3e065f314",
     "scripts/migrate-import-schema.py": "831cbfef933f6ce6b00d131712d5c0c08e04b1e7149b43972445c79165d256c4",
-    "scripts/migrate-materials-to-sqlite.js": "f094a3edde489480daf3c57143e31cb78b796eec5c885858c53fc23f45a9e8f2",
+    "scripts/migrate-materials-to-sqlite.js": "11008f752bccf1d2187a5d9400d18ce10eab27dabec20cd7f868cbab5df9071f",
     "scripts/migrate.py": "530105a1d9be775338727817807dc390cf2407925546bea5bb24e3284424c1f3",
     "scripts/optimize-database-indexes.py": "14dcd101d4731bc8a2fe935d0d70f34b6ae256cdef6c16ebb0741187a8bdfec5",
     "scripts/read-materials-sqlite.js": "9b3b73ed3a98c485d28daf5989133174415e2ea4673348f3cff35c8b27e32dcb",
     "scripts/read-materials-sqlite.py": "99b0aa19c33e1351dab5a7eb601a056847a6375ccfe4287678a9733160f248f6",
-    "scripts/real_material_importer.py": "31d4d3ace6e4d5bedecd827c3efd53033607b9e9afe5b8bf33d2b79bc8b10ff3",
+    "scripts/real_material_importer.py": "16a00a86a1a6eac37e42955a085175e2e6e7198e36c4eb94fc8f0615974bdd9e",
     "scripts/report-pilot-status.js": "ea6b23b76e1a71183a54be359b57a5ce579b316fd27485b4763190875ac5f69f",
     "scripts/smoke-openai-analysis.js": "f6b49bc4be93de82b025300e3218ef1f7c0220ca34c9264bac2e4e55292b47c9",
     "scripts/start-production.js": "36232734ad8fa786968cb535b721cab1ca0c03f87575ea6092bcbf659f2a407e",
     "scripts/validate-bilingual-materials.js": "777e9ed92eb264df86f65c93ae8f306ce4a8ddf1e624cfc1c95fb4ac87548ce3",
     "scripts/validate-material-database.js": "99954781d5d23e34c878e91caf6eaa6b864b54a97880409542ee4381151c019a",
     "scripts/validate-real-material-import.js": "046a4a341abb5de3537355fae78634da819f8a95fe04c55188e0ff3572d5a24e",
-    "scripts/write-materials-sqlite.py": "d749111d7a0413a0076d49e47784ee24f2b330a96c48278630d6325e68c6440d",
-    "server.js": "9d76d8442edf55265e4c0bfdd7652007f7740ada47136c6180bf6257e905bd81"
+    "scripts/write-materials-sqlite.py": "bc52f72f554965a2e8b8d6ee827c8982456666412b8e269453445aecd0b0ff2a",
+    "server.js": "b4ad5b9a8d6450425711f58a8ac0a8d520a41d9e311eaf01ba20ce4bc4edf29e",
+    "scripts/catalog_release.py": "f6d3b383bb2ab6b657cc98d6b283a02b07e13d5d3afa546fd440b3577275b554"
   },
   "owners": [
     {
@@ -362,11 +367,11 @@
     {
       "file": "material-repository.js",
       "owner": "MaterialRepository._appendRecommendationBatch",
-      "bodySHA256": "2bd44206b914f7612f5829c46b8fa3f6cb2935dcc7aff3531734527c4b0936f8",
+      "bodySHA256": "f5f6e744d5b59979df60f8692596931da62524b6d2cbdd7b6baad59b464684b5",
       "sites": [
         {
           "api": "_all",
-          "expressionSHA256": "4fba7748690b9ca8ba1a959366411a3be5f10e6b4562d931d6bd25f27cf00853"
+          "expressionSHA256": "05fa11b3ddccb61955d6fd568c77f2f183547493f9bd7e93d9d41cb840d3464a"
         },
         {
           "api": "get",
@@ -551,7 +556,7 @@
     {
       "file": "material-repository.js",
       "owner": "MaterialRepository._listPublicMaterials",
-      "bodySHA256": "7ed362371099075b40cfc9da2c359e680a3507d11008e45995215e62162db2ec",
+      "bodySHA256": "72edc3d661903a234db3aa6367847300b143cce851f5b609ad0944de27ecefe4",
       "sites": [
         {
           "api": "_get",
@@ -559,7 +564,7 @@
         },
         {
           "api": "_all",
-          "expressionSHA256": "da1e8a5b6a929ad4f7754a150f1e082511a3f91d0754564e525b00805f0f242b"
+          "expressionSHA256": "52570bedfb39067eb3b27247fa514854d0f9120fef9c7eb70e223b26ba481bb2"
         },
         {
           "api": "_readAd08Rows",
@@ -699,11 +704,11 @@
     {
       "file": "material-repository.js",
       "owner": "MaterialRepository.getMaterialById",
-      "bodySHA256": "4e50f7fc54b1c104bfd9e46697191dced371ff236672fb83af430aa512753dad",
+      "bodySHA256": "5b27b31ad6428054f6f37cff73a480c2a215995be6d84ccad09596d7a405a589",
       "sites": [
         {
           "api": "_get",
-          "expressionSHA256": "50b2cc1e33cbbbdd0ff2f482306926e6702736041d306d6b7a98830a0c886371"
+          "expressionSHA256": "85c294bb42b82b72e71ec18e83a20117340868562f965884c45b9d1593b951a9"
         },
         {
           "api": "_all",
@@ -861,7 +866,7 @@
     {
       "file": "public/app.js",
       "owner": "renderAiComparePanel",
-      "bodySHA256": "fe9b0905c384e088f4efce399a4daadf4d2b1b4230b59f73fd00968030d8fbbf",
+      "bodySHA256": "10a84f150a2ef003849101035469e2d231ebdf403efefc11d93d0db90c6e4ed2",
       "sites": [
         {
           "api": "get",
@@ -1944,7 +1949,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "execute_import",
-      "bodySHA256": "e17b9f45a12bde8f6fdc62d927c1820f75bd469320f521dffd580e89628779c5",
+      "bodySHA256": "ab41a727810635afbeb7d1c8877f2c19a396e53bf32581b98a614252af7c2eb3",
       "sites": [
         {
           "api": "connect",
@@ -2003,7 +2008,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "get_or_create_source",
-      "bodySHA256": "860b1ae2be7ec30a2b88d9b3810321d5d1c23e905fcd781f5faaf63fc9d28668",
+      "bodySHA256": "b3ff64f3067301a8b8bddd5ba4435a1daa9dffa5f498bf544284839cd7fca1c6",
       "sites": [
         {
           "api": "execute",
@@ -2104,7 +2109,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "plan_import",
-      "bodySHA256": "36ce20157b2979f82398074600e2000f655bc19060b3e91dca262792443ec29f",
+      "bodySHA256": "4ee27001d25729e5219c1441231b301b37e8f30200f576e6d31d1560ce2c5d14",
       "sites": [
         {
           "api": "execute",
@@ -2117,7 +2122,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "rollback_import",
-      "bodySHA256": "a573de075b7fd1177ffe72b7bec808482bab2eff054034bc3e8117ebdae3d40c",
+      "bodySHA256": "5e4db2d3ec19170ef037a5f2e6871884264b564210ab16008834cd4d343371c8",
       "sites": [
         {
           "api": "connect",
@@ -2257,7 +2262,7 @@
     {
       "file": "scripts/write-materials-sqlite.py",
       "owner": "main",
-      "bodySHA256": "41079eba64accf835a747b88e3f1fdc94e616547f70a165ea6a5314763291f43",
+      "bodySHA256": "8057f977b8793f5f2ef7390ea341311dd412ab215b3beed98fae21d2800fef74",
       "sites": [
         {
           "api": "connect",
@@ -2290,7 +2295,7 @@
     {
       "file": "server.js",
       "owner": "<module>",
-      "bodySHA256": "577eb7c29628695bcedc9dedde49da7218e92ac50f23e11d206b2970ec5a66de",
+      "bodySHA256": "11556516504f05eebfbff14757eb98d98f468adc6f37d9a0d2a013a2a440b739",
       "sites": [
         {
           "api": "get",
@@ -2315,7 +2320,7 @@
     {
       "file": "server.js",
       "owner": "handleMaterialAnalysis",
-      "bodySHA256": "4f9f4c3e6423111891262cb6508f2bdbcf962a873cebba6b500fa0d7d82ad3af",
+      "bodySHA256": "d2a2f9a119ffd03d4a246e96307d0b651398a3896854c352dd4d6130c2299f6a",
       "sites": [
         {
           "api": "run",
@@ -2328,7 +2333,7 @@
     {
       "file": "server.js",
       "owner": "handleMaterialComparison",
-      "bodySHA256": "6b91ec54071e32a2fbc6c4dacf0ca824c394dffeb8f162377b80b037fe22ac3d",
+      "bodySHA256": "6b4652bc4de526a4a3bc41d56af0fc86b603ffb879cbad118691f89110bf2979",
       "sites": [
         {
           "api": "run",
@@ -2409,6 +2414,61 @@
       ],
       "classification": "non-SQL",
       "purpose": "Reviewed parsePublicCatalogQuery/threshold: Map/URLSearchParams/Promise/RegExp or application coordinator API, not SQLite. Exact callsite identity prevents a new SQL sink inheriting this classification."
+    },
+    {
+      "file": "scripts/catalog_release.py",
+      "owner": "activate_snapshot",
+      "bodySHA256": "22904ea70cba969ece41a24dca05d3ce522a227d90aa9e399e8338b0c78cdb2a",
+      "sites": [
+        {
+          "api": "connect",
+          "expressionSHA256": "48c4f62b3f4e6b72397530729336bda80231cb606fb23099ecf3b525e07ae46e"
+        },
+        {
+          "api": "execute",
+          "expressionSHA256": "64d8752f557b2f0cada3074bba71f3246f0f2e98dbef806f05f6d861ad96d733"
+        },
+        {
+          "api": "execute",
+          "expressionSHA256": "64d8752f557b2f0cada3074bba71f3246f0f2e98dbef806f05f6d861ad96d733"
+        },
+        {
+          "api": "execute",
+          "expressionSHA256": "64d8752f557b2f0cada3074bba71f3246f0f2e98dbef806f05f6d861ad96d733"
+        },
+        {
+          "api": "execute",
+          "expressionSHA256": "64d8752f557b2f0cada3074bba71f3246f0f2e98dbef806f05f6d861ad96d733"
+        }
+      ],
+      "classification": "business-DML",
+      "purpose": "Atomically label reviewed material IDs and record use grants in a new database."
+    },
+    {
+      "file": "scripts/real_material_importer.py",
+      "owner": "registry_fingerprint",
+      "bodySHA256": "5a8205124ec6369e5833b06733e896915c8fa3062f65a359b3b525ac8b18db5e",
+      "sites": [
+        {
+          "api": "execute",
+          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
+        }
+      ],
+      "classification": "read-only",
+      "purpose": "Check legacy registry scope before reusing an identity-bound source."
+    },
+    {
+      "file": "scripts/real_material_importer.py",
+      "owner": "require_editable_catalog",
+      "bodySHA256": "e2a324054fb3e6b5a7bdc8b3d16ef3e601f96f2e733d5bba09d7a7d06e90beb5",
+      "sites": [
+        {
+          "api": "execute",
+          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
+        }
+      ],
+      "classification": "read-only",
+      "purpose": "Reject edits to an existing public catalog."
     }
   ]
 }

@@ -62,6 +62,8 @@ const i18n = {
     aiCachedNotice: "已有本次会话的分析结果，点击只会读取缓存。",
     aiCooldown: (seconds) => `AI 请求已限流，请在 ${seconds} 秒后手动重试。`,
     aiRejected: "该材料不符合当前需求，仅供查看证据，已停用 AI 分析与对比。",
+    aiNotAuthorized: "该牌号未获向外部 AI 发送数据的授权，仍可在本站查看证据和对比。",
+    aiPairNotAuthorized: "前两项中有牌号未获向外部 AI 发送数据的授权，仍可查看本地对比表。",
     aiPairBlocked: "前两项含仅供参考或已拒绝的记录。可查看本地表格，不能发送给 AI。",
     keywordSearch: "关键词搜索",
     searchPlaceholder: "名称、缩写、用途、性能",
@@ -270,6 +272,8 @@ const i18n = {
     aiCachedNotice: "This result is cached for this session. Clicking reuses it without a new request.",
     aiCooldown: (seconds) => `AI rate limit reached. Retry manually in ${seconds} s.`,
     aiRejected: "This material does not meet the current requirements. You can review its evidence but AI analysis and comparison are blocked.",
+    aiNotAuthorized: "This grade is not authorized for external AI processing. You can still review evidence and compare locally.",
+    aiPairNotAuthorized: "One or both grades lack permission for external AI processing. You can still view the local comparison.",
     aiPairBlocked: "The first two items include a reference-only or rejected record. You can view the local table, but cannot send this pair to AI.",
     keywordSearch: "Keyword search",
     searchPlaceholder: "Name, abbreviation, use, property",
@@ -2060,10 +2064,15 @@ function renderAuditRecords() {
   elements.auditResultTitle.textContent = state.language === "zh"
     ? `${auditMaterialTotal} 条隔离记录`
     : `${auditMaterialTotal} isolated records`;
-  elements.auditRecordsGrid.innerHTML = auditMaterials.map((item) => `
+  elements.auditRecordsGrid.innerHTML = auditMaterials.map((item) => {
+    const synthetic = item.record_origin === "generated" || /^(comm|gen)-/i.test(item.id);
+    const title = synthetic
+      ? (state.language === "zh" ? "合成测试样本，非商业牌号" : "Synthetic test fixture, no commercial grade")
+      : materialName(item);
+    return `
     <article class="family-card audit-record-card">
       <span class="entity-badge">${escapeHtml(item.record_type || "legacy")}</span>
-      <h3>${escapeHtml(materialName(item))}</h3>
+      <h3>${escapeHtml(title)}</h3>
       <p>${escapeHtml([
         item.material_family || item.family,
         item.record_origin,
@@ -2074,7 +2083,8 @@ function renderAuditRecords() {
         ? "仅限审计；已禁止推荐、比较与 AI 分析。"
         : "Audit only; recommendation, comparison, and AI analysis are blocked."}</small>
     </article>
-  `).join("");
+    `;
+  }).join("");
 }
 
 function validateMaterialDetail(item, id) {
@@ -3345,7 +3355,8 @@ function updateCopilotContext() {
     renderCopilotMessages();
   }
   if (!elements.copilotContext) return;
-  const score = candidate?.bucket === "verified" && canSendToAi(item) ? ` · ${t("copilotScore")} ${candidate.score}` : "";
+  const score = candidate?.bucket === "verified" && isVerifiedCatalogGrade(item) && !rejectedForCurrentRequest(item)
+    ? ` · ${t("copilotScore")} ${candidate.score}` : "";
   elements.copilotContext.textContent = item
     ? `${t("copilotContextPrefix")}: ${materialName(item)} [${item.id}]${score}`
     : t("copilotContextEmpty");
@@ -3477,7 +3488,7 @@ function buildCopilotAnswer(prompt) {
     return heading + [keyedText("Rejected for this request.", "本次需求已排除此记录。"),
       ...warnings, ...copilotQualityIssues(item)].join("\n");
   }
-  if (!canSendToAi(item)) {
+  if (!isVerifiedCatalogGrade(item)) {
     return heading + keyedText("Reference only. Selection is unavailable.", "仅可查看证据，当前记录不可用于推荐。")
       + "\n" + buildCopilotEvidenceAnswer(item);
   }
@@ -4910,9 +4921,7 @@ function rejectedForCurrentRequest(item) {
 }
 
 function canSendToAi(item) {
-  const quality = item?.data_quality;
-  return quality?.recommendation_eligible === true && ["high", "medium"].includes(quality.level) &&
-    !quality.reference_only && !rejectedForCurrentRequest(item);
+  return item?.externalAiAllowed === true && isVerifiedCatalogGrade(item) && !rejectedForCurrentRequest(item);
 }
 
 function updateAiControls() {
@@ -4988,7 +4997,9 @@ function renderAiComparePanel() {
 
   if (!pair.every(canSendToAi)) {
     elements.aiCompareStatus.textContent = t("unavailable");
-    elements.aiCompareContent.replaceChildren(renderTextElement("p", t("aiPairBlocked"), "recommendation-empty"));
+    const reason = pair.every(item => isVerifiedCatalogGrade(item) && !rejectedForCurrentRequest(item))
+      ? "aiPairNotAuthorized" : "aiPairBlocked";
+    elements.aiCompareContent.replaceChildren(renderTextElement("p", t(reason), "recommendation-empty"));
     return;
   }
 
@@ -5310,6 +5321,11 @@ function renderAnalysisQualityBlocked(item) {
   if (rejectedForCurrentRequest(item)) {
     elements.analysisStatus.textContent = t("unavailable");
     elements.analysisContent.replaceChildren(renderTextElement("p", t("aiRejected"), "recommendation-empty"));
+    return;
+  }
+  if (isVerifiedCatalogGrade(item) && item.externalAiAllowed !== true) {
+    elements.analysisStatus.textContent = t("unavailable");
+    elements.analysisContent.replaceChildren(renderTextElement("p", t("aiNotAuthorized"), "recommendation-empty"));
     return;
   }
   const languageIsZh = state.language === "zh";

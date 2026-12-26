@@ -776,7 +776,7 @@ async function boundaryAndParityChecks(databasePath) {
     addMaterial(database, "Q-EXPLICIT", { tensile: 70 });
     addProperty(database, "Q-EXPLICIT", "tensile_strength", 70, { position: 1, conflict: "conflicting" });
     addMaterial(database, "LEGACY", { origin: "legacy", tensile: 70 });
-    addMaterial(database, "MULTI", { tensile: 70, visibility: "review" });
+    addMaterial(database, "MULTI", { tensile: 70, visibility: "public" });
     addProperty(database, "MULTI", "tensile_strength", 80, { position: 1, condition: "50 C", valueType: "minimum" });
     addProperty(database, "MULTI", "impact_strength", 12, { unit: "kJ/m2" });
     addProperty(database, "MULTI", "transparency", "transparent", { unit: "%" });
@@ -794,6 +794,7 @@ async function boundaryAndParityChecks(databasePath) {
     addMaterial(database, "Q-NONRANKING", { tensile: 70 });
     addProperty(database, "Q-NONRANKING", "melting_temperature", 10, { unit: "degC" });
     for (const [id, options] of [
+      ["X-PENDING", { visibility: "review" }], ["comm-retagged", {}], ["gen-retagged", {}],
       ["X-ADMIN", { visibility: "admin_only" }], ["X-GENERATED", { origin: "generated" }],
       ["X-OUT", { scope: "out_of_scope" }], ["X-NO-ID", { identity: false }], ["X-INACTIVE", { active: 0 }],
       ["X-ID-Q", { identityQuarantine: true }], ["X-PROP-Q", { propertyQuarantine: true }],

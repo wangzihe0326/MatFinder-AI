@@ -349,8 +349,13 @@ const browserContext = { window: {} };
 vm.createContext(browserContext);
 vm.runInContext(fs.readFileSync(process.argv[5], "utf8"), browserContext);
 (async () => {
-  const service = browserContext.window.MatFinderAI
-    .createRecommendationService({ materials: [reviewed] });
+  const { createRecommendationService } = browserContext.window.MatFinderAI;
+  assert.equal(reviewed.catalog_visibility, "review");
+  const held = await createRecommendationService({ materials: [reviewed] }).recommend("RoHS");
+  assert.equal(held.groups.verifiedMatches.length, 0);
+  const service = createRecommendationService({
+    materials: [{ ...reviewed, catalog_visibility: "public" }]
+  });
   const result = await service.recommend(
     "tensile strength at least 50 MPa; test condition: 23 degC; " +
     "ASTM D638; RoHS required"
@@ -586,6 +591,16 @@ with tempfile.TemporaryDirectory() as directory:
     write_fixture(file_path, {"templateVersion": "TEST-ONLY", "materials": records})
     result = execute_import(database, file_path, allow_test_fixtures=True)
     assert result["counts"]["add"] == 2
+    with sqlite3.connect(database) as isolated:
+        assert isolated.execute(
+            "SELECT COUNT(DISTINCT commercial_grade) FROM evidence_sources WHERE source_url=?",
+            (records[0]["identitySources"][0]["sourceUrl"],)
+        ).fetchone()[0] == 2
+        # Only the disposable two-grade fixture is public for the scoped UI test.
+        assert isolated.execute(
+            "UPDATE materials SET catalog_visibility='public' WHERE catalog_visibility='review'"
+        ).rowcount == 2
+    isolated.close()
     subprocess.run(["node", "-e", r"""
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
@@ -611,3 +626,7 @@ try {
 } finally { repository.close(); }
 """, str(database)], cwd=ROOT, check=True)
     print("Shared document, distinct grade identities and scoped certification PASS")
+
+from test_catalog_release import verify_release
+
+verify_release(fixture)

@@ -10,12 +10,10 @@ tracked source database. The checked-in `matfinder.db` remains an unprepared
 legacy-current v0 source. Without a prepared database override, startup exits 1
 with `SCHEMA_OFFLINE_PREPARATION`.
 
-Local prepared-copy startup is implemented; follow [README Local Setup](README.md#local-setup).
-Production image/build preparation remains pending Phase 3. Image-time Python
-preparation/adoption, a prepared production v1 database, post-preparation AD-08
-stats generation, publication of matching image artifacts, and an AD-09 Render
-rollout are not implemented. The platform sections below are configuration
-references for use after that work, not a ready AD-09 rollout procedure.
+Follow [README Local Setup](README.md#local-setup) for offline inspection.
+For a distributable catalog, see [reviewed snapshots](README.md#reviewed-catalog-snapshots)
+and [Docker](#docker). Material approval, external processing and deployment
+are separate decisions.
 
 ## Production Configuration
 
@@ -83,8 +81,8 @@ schema/data mutation complete -> final DB bytes -> AD-08 stats generation -> pub
 ```
 
 Changing `user_version` changes database bytes, so an older stats artifact cannot
-be reused after preparation. This is deployment correctness guidance; Phase-3
-image automation is still pending.
+be reused after preparation. The image build regenerates statistics from the
+final prepared bytes.
 
 The existing manual AD-08 finalization tool is described below. After all
 maintenance writers have finished, seal the database in DELETE journal
@@ -109,8 +107,8 @@ this binding is rejected; an in-process builder must use this bootstrap and reje
 source changes since load. Runtime compares the artifact against its loaded P,
 never labels cached P1 with later disk P2, and does not hash source on requests.
 Identity includes line endings. A Git commit ID is not a substitute. Source-checkout
-sidecars are ignored. AD-09 image preparation and stats regeneration from final
-prepared database bytes remain pending Phase 3.
+sidecars are ignored. The final image verifies its own database and policy
+digests against the regenerated statistics.
 
 Finalization first opens the existing database with `r+` without writing bytes, so
 container-filesystem writable copy-up completes before the SQLite open is anchored.
@@ -165,21 +163,30 @@ No online rebuilding or general cache-freshness mechanism is provided.
 - Runtime reads a prepared formal-v1 database directly with Node.js and remains read-only; Python is required for offline lifecycle preparation, not web requests.
 - Keep the tracked v0 source unchanged. Prepare a separate copy using the README workflow and select it through `MATFINDER_DB_PATH`.
 - Local generation uses `npm run migrate:materials -- "<new-generated-db>"`: the target must be explicit, new and absent. Canonical bootstrap creates formal v1 before material population; generation also refreshes the checkout's `data/database-summary.*` reports.
-- Production preparation and matching artifact publication remain gated on Phase 3. No runtime auto-migration or v0 fallback is provided.
+- Use only a newly prepared empty or reviewed snapshot for distribution.
 
 ## Docker
 
-The current Dockerfile copies the repository database and has no AD-09 offline
-preparation stage. Its unprepared tracked v0 database is incompatible with the
-formal-v1 runtime. Production image preparation, final matching stats/artifact
-publication and rollout are pending Phase 3; no new Docker procedure is provided
-here ahead of that implementation.
+The build context is restricted by `.dockerignore`. The preparation stage
+validates the SQLite input on a copy. For the pinned historical v0 archive
+it creates a clean, empty formal-v1 database. For populated snapshots it checks
+a single reviewed batch, exact approved IDs, linked identities, evidence and
+use grants. Mixed catalogs and pending rows fail the build. A valid empty
+catalog intentionally leaves `/api/ready` at 503.
+
+Keep the build context and intermediate caches private. Only the final
+runtime stage is intended for distribution. It excludes the historical
+JSON, audit files, test fixtures and preparation tools. A populated image
+requires staging the reviewed snapshot as `matfinder.db` in a separate build
+directory. Keep the checked-in source unchanged. Database and policy digests
+are verified again after the final copy. Publication and deployment require
+separate approval.
 
 ## Render
 
 Official references: [Render deploys](https://render.com/docs/deploys/), [Render health checks](https://render.com/docs/health-checks), [Render environment variables](https://render.com/docs/environment-variables).
 
-Backend configuration reference after Phase-3 preparation:
+Backend configuration for a separately authorized rollout.
 
 1. Push the repository to GitHub.
 2. In Render, create a new Web Service from the repository.
@@ -205,7 +212,7 @@ The AI API permits three quick actions per client, then refills one action every
 
 Official references: [Railway Express guide](https://docs.railway.com/guides/express), [Railway variables](https://docs.railway.com/develop/variables), [Railway variables reference](https://docs.railway.com/reference/variables).
 
-Backend configuration reference after Phase-3 preparation:
+Backend configuration for a separately authorized rollout.
 
 1. Push the repository to GitHub.
 2. Create a Railway project and deploy from the repo.
@@ -258,7 +265,7 @@ MATFINDER_DB_PATH="<prepared-v1-db>" npm start
 ```
 
 For PowerShell, use the README `$env:MATFINDER_DB_PATH` example. These checks
-verify local schema-compatible startup; they do not complete Phase 3 or a rollout.
+verify local schema-compatible startup. A rollout requires separate authorization.
 
 In another terminal:
 

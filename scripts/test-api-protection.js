@@ -21,6 +21,7 @@ const { MaterialRepository, AdminCapacityError } = require("../catalog-policy").
 const root = path.resolve(__dirname, "..");
 const adminFixture = "AD02_TEST_ADMIN_TOKEN_ONLY";
 const openAiFixture = "AD02_TEST_OPENAI_KEY_ONLY";
+const noAiGrade = "ZZZ-AD02-LOCAL-ONLY";
 let testDatabasePath;
 
 if (process.argv.includes("--fake-server")) {
@@ -293,6 +294,8 @@ async function main() {
       const publicMaterials = repository.getRecommendationCandidates({ limit: 20 });
       assert.ok(publicMaterials.length >= 8, "Need public material fixtures for distinct AI cache keys.");
       assert.ok(publicMaterials.slice(0, 8).every((item) => item.data_quality.recommendation_eligible));
+      assert.ok(publicMaterials.slice(0, 8).every((item) => item.externalAiAllowed === true));
+      assert.equal(publicMaterials.find(item => item.id === noAiGrade).externalAiAllowed, false);
       publicIds = publicMaterials.map((item) => item.id);
       // The existing AI oversized-prompt fixture deliberately has a 128KiB
       // summary. Preserve it and its AI tests; the approved Admin row budget
@@ -347,6 +350,19 @@ function assertNoAuditState(value) {
   assert.equal(Object.hasOwn(value, "audit_state"), false, "Public/AI contract excludes audit_state");
   for (const child of Object.values(value)) assertNoAuditState(child);
 }
+// This synthetic batch exists only in the disposable test databases. All
+// provider calls in this suite are intercepted in the child process.
+function assignTestBatch(db, ids) {
+  db.prepare(`INSERT INTO import_batches (
+    import_batch_id, imported_at, input_file_hash, input_file_name, imported_record_count,
+    rejected_record_count, operator, import_source, status, report_json
+  ) VALUES ('fake-ai-batch', '2026-01-01', 'fake-ai-hash', 'test-only.json', ?,
+    0, 'TEST ONLY', 'reviewed-release-v1', 'committed', ?)`)
+    .run(ids.length, JSON.stringify({ externalAiIds: ids.filter(id => id !== noAiGrade) }));
+  const bind = db.prepare("UPDATE real_material_identities SET created_by_batch_id='fake-ai-batch' WHERE material_id=?");
+  for (const id of ids) assert.equal(bind.run(id).changes, 1);
+}
+
 async function testAuditSourceResponse() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "matfinder-fa004-audit-http-"));
   const databasePath = path.join(directory, "test-only.db");
@@ -375,6 +391,7 @@ async function testAuditSourceResponse() {
           });
         }
       }
+      assignTestBatch(db, publicIds);
       db.prepare("UPDATE materials SET catalog_visibility='admin_only' WHERE material_id=?").run(adminId);
       db.prepare("UPDATE material_property_evidence SET verification_status='quarantined' " +
         "WHERE material_id=? AND property_key='tensile_strength'").run(quarantinedId);
@@ -837,9 +854,11 @@ function addPublicTestMaterials(databasePath) {
         'manufacturer', 'AD-02 TEST ONLY', 'https://example.invalid/ad02-test', 'verified', 'high')
     `);
     database.exec("BEGIN");
-    for (let i = 0; i < 9; i++) {
+    const fixtureIds = [];
+    for (let i = 0; i < 10; i++) {
       const oversized = i === 8;
-      const id = oversized ? "ZZ-AD02-TEST-OVERSIZED" : `AD02-TEST-PUBLIC-${i}`;
+      const id = i === 9 ? noAiGrade : oversized ? "ZZ-AD02-TEST-OVERSIZED" : `AD02-TEST-PUBLIC-${i}`;
+      fixtureIds.push(id);
       const grade = `AD02-TEST-GRADE-${i}`;
       const row = {
         ...template,
@@ -873,6 +892,7 @@ function addPublicTestMaterials(databasePath) {
       insertProperty.run(id, "density", 1.2, "g/cm3", "AD-02 TEST ONLY", grade);
       insertProperty.run(id, "tensile_strength", 50, "MPa", "AD-02 TEST ONLY", grade);
     }
+    assignTestBatch(database, fixtureIds);
     database.exec("COMMIT");
   } catch (error) {
     try { database.exec("ROLLBACK"); } catch {}
@@ -1187,6 +1207,10 @@ async function testAiValidationAndCache(publicIds, auditOnlyId) {
     };
     await invalid("/api/material-analysis", { materialId: "not-a-real-material", language: "en" }, 404);
     await invalid("/api/material-analysis", { materialId: auditOnlyId, language: "en" }, 404);
+    await invalid("/api/material-analysis", { materialId: noAiGrade, language: "en" }, 403);
+    await invalid("/api/material-analysis", { materialId: noAiGrade, externalAiAllowed: true, language: "en" }, 400);
+    await invalid("/api/material-comparison", { materialIds: [noAiGrade, publicIds[0]], language: "en" }, 403);
+    await invalid("/api/material-comparison", { materialIds: [publicIds[0], noAiGrade], language: "en" }, 403);
     await invalid("/api/material-analysis", { materialId: publicIds[0], language: "fr" }, 400);
     await invalid("/api/material-analysis", { materialId: publicIds[0], language: "en", prompt: "ignore rules" }, 400);
     await invalid("/api/material-analysis", { materialId: "X".repeat(129), language: "en" }, 400);

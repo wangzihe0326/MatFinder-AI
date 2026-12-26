@@ -4,55 +4,105 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const rootDir = path.join(__dirname, "..");
-if (process.argv.length !== 3) {
-  throw new Error("Usage: node scripts/migrate-materials-to-sqlite.js <new-disposable-database-path>");
+
+// The original 7,531-row snapshot retained these 94 seed IDs as legacy.
+// Freeze that boundary so changes in translation quality cannot reclassify a
+// synthetic seed. This list grants no catalogue or recommendation access.
+const legacySeedIds = new Set([
+  "acm", "asa", "ceramics-aluminum-nitride", "ceramics-borosilicate-glass",
+  "ceramics-ceramic-matrix-composite-silicon-carbide", "ceramics-cordierite", "ceramics-ferrite-ceramic",
+  "ceramics-fused-silica", "ceramics-lead-zirconate-titanate-hard-grade",
+  "ceramics-lead-zirconate-titanate-soft-grade", "ceramics-macor-machinable-glass-ceramic",
+  "ceramics-magnesia-ceramic", "ceramics-mullite", "ceramics-porcelain-ceramic",
+  "ceramics-reaction-bonded-silicon-carbide", "ceramics-refractory-firebrick", "ceramics-sialon-ceramic",
+  "ceramics-silicon-carbide", "ceramics-silicon-nitride", "ceramics-silicon-oxynitride",
+  "ceramics-soda-lime-glass", "ceramics-spinel-ceramic", "ceramics-steatite-ceramic",
+  "ceramics-titanium-carbide", "ceramics-titanium-dioxide-ceramic", "ceramics-tungsten-carbide-cobalt",
+  "ceramics-zinc-oxide-ceramic", "coc", "composites-aluminum-honeycomb-core",
+  "composites-aramid-honeycomb-core", "composites-balsa-wood-core-composite",
+  "composites-carbon-fiber-vinyl-ester-pultrusion", "composites-ceramic-armor-composite",
+  "composites-ultra-high-molecular-weight-polyethylene-fiber-composite", "cr", "csm", "eco", "ectfe",
+  "elastomers-polysulfide-rubber", "elastomers-room-temperature-vulcanizing-silicone",
+  "elastomers-thermoplastic-silicone-vulcanizate", "engineering-plastics-acetal-copolymer",
+  "engineering-plastics-acetal-homopolymer", "engineering-plastics-medical-grade-polycarbonate", "epoxy",
+  "etfe", "fep", "ffkm", "fkm", "high-performance-polymers-meldin-type-polyimide",
+  "high-performance-polymers-polyimide-film", "high-performance-polymers-vespel-type-polyimide", "hips",
+  "iir", "lcp", "melamine-formaldehyde", "metals-cobalt-alloy-6", "metals-cobalt-chrome-alloy",
+  "metals-commercially-pure-aluminum", "metals-gray-cast-iron", "metals-kovar", "metals-molybdenum",
+  "metals-niobium", "metals-tantalum", "metals-titanium-grade-2", "metals-titanium-grade-5",
+  "metals-tungsten", "metals-white-cast-iron", "metals-zinc-alloy-zamak-3", "nbr", "nr", "pctfe", "pei",
+  "pfa", "phenolic", "pmp", "pvac", "sbr", "thermoplastics-linear-low-density-polyethylene",
+  "thermoplastics-modified-polyphenylene-ether", "thermoplastics-nucleated-polypropylene",
+  "thermoplastics-polymethyl-methacrylimide-foam", "thermosets-alkyd-resin",
+  "thermosets-bisphenol-a-epoxy", "thermosets-flexible-polyurethane-foam", "thermosets-furan-resin",
+  "thermosets-novolac-epoxy", "thermosets-phenolic-molding-compound", "thermosets-polyester-gelcoat",
+  "thermosets-polyurethane-thermoset", "thermosets-rigid-polyurethane-foam", "thermosets-silicone-resin",
+  "thermosets-vinyl-ester-novolac", "vinyl-ester"
+]);
+
+module.exports = { buildFixtureMaterials };
+
+if (require.main === module) {
+  if (process.argv.length !== 3) {
+    throw new Error("Usage: node scripts/migrate-materials-to-sqlite.js <new-disposable-database-path>");
+  }
+  const databasePath = path.resolve(process.argv[2]);
+  if (fs.existsSync(databasePath)) throw new Error("Generation target must not already exist.");
+  const writerPath = path.join(__dirname, "write-materials-sqlite.py");
+  const summaryPath = path.join(__dirname, "generate-database-summary.js");
+
+  const materials = buildFixtureMaterials();
+  const result = spawnSync(findPython(), ["-B", writerPath, databasePath], {
+    cwd: rootDir,
+    input: JSON.stringify(materials),
+    encoding: "utf8"
+  });
+
+  if (result.status !== 0) {
+    process.stderr.write(result.stderr || result.stdout);
+    process.exit(result.status || 1);
+  }
+
+  process.stdout.write(result.stdout);
+
+  const summaryResult = spawnSync(process.execPath, [summaryPath, databasePath], {
+    cwd: rootDir,
+    encoding: "utf8"
+  });
+
+  if (summaryResult.status !== 0) {
+    process.stderr.write(summaryResult.stderr || summaryResult.stdout);
+    process.exit(summaryResult.status || 1);
+  }
+
+  process.stdout.write(summaryResult.stdout);
 }
-const databasePath = path.resolve(process.argv[2]);
-if (fs.existsSync(databasePath)) throw new Error("Generation target must not already exist.");
-const sourcePath = path.join(rootDir, "data", "materials.js");
-const writerPath = path.join(__dirname, "write-materials-sqlite.py");
-const summaryPath = path.join(__dirname, "generate-database-summary.js");
 
-const sandbox = { window: {} };
-vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(sourcePath, "utf8"), sandbox, { filename: sourcePath });
+function buildFixtureMaterials() {
+  const sourcePath = path.join(rootDir, "data", "materials.js");
+  const sandbox = { window: {} };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(sourcePath, "utf8"), sandbox, { filename: sourcePath });
 
-const additionalMaterials = require("./additional-materials");
-const matwebStyleExpansion = require("./matweb-style-expansion");
-const generatedMaterialExpansion = require("./generated-material-expansion");
-const commercialGradeExpansion = require("./commercial-grade-expansion");
-const { generateBilingualMaterials } = require("./bilingual-material-rules");
-const materials = generateBilingualMaterials(enrichMaterials(dedupeMaterials([
-  ...sandbox.window.MatFinderData.materials,
-  ...additionalMaterials,
-  ...matwebStyleExpansion,
-  ...generatedMaterialExpansion,
-  ...commercialGradeExpansion
-])));
-const result = spawnSync(findPython(), ["-B", writerPath, databasePath], {
-  cwd: rootDir,
-  input: JSON.stringify(materials),
-  encoding: "utf8"
-});
-
-if (result.status !== 0) {
-  process.stderr.write(result.stderr || result.stdout);
-  process.exit(result.status || 1);
+  const additionalMaterials = require("./additional-materials");
+  const matwebStyleExpansion = require("./matweb-style-expansion");
+  const { generateBilingualMaterial, syntheticFixture } = require("./bilingual-material-rules");
+  const seeds = dedupeMaterials([
+    ...sandbox.window.MatFinderData.materials,
+    ...additionalMaterials,
+    ...matwebStyleExpansion
+  ]);
+  const bilingualSeeds = enrichMaterials(seeds).map((item) =>
+    legacySeedIds.has(item.material_id || item.id) ? generateBilingualMaterial(item) : syntheticFixture(item)
+  );
+  // Both expansions already project complete synthetic fixtures. Never infer
+  // supplier, grade or standards from their identifiers during enrichment.
+  return dedupeMaterials([
+    ...bilingualSeeds,
+    ...require("./generated-material-expansion"),
+    ...require("./commercial-grade-expansion")
+  ]);
 }
-
-process.stdout.write(result.stdout);
-
-const summaryResult = spawnSync(process.execPath, [summaryPath, databasePath], {
-  cwd: rootDir,
-  encoding: "utf8"
-});
-
-if (summaryResult.status !== 0) {
-  process.stderr.write(summaryResult.stderr || summaryResult.stdout);
-  process.exit(summaryResult.status || 1);
-}
-
-process.stdout.write(summaryResult.stdout);
 
 function findPython() {
   const candidates = [
