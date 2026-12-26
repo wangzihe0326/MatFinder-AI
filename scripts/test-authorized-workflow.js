@@ -272,9 +272,9 @@ async function main() {
       const ids = rows.slice(0, 2).map(row => row.id);
       const expected = { error: "external_ai_not_authorized" };
       for (const materialId of ids) {
-        assert.deepEqual(await request(origin, "/api/material-analysis", 403, { materialId }), expected);
+        assert.deepEqual(await request(origin, "/api/material-analysis", 403, { materialId }), { ...expected, materialIds: [materialId] });
       }
-      assert.deepEqual(await request(origin, "/api/material-comparison", 403, { materialIds: ids }), expected);
+      assert.deepEqual(await request(origin, "/api/material-comparison", 403, { materialIds: ids }), { ...expected, materialIds: ids });
       summary.externalAi = { ids, analysis: 403, comparison: 403 };
     });
     await probe(runtime, database, "current statistics and hidden rows", null, async origin => {

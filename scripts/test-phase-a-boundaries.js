@@ -35,9 +35,11 @@ function runtime(env) {
     getMaterialById(id) {
       lookups.push(id);
       if (id === "FAIL") throw new Error("internal-only-fixture");
-      if (id === "NO-GRANT") return { id, name: id, data_quality: high };
-      if (id === "STRING-GRANT") return { id, name: id, data_quality: high, externalAiAllowed: "true" };
-      return qualities.has(id) ? { id, name: id, data_quality: qualities.get(id), externalAiAllowed: true } : null;
+      const base = { id, name: id, record_type: "commercial_grade", record_origin: "imported",
+        scope_status: "in_scope", catalog_visibility: "public" };
+      if (id === "NO-GRANT") return { ...base, data_quality: high };
+      if (id === "STRING-GRANT") return { ...base, data_quality: high, externalAiAllowed: "true" };
+      return qualities.has(id) ? { ...base, data_quality: qualities.get(id), externalAiAllowed: true } : null;
     }
   }
   const modules = {
@@ -60,8 +62,12 @@ function runtime(env) {
     "./public/polymer-families": { families: [] },
     "./openai-responses": {
       resolveAiModel: () => "fixture",
-      prepareAnalysis: (_model, item) => async () => { providerCalls.push(item.id); return {}; },
-      prepareComparison: (_model, pair) => async () => { providerCalls.push(pair.map(item => item.id).join("+")); return {}; }
+      prepareAnalysis: (_model, item) => Object.assign(async () => {
+        providerCalls.push(item.id); return {};
+      }, { cacheKey: item.id }),
+      prepareComparison: (_model, pair) => Object.assign(async () => {
+        providerCalls.push(pair.map(item => item.id).join("+")); return {};
+      }, { cacheKey: pair.map(item => item.id).join("+") })
     }
   };
   source.runInNewContext({
@@ -152,8 +158,13 @@ async function checkRoutes() {
     }
     for (const id of ["NO-GRANT", "STRING-GRANT"]) {
       assert.equal((await ai("analysis", { materialId: id })).status, 403, id);
-      assert.equal((await ai("comparison", { materialIds: ["HIGH", id] })).status, 403, id);
+      const denied = await ai("comparison", { materialIds: ["HIGH", id] });
+      assert.equal(denied.status, 403, id);
+      assert.deepEqual((await denied.json()).materialIds, [id]);
     }
+    const both = await ai("comparison", { materialIds: ["NO-GRANT", "LOW"] });
+    assert.equal(both.status, 422);
+    assert.deepEqual((await both.json()).materialIds, ["NO-GRANT", "LOW"]);
     assert.deepEqual(providerCalls, []);
     assert.equal((await ai("analysis", { materialId: "HIGH" })).status, 200);
     assert.equal((await ai("comparison", { materialIds: ["HIGH", "MEDIUM"] })).status, 200);

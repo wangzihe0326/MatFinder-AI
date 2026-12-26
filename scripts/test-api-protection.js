@@ -22,6 +22,11 @@ const root = path.resolve(__dirname, "..");
 const adminFixture = "AD02_TEST_ADMIN_TOKEN_ONLY";
 const openAiFixture = "AD02_TEST_OPENAI_KEY_ONLY";
 const noAiGrade = "ZZZ-AD02-LOCAL-ONLY";
+const oversizedSummary = "ZZ-AD02-TEST-OVERSIZED";
+const oversizedClaim = "ZZ-AD02-LARGE-CLAIM";
+const lowGrade = "ZZ-AD02-LOW";
+const incompleteGrade = "ZZ-AD02-INCOMPLETE";
+const mismatchedGrade = "ZZ-AD02-OTHER-CONDITIONS";
 let testDatabasePath;
 
 if (process.argv.includes("--fake-server")) {
@@ -39,21 +44,13 @@ if (process.argv.includes("--fake-server")) {
   });
 }
 
-function fixtureResult(kind) {
-  return kind === "analysis" ? {
-    overview: "Fixture analysis",
-    advantages: ["Supported by fixture"],
-    limitations: ["Fixture limitation"],
-    recommendedApplications: ["Fixture use"]
-  } : {
-    keyDifferences: ["Fixture difference"],
-    strengthsAndWeaknesses: ["Fixture strength"],
-    recommendedUseCases: ["Fixture use"],
-    selectionAdvice: "Fixture advice"
-  };
+// The fake model knows only the supplied group IDs. Reverse the order to
+// prove the returned values and provenance come from the selected local rows.
+function fixtureResult(prompt) {
+  return { groupIds: prompt.groups.slice(0, 2).map(group => group.groupId).reverse() };
 }
 
-function assertResponsesRequest(body, kind) {
+function assertResponsesRequest(body, kind, smoke = false) {
   assert.equal(body.model, "gpt-6-luna");
   assert.equal(body.store, false);
   assert.equal(body.reasoning.effort, "none");
@@ -69,21 +66,93 @@ function assertResponsesRequest(body, kind) {
   assert.equal(format.name, `material_${kind}`);
   assert.equal(format.strict, true);
   const schema = format.schema;
-  const expected = fixtureResult(kind);
   assert.equal(schema.type, "object");
   assert.equal(schema.additionalProperties, false);
-  assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(expected).sort());
-  assert.deepEqual([...schema.required].sort(), Object.keys(expected).sort());
-  for (const [field, value] of Object.entries(expected)) {
-    const property = schema.properties[field];
-    assert.equal(property.type, Array.isArray(value) ? "array" : "string");
-    if (Array.isArray(value)) assert.equal(property.items.type, "string");
+  assert.deepEqual(Object.keys(schema.properties), ["groupIds"]);
+  assert.deepEqual(schema.required, ["groupIds"]);
+  assert.equal(schema.properties.groupIds.type, "array");
+  assert.equal(schema.properties.groupIds.items.type, "string");
+  const prompt = JSON.parse(body.input);
+  assert.deepEqual(Object.keys(prompt).sort(), ["groups", "kind", "targetLanguage"]);
+  assert.equal(prompt.kind, kind);
+  assert.ok(["analysis", "comparison"].includes(kind));
+  assert.ok(["Simplified Chinese", "English"].includes(prompt.targetLanguage));
+  const ids = prompt.groups.map(group => group.groupId);
+  assert.ok(ids.length > 0);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(schema.properties.groupIds.items.enum, ids);
+  assert.doesNotMatch(JSON.stringify(body), /AD02-TEST-|AD-02 TEST ONLY|FA004-HTTP|example\.invalid|X{128}/);
+  if (smoke) {
+    assert.deepEqual(prompt.groups, [
+      { groupId: "G-000000000000000000000000", propertyKey: "connectivity", entries: [] }
+    ]);
+    return;
+  }
+  for (const group of prompt.groups) {
+    assert.deepEqual(Object.keys(group).sort(), ["entries", "groupId", "propertyKey"]);
+    assert.match(group.groupId, /^G-[0-9a-f]{24}$/);
+    assert.ok(["density", "tensile_strength"].includes(group.propertyKey));
+    assert.equal(group.entries.length, kind === "analysis" ? 1 : 2);
+    for (const entry of group.entries) {
+      assert.deepEqual(Object.keys(entry).sort(), ["testCondition", "testStandard", "unit", "value", "valueType"]);
+      assert.ok(Number.isFinite(entry.value));
+      assert.equal(entry.unit, group.propertyKey === "density" ? "g/cm3" : "MPa");
+      assert.equal(entry.valueType, "typical");
+      for (const field of ["testCondition", "testStandard"]) {
+        assert.ok(entry[field].trim());
+        assert.equal(entry[field], group.entries[0][field]);
+      }
+    }
   }
 }
 
-function fixtureResponse(kind, mode) {
-  const result = fixtureResult(kind);
-  if (mode === "invalid-list") result.keyDifferences = [42];
+function assertBoundResult(response, call, materialIds, language) {
+  const kind = materialIds.length === 1 ? "analysis" : "comparison";
+  const payload = JSON.parse(response.body);
+  assert.equal(call.kind, kind);
+  assert.deepEqual(kind === "analysis" ? [payload.materialId] : payload.materialIds, materialIds);
+  const result = payload[kind];
+  assert.deepEqual(Object.keys(result).sort(), ["groups", "kind", "language", "schemaVersion"]);
+  assert.equal(result.schemaVersion, 1);
+  assert.equal(result.kind, kind);
+  assert.equal(result.language, language);
+  assert.equal(call.prompt.targetLanguage, language === "zh" ? "Simplified Chinese" : "English");
+  assert.deepEqual(result.groups.map(group => group.groupId), fixtureResult(call.prompt).groupIds);
+  const repository = new MaterialRepository(testDatabasePath);
+  try {
+    const details = materialIds.map(id => repository.getMaterialById(id));
+    for (const group of result.groups) {
+      const offered = call.prompt.groups.find(candidate => candidate.groupId === group.groupId);
+      assert.equal(group.propertyKey, offered.propertyKey);
+      assert.deepEqual(group.entries.map(entry => entry.materialId), materialIds);
+      for (const [index, entry] of group.entries.entries()) {
+        const detail = details[index];
+        assert.match(entry.evidenceId, /^P-\d+$/);
+        const claim = detail.evidence.properties[group.propertyKey].find(c => c.evidenceId === entry.evidenceId);
+        assert.ok(claim, "Each selected claim belongs to that exact material and property");
+        assert.equal(claim.verificationStatus, "verified");
+        const { value, unit, testCondition, testStandard, valueType } = claim;
+        const { sourceType, sourceTitle, sourceUrl, sourceDate } = claim.source;
+        assert.deepEqual(offered.entries[index], { value, unit, testCondition, testStandard, valueType });
+        assert.deepEqual(entry, { materialId: detail.id, evidenceId: claim.evidenceId,
+          evidenceVersion: claim.evidenceVersion, value, unit, testCondition, testStandard, valueType,
+          source: { sourceType, sourceTitle, sourceUrl, sourceDate } });
+      }
+    }
+  } finally { repository.close(); }
+}
+
+function fixtureResponse(prompt, mode, priorId) {
+  const result = fixtureResult(prompt);
+  if (mode === "invalid-list") result.groupIds = [42];
+  if (mode === "empty") result.groupIds = [];
+  if (mode === "duplicate") result.groupIds = [result.groupIds[0], result.groupIds[0]];
+  if (mode === "unknown") result.groupIds.push("G-ffffffffffffffffffffffff");
+  if (mode === "replay") result.groupIds = [priorId];
+  if (mode === "free-text") result.overview = "Unsupported fixture internal detail";
+  if (mode === "unit") result.unit = "GPa";
+  if (mode === "condition") result.testCondition = "above 200 C";
+  if (mode === "no-source") result.groupIds = [{ groupId: result.groupIds[0], source: null }];
   const content = [{ type: "output_text", text: mode === "malformed" ? "{}" : JSON.stringify(result) }];
   if (mode === "refusal") content.push({ type: "refusal", refusal: "fixture internal detail" });
   // The HTTP response can contain reasoning before the message. A parseable
@@ -123,7 +192,7 @@ function runFakeServer() {
     return exists.apply(this, arguments);
   };
   let mode = "success";
-  let sequence = 0;
+  let sequence = 0, previousGroupId;
   const pending = new Map();
   process.on("message", (message) => {
     if (message.type === "mode") {
@@ -141,7 +210,7 @@ function runFakeServer() {
     const providerBody = JSON.parse(options.body);
     const prompt = JSON.parse(providerBody.input);
     assertNoAuditState(prompt);
-    const kind = prompt.materials ? "comparison" : "analysis";
+    const { kind } = prompt;
     assertResponsesRequest(providerBody, kind);
     const id = ++sequence;
     process.send({
@@ -150,7 +219,7 @@ function runFakeServer() {
       kind,
       model: providerBody.model,
       maxTokens: providerBody.max_output_tokens,
-      promptBytes: Buffer.byteLength(options.body)
+      prompt, promptBytes: Buffer.byteLength(options.body)
     });
     const selectedMode = mode;
     if (selectedMode === "provider-error") {
@@ -158,7 +227,9 @@ function runFakeServer() {
         status: 500
       }));
     }
-    if (selectedMode !== "hold") return Promise.resolve(fixtureResponse(kind, selectedMode));
+    const priorId = previousGroupId;
+    previousGroupId = prompt.groups[0].groupId;
+    if (selectedMode !== "hold") return Promise.resolve(fixtureResponse(prompt, selectedMode, priorId));
     return new Promise((resolve, reject) => {
       const onAbort = () => {
         pending.delete(id);
@@ -169,13 +240,34 @@ function runFakeServer() {
       pending.set(id, () => {
         pending.delete(id);
         options.signal.removeEventListener("abort", onAbort);
-        resolve(fixtureResponse(kind, "success"));
+        resolve(fixtureResponse(prompt, "success"));
       });
       if (options.signal.aborted) onAbort();
     });
   };
   // Failure/backpressure injection belongs exclusively to this fake transport.
   // No production test flag or API hook is installed.
+  // Emulate a changed runtime snapshot without writing a running SQLite file.
+  const detail = MaterialRepository.prototype.getMaterialById;
+  MaterialRepository.prototype.getMaterialById = function(id, options) {
+    const item = detail.apply(this, arguments);
+    if (!item || options?.audit) return item;
+    if (mode === "revoked") item.externalAiAllowed = false;
+    if (["new-version", "stale-projection", "lost-source"].includes(mode)) {
+      for (const claim of Object.values(item.evidence.properties).flat()) {
+        if (mode === "lost-source") claim.source.sourceUrl = null;
+        else claim.evidenceVersion++;
+      }
+      if (mode === "new-version") {
+        for (const projection of Object.values(item.propertyProjections)) {
+          for (const entry of projection.entries) {
+            for (const ref of entry.supportingClaimRefs) ref.evidenceVersion++;
+          }
+        }
+      }
+    }
+    return item;
+  };
   const list = MaterialRepository.prototype.listMaterials;
   MaterialRepository.prototype.listMaterials = function(options) {
     if (options?.audit && mode === "admin-sql-error") {
@@ -257,15 +349,11 @@ async function testOfflineSmoke() {
       assert.equal(url, "https://api.openai.com/v1/responses");
       assert.equal(options.headers.Authorization, `Bearer ${openAiFixture}`);
       const body = JSON.parse(options.body);
-      assertResponsesRequest(body, "analysis");
-      assert.equal(JSON.parse(body.input).material.id, "synthetic-smoke");
-      return calls === 1 ? fixtureResponse("analysis", "split-text") : quotaFailure;
+      assertResponsesRequest(body, "analysis", true);
+      return calls === 1 ? fixtureResponse(JSON.parse(body.input), "split-text") : quotaFailure;
     };
     const { smokeOpenAI } = require("./smoke-openai-analysis");
-    assert.deepEqual(await smokeOpenAI(), {
-      ok: true, keys: Object.keys(fixtureResult("analysis")),
-      overviewLength: "Fixture analysis".length, advantages: 1
-    });
+    assert.deepEqual(await smokeOpenAI(), { ok: true, selectedGroups: 1 });
     await assert.rejects(smokeOpenAI(), /OpenAI request failed/);
     assert.equal(quotaFailure.bodyUsed, true, "Release failed HTTP response bodies.");
     process.env.OPENAI_MODEL = "unknown";
@@ -297,9 +385,8 @@ async function main() {
       assert.ok(publicMaterials.slice(0, 8).every((item) => item.externalAiAllowed === true));
       assert.equal(publicMaterials.find(item => item.id === noAiGrade).externalAiAllowed, false);
       publicIds = publicMaterials.map((item) => item.id);
-      // The existing AI oversized-prompt fixture deliberately has a 128KiB
-      // summary. Preserve it and its AI tests; the approved Admin row budget
-      // must reject a page containing it before decoding the base material.
+      // A 128 KiB local summary must still hit the Admin row budget, but is
+      // outside the provider projection. The separate claim tests prompt size.
       assert.throws(() => repository.listMaterials({ audit: true, limit: 200 }),
         error => error instanceof AdminCapacityError && error.budget === "rowRawBytes");
       const auditId = repository.database.prepare("SELECT material_id FROM materials " +
@@ -312,16 +399,21 @@ async function main() {
         "The audit fixture must remain outside the public boundary");
     } finally { repository.close(); }
 
-    await testAdminCapacityResponse();
+    const focused = process.argv.includes("--evidence-only");
+    if (!focused) {
+      await testAdminCapacityResponse();
+      await testFrontendStartupContract();
+      testBucketsAndRegistry();
+      testProxyIdentity();
+      await testCoordinator();
+      await testPublicAndAuditRoutes(publicIds, auditOnly.id);
+      await testFailClosedAudit();
+    }
     await testAuditSourceResponse();
-    await testFrontendStartupContract();
-    testBucketsAndRegistry();
-    testProxyIdentity();
-    await testCoordinator();
-    await testPublicAndAuditRoutes(publicIds, auditOnly.id);
-    await testFailClosedAudit();
     await testAiValidationAndCache(publicIds, auditOnly.id);
+    await testBoundAiEvidence(publicIds);
     await testResponsesCompatibility(publicIds);
+    if (focused) return;
     await testAiClientLimit(publicIds);
     await testAiGlobalLimit(publicIds);
     await testComparisonOrder(publicIds);
@@ -497,6 +589,8 @@ async function testAuditSourceResponse() {
       const comparison = await sendAi(server, "/api/material-comparison",
         { materialIds: publicIds, language: "en" }, 2);
       assert.equal(comparison.status, 200); assertNoAuditState(JSON.parse(comparison.body));
+      assertBoundResult(analysis, server.calls()[0], publicIds.slice(0, 1), "en");
+      assertBoundResult(comparison, server.calls()[1], publicIds, "en");
       assert.deepEqual(Object.keys(JSON.parse(comparison.body)).sort(), ["comparison", "materialIds", "materialNames"]);
       assert.equal((await sendAi(server, "/api/material-analysis", {
         materialId: publicIds[0], language: "en", audit_state: { hold: "none" }
@@ -855,9 +949,9 @@ function addPublicTestMaterials(databasePath) {
     `);
     database.exec("BEGIN");
     const fixtureIds = [];
-    for (let i = 0; i < 10; i++) {
-      const oversized = i === 8;
-      const id = i === 9 ? noAiGrade : oversized ? "ZZ-AD02-TEST-OVERSIZED" : `AD02-TEST-PUBLIC-${i}`;
+    const special = [oversizedSummary, noAiGrade, oversizedClaim, lowGrade, incompleteGrade, mismatchedGrade];
+    for (let i = 0; i < 8 + special.length; i++) {
+      const id = i < 8 ? `AD02-TEST-PUBLIC-${i}` : special[i - 8];
       fixtureIds.push(id);
       const grade = `AD02-TEST-GRADE-${i}`;
       const row = {
@@ -884,7 +978,7 @@ function addPublicTestMaterials(databasePath) {
         continuous_use_temperature: null,
         melting_temperature: null,
         glass_transition_temperature: null,
-        summary: oversized ? "X".repeat(MAX_PROMPT_BYTES) : "AD-02 TEST ONLY fixture."
+        summary: id === oversizedSummary ? "X".repeat(MAX_PROMPT_BYTES) : "AD-02 TEST ONLY fixture."
       };
       insertMaterial.run(...columns.map((column) => row[column]));
       insertIdentity.run(id, "AD-02 TEST ONLY", grade, "PC", "ad-02 test only", grade.toLowerCase(), "pc", "2026-01-01");
@@ -892,6 +986,11 @@ function addPublicTestMaterials(databasePath) {
       insertProperty.run(id, "density", 1.2, "g/cm3", "AD-02 TEST ONLY", grade);
       insertProperty.run(id, "tensile_strength", 50, "MPa", "AD-02 TEST ONLY", grade);
     }
+    const setCondition = database.prepare("UPDATE material_property_evidence SET test_condition=? WHERE material_id=?");
+    setCondition.run("C".repeat(MAX_PROMPT_BYTES), oversizedClaim);
+    setCondition.run(null, incompleteGrade);
+    setCondition.run("AD-02 TEST AT 37 C", mismatchedGrade);
+    database.prepare("UPDATE material_property_evidence SET source_url=NULL WHERE material_id=?").run(lowGrade);
     assignTestBatch(database, fixtureIds);
     database.exec("COMMIT");
   } catch (error) {
@@ -1184,15 +1283,16 @@ async function testAiValidationAndCache(publicIds, auditOnlyId) {
     const analysis = { materialId: publicIds[0], language: "en" };
     const first = await sendAi(server, "/api/material-analysis", analysis, 1);
     assert.equal(first.status, 200);
-    assert.deepEqual(JSON.parse(first.body).analysis, fixtureResult("analysis"));
+    assertBoundResult(first, server.calls()[0], [analysis.materialId], "en");
     const second = await sendAi(server, "/api/material-analysis", analysis, 1);
     assert.equal(second.status, 200);
+    assert.deepEqual(JSON.parse(second.body), JSON.parse(first.body));
     assert.equal(server.calls().length, 1, "Server cache avoids the duplicate provider call.");
     const comparison = await sendAi(server, "/api/material-comparison", {
       materialIds: [publicIds[0], publicIds[1]], language: "zh"
     }, 2);
     assert.equal(comparison.status, 200);
-    assert.deepEqual(JSON.parse(comparison.body).comparison, fixtureResult("comparison"));
+    assertBoundResult(comparison, server.calls()[1], publicIds.slice(0, 2), "zh");
     assert.equal(server.calls().length, 2);
     assert.equal(server.calls()[0].maxTokens, 700);
     assert.equal(server.calls()[1].maxTokens, 900);
@@ -1223,7 +1323,7 @@ async function testAiValidationAndCache(publicIds, auditOnlyId) {
       materialIds: [publicIds[0], auditOnlyId], language: "en"
     }, 400);
     await invalid("/api/material-analysis", {
-      materialId: "ZZ-AD02-TEST-OVERSIZED", language: "en"
+      materialId: oversizedClaim, language: "en"
     }, 422);
 
     const unsupported = await send(server, "/api/material-analysis", {
@@ -1276,6 +1376,96 @@ async function testAiValidationAndCache(publicIds, auditOnlyId) {
   });
 }
 
+// F15/F16. Full HTTP + repository + coordinator; only provider I/O is faked.
+async function testBoundAiEvidence(publicIds) {
+  const [a, b] = publicIds;
+  const single = (server, id, ip) => sendAi(server, "/api/material-analysis", { materialId: id, language: "en" }, ip);
+  const pair = (server, ids, ip) => sendAi(server, "/api/material-comparison", { materialIds: ids, language: "en" }, ip);
+  await withServer({}, async server => {
+    const local = await send(server, "/api/materials/" + lowGrade);
+    assert.equal(local.status, 200);
+    assert.equal(JSON.parse(local.body).data_quality.level, "low");
+    assert.equal(JSON.parse(local.body).data_quality.reference_only, true);
+    const incomplete = await send(server, "/api/materials/" + incompleteGrade);
+    assert.equal(JSON.parse(incomplete.body).data_quality.recommendation_eligible, true);
+    assert.equal((await single(server, lowGrade, 140)).status, 422);
+    assert.equal((await single(server, incompleteGrade, 141)).status, 422);
+    assert.equal((await pair(server, [a, mismatchedGrade], 142)).status, 422);
+    let ip = 143;
+    for (const [ids, blocked, status] of [
+      [[a, noAiGrade], [noAiGrade], 403],
+      [[lowGrade, a], [lowGrade], 422],
+      [[noAiGrade, lowGrade], [noAiGrade, lowGrade], 422]
+    ]) {
+      const rejected = await pair(server, ids, ip++);
+      assert.equal(rejected.status, status);
+      assert.deepEqual(JSON.parse(rejected.body).materialIds, blocked);
+    }
+    assert.equal(server.calls().length, 0, "An entire mixed request is denied before provider admission");
+    const largeSummary = await single(server, oversizedSummary, ip++);
+    assert.equal(largeSummary.status, 200);
+    assertBoundResult(largeSummary, server.calls()[0], [oversizedSummary], "en");
+    assert.ok(server.calls()[0].promptBytes < MAX_PROMPT_BYTES);
+  });
+  // Six calls per process is the existing provider budget. Keep all negative
+  // cases below that limit and use the last call to check uncached recovery.
+  for (const modes of [
+    ["unknown", "duplicate", "empty", "free-text"],
+    ["unit", "condition", "no-source"]
+  ]) {
+    await withServer({}, async server => {
+      let ip = 150;
+      for (const mode of modes) {
+        await server.setMode(mode);
+        const rejected = await pair(server, [a, b], ip++);
+        assert.equal(rejected.status, 502, mode);
+        assert.doesNotMatch(rejected.body, /fixture internal detail|groupIds|G-[0-9a-f]{24}|above 200 C|GPa/);
+      }
+      await server.setMode("success");
+      const accepted = await pair(server, [a, b], ip++);
+      assert.equal(accepted.status, 200);
+      assertBoundResult(accepted, server.calls().at(-1), [a, b], "en");
+      assert.equal((await pair(server, [a, b], ip++)).body, accepted.body);
+      assert.equal(server.calls().length, modes.length + 1, "Only verified evidence is cached");
+    });
+  }
+  await withServer({}, async server => {
+    // Both grades have identical property values. IDs must still bind the grade,
+    // the requested operation and the exact order of a comparison.
+    const initial = await single(server, a, 160);
+    assert.equal(initial.status, 200);
+    await server.setMode("replay");
+    assert.equal((await single(server, b, 161)).status, 502);
+    assert.equal((await pair(server, [a, b], 162)).status, 502);
+    assert.equal((await pair(server, [b, a], 163)).status, 502);
+    await server.setMode("success");
+    const recovered = await pair(server, [b, a], 164);
+    assert.equal(recovered.status, 200);
+    assertBoundResult(recovered, server.calls().at(-1), [b, a], "en");
+    assert.equal(server.calls().length, 5);
+  });
+  await withServer({}, async server => {
+    const first = await single(server, a, 170);
+    assert.equal(first.status, 200);
+    await server.setMode("revoked");
+    assert.equal((await single(server, a, 171)).status, 403);
+    await server.setMode("lost-source");
+    assert.equal((await single(server, a, 172)).status, 422);
+    await server.setMode("stale-projection");
+    assert.equal((await single(server, a, 174)).status, 422);
+    assert.equal(server.calls().length, 1, "Revoked, stale or missing evidence cannot be served from cache or sent");
+    await server.setMode("new-version");
+    const next = await single(server, a, 173);
+    assert.equal(next.status, 200);
+    assert.equal(server.calls().length, 2, "Changed evidence version invalidates the result cache");
+    const before = JSON.parse(first.body).analysis.groups[0];
+    const after = JSON.parse(next.body).analysis.groups[0];
+    assert.notEqual(after.groupId, before.groupId);
+    assert.equal(after.entries[0].evidenceVersion, before.entries[0].evidenceVersion + 1);
+  });
+  console.log("F15/F16 HTTP PASS: ID binding, source/condition/permission gates, minimum data, no invalid cache.");
+}
+
 async function testResponsesCompatibility(publicIds) {
   const analysis = { materialId: publicIds[0], language: "en" };
   const comparison = { materialIds: publicIds.slice(0, 2), language: "zh" };
@@ -1300,7 +1490,7 @@ async function testResponsesCompatibility(publicIds) {
     await server.setMode("success");
     const recovered = await sendAi(server, "/api/material-comparison", comparison, 49);
     assert.equal(recovered.status, 200);
-    assert.deepEqual(JSON.parse(recovered.body).comparison, fixtureResult("comparison"));
+    assertBoundResult(recovered, server.calls().at(-1), comparison.materialIds, comparison.language);
     assert.equal(server.calls().length, failures.length + 1, "Failed responses must not populate the cache.");
   });
 

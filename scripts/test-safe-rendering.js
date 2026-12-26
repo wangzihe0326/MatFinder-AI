@@ -105,7 +105,7 @@ function prepareRuntime(runtime) {
   return database;
 }
 
-async function startServer(runtime, database) {
+async function startServer(runtime, database, fakeProvider = null) {
   const preload = path.join(runtime, "loopback-only.cjs");
   fs.writeFileSync(preload, `const net = require('node:net');
 const listen = net.Server.prototype.listen;
@@ -121,7 +121,13 @@ require('node:https').request = deny;
 global.fetch = deny;
 `);
   const env = { ...runtimeEnvironment(), PORT: "0", MATFINDER_DB_PATH: database };
-  const server = spawn(process.execPath, ["--require", preload, "server.js"], {
+  const args = ["--require", preload];
+  if (fakeProvider !== null) {
+    assert.ok(path.isAbsolute(fakeProvider) && path.extname(fakeProvider) === ".cjs");
+    env.OPENAI_API_KEY = "offline-test-only";
+    args.push("--require", fakeProvider);
+  }
+  const server = spawn(process.execPath, [...args, "server.js"], {
     cwd: runtime, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   let logs = "";
   server.stdout.on("data", (chunk) => { logs += chunk; });
@@ -156,14 +162,36 @@ async function contains(page, selector, text) {
 async function exactText(page, selector, text) {
   await page.waitForFunction(({ selector, text }) => document.querySelector(selector)?.textContent === text, { selector, text });
 }
-const analysisPayload = { overview: hostile, advantages: [hostile], limitations: [hostile], recommendedApplications: [hostile] };
-const comparisonPayload = { selectionAdvice: hostile, keyDifferences: [hostile], strengthsAndWeaknesses: [hostile], recommendedUseCases: [hostile] };
+function aiPayload(items, language) {
+  const kind = items.length === 1 ? "analysis" : "comparison";
+  const groups = ["density", "tensile_strength", "hdt"].map(propertyKey => {
+    const entries = items.map(item => {
+      const { evidenceId, evidenceVersion, value, unit, valueType, testStandard, testCondition, source } =
+        item.evidence.properties[propertyKey][0];
+      const { sourceType, sourceTitle, sourceUrl, sourceDate } = source;
+      return { materialId: item.id, evidenceId, evidenceVersion, value, unit, valueType, testStandard, testCondition,
+        source: { sourceType, sourceTitle, sourceUrl, sourceDate } };
+    });
+    const groupId = "G-" + require("node:crypto").createHash("sha256")
+      .update(JSON.stringify([kind, language, propertyKey, entries])).digest("hex").slice(0, 24);
+    return { groupId, propertyKey, entries };
+  });
+  return { schemaVersion: 1, kind, language, groups };
+}
+
+async function browserAiEvidence(page, selector, count) {
+  const links = page.locator(selector + " .ai-evidence-entries a");
+  await exactText(page, selector + " .ai-evidence-entries a", hostile);
+  assert.equal(await links.count(), count);
+  for (const value of await links.allTextContents()) assert.equal(value, hostile);
+  assert.equal(await page.locator(selector + " .analysis-block > small").count(), 3);
+}
 
 async function browserChecks(browser, origin) {
   const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 720 } });
   context.setDefaultTimeout(10000);
   const errors = [], unexpected = [], details = [], externalClicks = [];
-  let mocked = null, analysisMode = "success", comparisonMode = "success";
+  let initialDetail, mocked = null, analysisMode = "success", comparisonMode = "success";
   let analysisCalls = 0, comparisonCalls = 0;
   const pending = [];
   const heldRequests = new EventEmitter();
@@ -188,8 +216,10 @@ async function browserChecks(browser, origin) {
       const comparison = url.pathname.endsWith("comparison");
       if (comparison) comparisonCalls++; else analysisCalls++;
       const mode = comparison ? comparisonMode : analysisMode;
-      const fulfill = () => json(comparison ? { materialIds: body.materialIds, comparison: comparisonPayload }
-        : { materialId: body.materialId, analysis: analysisPayload });
+      const ids = comparison ? body.materialIds : [body.materialId];
+      const selection = aiPayload(ids.map(id => mocked ? mocked.items.find(item => item.id === id) : initialDetail), body.language);
+      const fulfill = () => json(comparison ? { materialIds: ids, comparison: selection }
+        : { materialId: body.materialId, analysis: selection });
       if (mode === "hold") { pending.push(fulfill); heldRequests.emit("request"); return; }
       return mode === "error" ? json({ error: hostile }, 503) : fulfill();
     }
@@ -204,7 +234,9 @@ async function browserChecks(browser, origin) {
       details.push(id);
       const item = mocked.items.find((entry) => entry.id === id);
       assert.ok(item, `Unexpected fixture detail ID: ${id}`);
-      return json(item);
+      // Keep hostile metadata in the audit view, and grant only explicitly public detail fixtures.
+      return json({ ...item, record_type: "commercial_grade", record_origin: "imported",
+        scope_status: "in_scope", catalog_visibility: "public" });
     }
     if (mocked && url.pathname === "/api/recommendation-candidates") return json({ items: mocked.items,
       total: mocked.items.length, eligibleTotal: mocked.items.length, referenceTotal: 0, complete: true, bounded: false });
@@ -225,8 +257,9 @@ async function browserChecks(browser, origin) {
     await importedCard.locator(".detail-button").click();
     await contains(page, "#detailContent h2", marker);
     assert.equal(analysisCalls, 0, "Opening an imported detail must never trigger a provider call");
+    initialDetail = await page.evaluate(() => state.activeMaterial);
     await page.locator("#detailDialog #runAiAnalysisButton").click();
-    await exactText(page, "#analysisContent .analysis-block p", hostile);
+    await exactText(page, "#analysisContent .ai-evidence-entries a", "TEST ONLY - NOT A REAL DATASHEET");
     assert.equal(analysisCalls, 1);
     await page.keyboard.press("Escape");
     await page.locator("#analysisSlot #analysisPanel").waitFor({ state: "attached" });
@@ -245,6 +278,9 @@ async function browserChecks(browser, origin) {
       summary: hostile, description_en: hostile, description_zh: hostile,
       tags: [hostile], uses: [hostile], applications_en: [hostile], applications_zh: [hostile],
       record_type: hostile, record_origin: hostile, scope_status: hostile, material_family: hostile }));
+    for (const claims of Object.values(detail.evidence.properties)) {
+      for (const claim of claims) claim.source.sourceTitle = hostile;
+    }
     mocked = { catalog, items };
     analysisMode = "hold";
     await page.goto(`${origin}/materials`);
@@ -268,16 +304,13 @@ async function browserChecks(browser, origin) {
     await page.waitForFunction(() => document.querySelector("#analysisStatus").textContent.length > 0);
     assert.equal(await page.locator("#runAiAnalysisButton").isDisabled(), true);
     await releaseHeldRequest();
-    await exactText(page, "#analysisContent .analysis-block p", hostile);
-    assert.equal(await page.locator("#analysisContent .analysis-block p").first().textContent(), hostile);
-    assert.equal(await page.locator("#analysisContent li").count(), 3);
-    for (const value of await page.locator("#analysisContent li").allTextContents()) assert.equal(value, hostile);
-    await contains(page, "#analysisContent .analysis-grid .analysis-block:last-child", items[0].name_en);
+    await browserAiEvidence(page, "#analysisContent", 3);
+    await contains(page, "#analysisContent .ai-evidence-entries", items[0].name_en);
     await noExecution(page, "analysis success and source");
     const cachedCalls = analysisCalls;
     await page.keyboard.press("Escape");
     await page.locator(".detail-button").first().click();
-    await exactText(page, "#analysisContent .analysis-block p", hostile);
+    await browserAiEvidence(page, "#analysisContent", 3);
     assert.equal(analysisCalls, cachedCalls, "Analysis cache replay must avoid a provider request");
     await page.keyboard.press("Escape");
     analysisMode = "success";
@@ -338,32 +371,36 @@ async function browserChecks(browser, origin) {
     await page.waitForFunction(() => aiComparisonInteraction.pending !== null);
     await noExecution(page, "comparison loading");
     await releaseHeldRequest();
-    await exactText(page, "#aiCompareContent .analysis-block p", hostile);
-    assert.equal(await page.locator("#aiCompareContent li").count(), 3);
-    for (const value of await page.locator("#aiCompareContent li").allTextContents()) assert.equal(value, hostile);
-    await contains(page, "#aiCompareContent .analysis-grid .analysis-block:last-child", items[0].name_en);
+    await browserAiEvidence(page, "#aiCompareContent", 6);
+    await contains(page, "#aiCompareContent .ai-evidence-entries", items[0].name_en);
     await noExecution(page, "comparison success and source");
     const compareCached = comparisonCalls;
     await page.locator("#runAiCompareButton").click();
-    await exactText(page, "#aiCompareContent .analysis-block p", hostile);
+    await browserAiEvidence(page, "#aiCompareContent", 6);
     assert.equal(comparisonCalls, compareCached, "Comparison cache replay");
     analysisMode = "error"; comparisonMode = "error";
     await page.locator("#languageSelect").selectOption("zh");
     await page.locator("#runAiCompareButton").click();
-    await exactText(page, "#aiCompareContent .analysis-block p", `${hostile}.`);
+    await contains(page, "#aiCompareContent .ai-evidence-note", "本地原始证据");
+    assert.ok(!(await page.locator("#aiCompareContent .ai-evidence-note").textContent()).includes(hostile));
+    await page.locator("#aiCompareContent .ai-local-evidence summary").first().click();
+    await contains(page, "#aiCompareContent .ai-local-evidence .property-evidence-row a", hostile);
     await noExecution(page, "AI comparison error");
     comparisonMode = "success";
     await page.locator("#runAiCompareButton").click();
-    await exactText(page, "#aiCompareContent .analysis-block p", hostile);
+    await browserAiEvidence(page, "#aiCompareContent", 6);
     await page.locator("#compareSelection [data-detail-id]").first().click();
     await page.locator("#detailDialog #runAiAnalysisButton").click();
-    await exactText(page, "#analysisContent .analysis-block p", `${hostile}.`);
+    await contains(page, "#analysisContent .ai-evidence-note", "本地原始证据");
+    assert.ok(!(await page.locator("#analysisContent .ai-evidence-note").textContent()).includes(hostile));
+    await page.locator("#analysisContent .ai-local-evidence summary").first().click();
+    await contains(page, "#analysisContent .ai-local-evidence .property-evidence-row a", hostile);
     await noExecution(page, "AI analysis error");
     await page.keyboard.press("Escape");
     analysisMode = "success";
     await page.locator("#compareSelection [data-detail-id]").first().click();
     await page.locator("#detailDialog #runAiAnalysisButton").click();
-    await exactText(page, "#analysisContent .analysis-block p", hostile);
+    await browserAiEvidence(page, "#analysisContent", 3);
     await page.keyboard.press("Escape");
     await page.locator('a[data-route-link="materials"]').click();
     await page.locator("#materialsPagination select").selectOption("2");

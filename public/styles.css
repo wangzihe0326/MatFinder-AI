@@ -4686,3 +4686,28 @@ td {
   color: white;
 }
 #reportFrame { width: 100%; height: 63vh; margin-top: 16px; border: 1px solid #b7c8ce; }
+
+.analysis-content, .analysis-content > *, .ai-evidence-entries > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ai-evidence-note { margin: 0; font-size: .9rem; line-height: 1.6; }
+.ai-evidence-entries {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.ai-evidence-entries > div {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 12px;
+  background: #f2f8f8;
+  border-radius: 8px;
+  color: #143f47;
+}
+.ai-evidence-entries strong { font-size: 1.16rem; }
+.ai-evidence-entries a { color: #065f66; text-underline-offset: 3px; }
+.ai-evidence-entries a, .analysis-content small { font-size: .83rem; line-height: 1.55; }
+.ai-local-evidence > summary { cursor: pointer; font-weight: 650; }

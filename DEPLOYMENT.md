@@ -1,6 +1,6 @@
 # MatFinder AI Deployment Guide
 
-MatFinder AI can run as a single Node.js web service that serves the frontend, API routes, and the local SQLite material database. The local SQLite database remains the source of truth; OpenAI is used only for optional explanations and comparisons.
+MatFinder AI can run as a single Node.js web service that serves the frontend, API routes, and the local SQLite material database. The local SQLite database remains the source of truth; OpenAI may select IDs from approved evidence groups after an explicit request.
 
 ## AD-09 Deployment Status
 
@@ -24,7 +24,7 @@ Copy `.env.example` or `config/production.env.example` into your deployment plat
 | `NODE_ENV` | Recommended | `development` | Set to `production` in deployed environments. |
 | `PORT` | Platform-provided | `3000` | HTTP port. Render and Railway inject this automatically for web services. |
 | `MATFINDER_DB_PATH` | Prepared DB required | `matfinder.db` | Absolute path to a prepared formal-v1 SQLite database. The default tracked v0 source intentionally fails startup. |
-| `OPENAI_API_KEY` | Optional | none | Enables GPT material analysis and AI comparison. Local database features still work without it. |
+| `OPENAI_API_KEY` | Optional | none | Enables optional AI selection for independently authorized grades. Local database features still work without it. |
 | `OPENAI_MODEL` | Optional | `gpt-6-luna` | Model used for AI analysis and comparison. |
 | `MATFINDER_ADMIN_TOKEN` | Audit access | none | Backend-only bearer credential for the `/audit` page and audit APIs. If absent, audit APIs remain closed. |
 | `MATFINDER_TRUST_PROXY` | Render only | empty | Set to exactly `render` on Render to derive client identity from a validated `X-Forwarded-For` chain. |
@@ -199,7 +199,7 @@ Backend configuration for a separately authorized rollout.
    - `MATFINDER_TRUST_PROXY=render`
    - `MATFINDER_ADMIN_TOKEN=<long random backend-only token>` if audit access is needed
    - `MATFINDER_ALLOWED_ORIGINS=https://your-vercel-app.vercel.app` if using a separate Vercel frontend
-   - `OPENAI_API_KEY=<your key>` if AI explanations should be enabled
+   - `OPENAI_API_KEY=<your key>` if authorized AI evidence selection is enabled
 6. Deploy and verify `/api/health`.
 
 Render will route traffic to the new instance after the health check passes.
@@ -222,7 +222,7 @@ Backend configuration for a separately authorized rollout.
    - `MATFINDER_DB_PATH=<absolute-prepared-v1-db>`
    - `OPENAI_MODEL=gpt-6-luna`
    - `MATFINDER_ALLOWED_ORIGINS=https://your-vercel-app.vercel.app` if using a separate Vercel frontend
-   - `OPENAI_API_KEY=<your key>` if AI explanations should be enabled
+   - `OPENAI_API_KEY=<your key>` if authorized AI evidence selection is enabled
 5. Generate or attach a public domain.
 6. Open `/api/health` on the Railway domain.
 
@@ -255,6 +255,21 @@ https://your-backend-domain/api/material-comparison
 
 If `MATFINDER_API_BASE_URL` is empty, the frontend uses same-origin `/api/...`, which is correct for the single-service Render/Railway/Docker deployment.
 
+## External AI release checks
+
+Leave `OPENAI_API_KEY` unset to keep external processing off. A key alone
+cannot authorize a grade. Verify the separate per-grade permissions before
+enabling a provider. The frontend and backend must share the version 1
+[evidence group contract](README.md#ai-behavior). An older narrative response
+is rejected. Release both components together and use a matching catalog and
+statistics snapshot. The local table and rule-based reports remain available
+when the provider is off or unavailable.
+
+Use `npm run test:ai-evidence` with Playwright Chromium or a local Chrome
+selected by `PLAYWRIGHT_CHANNEL=chrome`. This suite simulates Responses,
+including incorrect IDs and unsupported text. No paid request is required.
+A live provider check requires separate authorization and approved data.
+
 ## Smoke Tests
 
 For local checks, first complete the prepared-copy workflow in README. In a
@@ -275,4 +290,4 @@ curl http://localhost:3000/api/materials
 ```
 
 For an offline check, run `npm run test:api-protection`. It simulates OpenAI responses.
-The optional `npm run smoke:openai` sends a billable request and requires a valid `OPENAI_API_KEY` with available quota.
+The optional `npm run smoke:openai` sends a billable connectivity check with a fixed ID and no catalog data. It requires a valid `OPENAI_API_KEY` with available quota.

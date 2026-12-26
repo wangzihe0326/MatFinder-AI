@@ -23,6 +23,7 @@ const {
   AiCoordinator,
   createApiProtection,
   readJsonBody,
+  externalAiDenial,
   validateAiBody
 } = require("./api-protection");
 
@@ -809,19 +810,11 @@ function compactSource(source) {
   };
 }
 
-function passesAiQuality(material) {
-  const quality = material.data_quality;
-  return quality?.recommendation_eligible === true && quality.reference_only !== true &&
-    (quality.level === "high" || quality.level === "medium");
-}
-
-// Recheck the server-side grant before touching the provider or its cache.
-function canUseExternalAi(material) {
-  return material.externalAiAllowed === true && passesAiQuality(material);
-}
-
-function denyExternalAi(response) {
-  sendJson(response, 403, { error: "external_ai_not_authorized" });
+function rejectBlockedAiRequest(response, materials) {
+  const denial = externalAiDenial(materials);
+  if (!denial) return false;
+  sendJson(response, denial.status, denial.body);
+  return true;
 }
 
 async function handleMaterialAnalysis(request, response, identity) {
@@ -830,30 +823,19 @@ async function handleMaterialAnalysis(request, response, identity) {
   const { materialIds, language } = validateAiBody("analysis", await readJsonBody(request));
   const material = repository.getMaterialById(materialIds[0]);
 
-  if (!material) {
+  if (!material || material.id !== materialIds[0]) {
     sendJson(response, 404, { error: "Material not found" });
     return;
   }
-  if (!canUseExternalAi(material)) {
-    if (passesAiQuality(material)) return denyExternalAi(response);
-    sendJson(response, 422, {
-      error: "Material data failed quality checks",
-      issues: material.data_quality?.issues || []
-    });
-    return;
-  }
+  if (rejectBlockedAiRequest(response, [material])) return;
   if (!process.env.OPENAI_API_KEY) {
     sendJson(response, 503, { error: "OPENAI_API_KEY is not configured" });
     return;
   }
 
-  const key = JSON.stringify(["analysis", model, language, material.id]);
-  const analysis = await aiCoordinator.run({
-    key,
-    identity,
-    response,
-    task: prepareAnalysis(model, material, language)
-  });
+  // Freeze and validate this request's evidence before consulting either cache.
+  const task = prepareAnalysis(model, material, language);
+  const analysis = await aiCoordinator.run({ key: task.cacheKey, identity, response, task });
   if (response.destroyed) return;
   sendJson(response, 200, { materialId: material.id, materialName: material.name, analysis });
 }
@@ -864,7 +846,7 @@ async function handleMaterialComparison(request, response, identity) {
   const { materialIds, language } = validateAiBody("comparison", await readJsonBody(request));
   const pair = materialIds.map((id) => repository.getMaterialById(id));
 
-  if (pair.length !== 2 || pair.some((item) => !item)) {
+  if (pair.length !== 2 || pair.some((item, index) => !item || item.id !== materialIds[index])) {
     sendJson(response, 400, { error: "Exactly two valid materialIds are required" });
     return;
   }
@@ -873,28 +855,14 @@ async function handleMaterialComparison(request, response, identity) {
     sendJson(response, 400, { error: "Choose two different materials" });
     return;
   }
-  const blocked = pair.filter((item) => !canUseExternalAi(item));
-  if (blocked.length) {
-    const failedQuality = blocked.filter((item) => !passesAiQuality(item));
-    if (!failedQuality.length) return denyExternalAi(response);
-    sendJson(response, 422, {
-      error: "One or more material records failed quality checks",
-      materialIds: failedQuality.map((item) => item.id)
-    });
-    return;
-  }
+  if (rejectBlockedAiRequest(response, pair)) return;
   if (!process.env.OPENAI_API_KEY) {
     sendJson(response, 503, { error: "OPENAI_API_KEY is not configured" });
     return;
   }
 
-  const key = JSON.stringify(["comparison", model, language, ...pair.map((item) => item.id)]);
-  const comparison = await aiCoordinator.run({
-    key,
-    identity,
-    response,
-    task: prepareComparison(model, pair, language)
-  });
+  const task = prepareComparison(model, pair, language);
+  const comparison = await aiCoordinator.run({ key: task.cacheKey, identity, response, task });
   if (response.destroyed) return;
   sendJson(response, 200, {
     materialIds: pair.map((item) => item.id),

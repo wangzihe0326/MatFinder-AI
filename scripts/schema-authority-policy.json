@@ -38,7 +38,9 @@
     "scripts/test-schema-build.js",
     "scripts/test_catalog_release.py",
     "scripts/test-authorized-workflow.js",
-    "scripts/test-synthetic-labels.js"
+    "scripts/test-synthetic-labels.js",
+    "scripts/test-ai-evidence.js",
+    "scripts/test-ai-roundtrip.js"
   ],
   "productionFiles": [
     "api-protection.js",
@@ -94,7 +96,7 @@
     "server.js"
   ],
   "boundSources": {
-    "api-protection.js": "57e4bad8f3744e78df59adb68cfc034cfdfd125f48e198c7cbfdc5d3a7c723c6",
+    "api-protection.js": "db7e63429e21fb4aafdb122883be1ae27428f7ab8dd0d8ebdba5c5cb6f6d2383",
     "catalog-policy.js": "9c04aae09375a75f154312996c1056eaeb46fd58120125bd4fe2d98bce315c1b",
     "catalog-stats-artifact.js": "af2e2eb143c62140a561a14ff064701960d34c60d009968b015f4f201af87edb",
     "data/materials.js": "aa2fe3253ca2343a37311d6254b65f9147e8cea70e2d6c2e10e0530f7ba66b7f",
@@ -102,10 +104,10 @@
     "evidence-validator.js": "4016ca606e5ab0ce573669fa15c7236194aea0d512b0cfb6b2a93d0feee49d88",
     "material-quality.js": "99c4569edd33b55728057b63a915a0db0a39bfc660b49597524ce2298892f1ab",
     "material-repository.js": "1eee8e851c3b5c92f02870b350ad021adb7c59fc5e5b56aba44a6a967401707d",
-    "openai-responses.js": "9b5dcd69ca5e377ba8db96e8639fe3adc469513c27a77f3852b9171f8c3f1c0d",
+    "openai-responses.js": "5135fb5f74e9d12cd844075db8318c0aae2bd11c95d1a480a259d651b3d2bf49",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
     "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
-    "public/app.js": "4ee9edfedb99bd28703f50fb4e1d29f882c1440c3d33d0138189d00b21aa7313",
+    "public/app.js": "5b1ff0c4ea9e75602af3123925446e6018ced1fbbd6648e6de55989766932c89",
     "public/assets/explorer/explorer.js": "2a854d7eec87cd245c58994e5b210361dccecb32b082b26f6ac16f4c1fa3325b",
     "public/assets/explorer/samples.js": "b1f90f9071f4cb7cd392ab6763e1b81f6c3d39ca59fd879909f2cc60b560f62f",
     "public/catalog-layer.js": "933b580b5a1695caf90816c1ea53e12879c02e6831ae25152761621d88454a08",
@@ -137,13 +139,13 @@
     "scripts/read-materials-sqlite.py": "99b0aa19c33e1351dab5a7eb601a056847a6375ccfe4287678a9733160f248f6",
     "scripts/real_material_importer.py": "16a00a86a1a6eac37e42955a085175e2e6e7198e36c4eb94fc8f0615974bdd9e",
     "scripts/report-pilot-status.js": "ea6b23b76e1a71183a54be359b57a5ce579b316fd27485b4763190875ac5f69f",
-    "scripts/smoke-openai-analysis.js": "f6b49bc4be93de82b025300e3218ef1f7c0220ca34c9264bac2e4e55292b47c9",
+    "scripts/smoke-openai-analysis.js": "1ff133cde2e594f6cdae85dd33c17f22e3292db6fd51800b517878f41007f2cc",
     "scripts/start-production.js": "36232734ad8fa786968cb535b721cab1ca0c03f87575ea6092bcbf659f2a407e",
     "scripts/validate-bilingual-materials.js": "777e9ed92eb264df86f65c93ae8f306ce4a8ddf1e624cfc1c95fb4ac87548ce3",
     "scripts/validate-material-database.js": "99954781d5d23e34c878e91caf6eaa6b864b54a97880409542ee4381151c019a",
     "scripts/validate-real-material-import.js": "046a4a341abb5de3537355fae78634da819f8a95fe04c55188e0ff3572d5a24e",
     "scripts/write-materials-sqlite.py": "bc52f72f554965a2e8b8d6ee827c8982456666412b8e269453445aecd0b0ff2a",
-    "server.js": "b4ad5b9a8d6450425711f58a8ac0a8d520a41d9e311eaf01ba20ce4bc4edf29e",
+    "server.js": "19dc2002f1d98e43af12e9b23cbb96945c089449d681928a4e3458ebff17ca87",
     "scripts/catalog_release.py": "f6d3b383bb2ab6b657cc98d6b283a02b07e13d5d3afa546fd440b3577275b554"
   },
   "owners": [
@@ -866,7 +868,7 @@
     {
       "file": "public/app.js",
       "owner": "renderAiComparePanel",
-      "bodySHA256": "10a84f150a2ef003849101035469e2d231ebdf403efefc11d93d0db90c6e4ed2",
+      "bodySHA256": "2c0f5a7448914857903d885db2f2c4f4edf0390a65b67b74544a9ac1b27fc5b6",
       "sites": [
         {
           "api": "get",
@@ -2295,7 +2297,7 @@
     {
       "file": "server.js",
       "owner": "<module>",
-      "bodySHA256": "11556516504f05eebfbff14757eb98d98f468adc6f37d9a0d2a013a2a440b739",
+      "bodySHA256": "d137a3d3592924d8feaad173e04e393c54289179cd489f74c5bf3fdc12161394",
       "sites": [
         {
           "api": "get",
@@ -2320,11 +2322,11 @@
     {
       "file": "server.js",
       "owner": "handleMaterialAnalysis",
-      "bodySHA256": "d2a2f9a119ffd03d4a246e96307d0b651398a3896854c352dd4d6130c2299f6a",
+      "bodySHA256": "742bd99611dc9eea1f3c84a11aa1a56e495c52a05d2a39006edd65ac19ac75aa",
       "sites": [
         {
           "api": "run",
-          "expressionSHA256": "8c7156f37f936530259a2d569c0359f68e683f9201e6cade589ab98aa2232a99"
+          "expressionSHA256": "94092f703517552fba79c66777bdb6cf733358b1ee90d13a2eaee5558a8ae66d"
         }
       ],
       "classification": "non-SQL",
@@ -2333,11 +2335,11 @@
     {
       "file": "server.js",
       "owner": "handleMaterialComparison",
-      "bodySHA256": "6b4652bc4de526a4a3bc41d56af0fc86b603ffb879cbad118691f89110bf2979",
+      "bodySHA256": "acf5bd8a30edc4d2b5499e56df2c19f4c33dac725df05a4ee0ebb23fb775276f",
       "sites": [
         {
           "api": "run",
-          "expressionSHA256": "71f73523980b4bafed75fc6b51307612b764681850556491c97cede7146bc7c4"
+          "expressionSHA256": "94092f703517552fba79c66777bdb6cf733358b1ee90d13a2eaee5558a8ae66d"
         }
       ],
       "classification": "non-SQL",
@@ -2469,6 +2471,84 @@
       ],
       "classification": "read-only",
       "purpose": "Reject edits to an existing public catalog."
+    },
+    {
+      "file": "openai-responses.js",
+      "owner": "measurements",
+      "bodySHA256": "cedcc395a00d7ea86fb067bff1f171ee58c13061e51030ea743da4faa9791989",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "c3593e7f6c977b4ca96f24ca862b89c3ae7f21b1cc1b643fce082b322441d25c"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Look up detailed claims by property evidence ID in a local Map."
+    },
+    {
+      "file": "openai-responses.js",
+      "owner": "prepareResponse/task",
+      "bodySHA256": "fb688abffd5c25162aeff0090fad1b3fca731f768e466f639901c7c80eecf146",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "853ed52411d25556e3bddf588fa11e80aeeac4cc8d8ada92ca48d6fad1759f5b"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Resolve provider-selected IDs in the immutable per-request group map."
+    },
+    {
+      "file": "public/app.js",
+      "owner": "cachedAiEvidence",
+      "bodySHA256": "ef88aa0df7768ee9fb374398750f2a992080b21f83491f0dcbf464688f224660",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "d33d37c245dd8dcd7dc952d840c0450190082a39ea439ffec955a8041ab85bba"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Validate a cached AI selection against the active local records."
+    },
+    {
+      "file": "public/app.js",
+      "owner": "checkAiEvidence",
+      "bodySHA256": "e19a231df21e1f5711889b2460f984a02cffbcba38d4b71c82c5e162692abb1f",
+      "sites": [
+        {
+          "api": "all",
+          "expressionSHA256": "39396897ddc56fa9fdce3bf71eeb917cf1f209a78f225403ee0265cfba02a739"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Promise.all of browser-side evidence digest comparisons."
+    },
+    {
+      "file": "public/app.js",
+      "owner": "runAiAnalysis",
+      "bodySHA256": "4331a9a84d176ce195c305c7ea0fa06bea2c9fdaf6dc7ca7c32bda6155e3708d",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "52a07d0c5c6dd4797b8d2d3b1c5a4585dcef405c532f65504655ce884ba85f5c"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Look up pending browser request ownership."
+    },
+    {
+      "file": "public/app.js",
+      "owner": "runAiAnalysis/current",
+      "bodySHA256": "c8e160b15a32a225cb82b04237edb069b489786bd00cc7feb4efba8f874909f0",
+      "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "52a07d0c5c6dd4797b8d2d3b1c5a4585dcef405c532f65504655ce884ba85f5c"
+        }
+      ],
+      "classification": "non-SQL",
+      "purpose": "Confirm the current analysis request still owns its UI."
     }
   ]
 }

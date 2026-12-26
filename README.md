@@ -1,8 +1,8 @@
 # MatFinder AI
 
-MatFinder AI is an AI-assisted polymer material recommendation platform. It combines a local, source-tracked SQLite material database with a browser-based search and filtering interface, a local requirement-matching recommendation engine, and optional OpenAI-powered explanations for material analysis and comparison.
+MatFinder AI is an AI-assisted polymer material recommendation platform. It combines a local, source-tracked SQLite material database with a browser-based search and filtering interface, a local requirement-matching recommendation engine, and optional OpenAI-assisted selection of verified evidence for analysis and comparison.
 
-The system is designed to keep the local material database as the source of truth. GPT is used only to explain and compare the material profiles already stored in MatFinder AI; it is not used to invent material properties or replace the curated database.
+The local material database is the source of truth. The model can select evidence group IDs. The server looks up each selected group locally and returns the original measurements, test conditions and source references.
 
 ## Key Features
 
@@ -36,7 +36,7 @@ MatFinder AI is served as a lightweight multi-page app with client-side routing 
 - HTML, CSS, and JavaScript for the frontend.
 - Node.js built-in HTTP server for static assets and API routes.
 - SQLite for the local material database.
-- OpenAI API for optional material explanations and comparison narratives.
+- OpenAI Responses API for optional ranking of approved evidence groups.
 - Docker for production packaging and deployment.
 
 ## Architecture
@@ -185,8 +185,8 @@ Common variables:
 With a compatible database, the local database, search, filters, local recommendation engine, material details, and comparison table work without `OPENAI_API_KEY`.
 
 Opening a detail or adding items to the comparison table makes no model request.
-Only the explicit AI analysis and comparison buttons can send eligible records
-to OpenAI and incur charges. Reference-only items remain available in the local
+Only the explicit AI analysis and comparison buttons can send approved
+measurement groups to OpenAI and incur charges. Reference-only items remain available in the local
 table. The UI also blocks items rejected for the current recommendation.
 
 Run `npm run test:phase-a` for the offline explorer, API, frontend and browser
@@ -314,14 +314,45 @@ GET /api/materials
 
 ## AI Behavior
 
-AI features are optional and require `OPENAI_API_KEY`.
+External analysis requires `OPENAI_API_KEY`, a valid per-grade grant and
+an explicit user action. Local filtering, recommendations, comparison,
+rule-based Q&A and PDF reports work independently.
 
-- `POST /api/material-analysis` sends one selected material profile to GPT.
-- `POST /api/material-comparison` sends two selected material profiles to GPT.
-- Both routes and the optional smoke test use the OpenAI Responses API (`POST /v1/responses`) with a strict JSON schema, `store: false`, `reasoning.effort: none`, and `text.verbosity: low`.
-- The output limits are 700 tokens for analysis and 900 for comparison. These limits include any reasoning tokens.
-- The prompt instructs GPT to explain only from the supplied local database fields.
-- The local SQLite database remains the source of truth for material properties.
+| Endpoint | Request | Verified response |
+| --- | --- | --- |
+| `POST /api/material-analysis` | One `materialId` and `language` | `analysis.groups` with one evidence entry per group |
+| `POST /api/material-comparison` | Two distinct ordered `materialIds` and `language` | `comparison.groups` with two entries in the requested order |
+
+Both routes recheck public scope, active identity, quality and permission
+before any provider call or cache lookup. A missing grant returns 403.
+Low-quality or reference-only grades return 422. Blocked requests identify
+the affected IDs. A pair without comparable evidence also returns 422.
+
+The server selects verified, unambiguous manufacturer or official datasheet
+measurements for density, tensile strength, HDT and continuous use temperature.
+A comparison requires identical property, units, value type, standard and
+condition. Format differences can therefore leave measurements available only
+in the local evidence view.
+
+The outbound request contains the operation, target language, opaque group IDs,
+property keys and measurement fields (value, unit, value type, standard and
+condition). Grade IDs, names, source URLs, notes, summaries, user queries and
+certifications stay local. The existing Responses transport uses `store: false`,
+strict JSON schema, no reasoning effort and low verbosity. Output limits are
+700 tokens for analysis and 900 for comparison.
+
+The model may return one to six distinct IDs from the current request.
+The server reconstructs results from local evidence. Version 1 includes
+`schemaVersion`, `kind`, `language` and `groups`. Each group includes a property
+key and ordered entries with material ID, evidence ID and version, measurement
+and source. Unsupported answers return 502 and never populate the success
+cache. Cache keys bind the model, operation, language, order and complete
+eligible evidence. The browser checks each entry against local detail data.
+It offers the original evidence and a manual retry if verification fails.
+
+Run `npm run test:ai-evidence` for offline adapter, HTTP and Chrome checks.
+For screenshots, set `MATFINDER_AI_EVIDENCE_DIR` to a new private directory
+outside the checkout. `npm run test:phase-e` also covers phases A through D.
 
 ## Deployment
 
@@ -374,7 +405,7 @@ node --check public/recommendation-engine.js
 ```
 
 - `npm run test:api-protection` checks the AI routes offline using a simulated OpenAI service.
-- `npm run smoke:openai` is optional and sends one billable request using `OPENAI_API_KEY` and a synthetic sample. It does not read the material database.
+- `npm run smoke:openai` is optional and sends one billable request using `OPENAI_API_KEY` and a fixed connectivity ID. It reads no material records and cannot verify production evidence selection.
 
 ## Roadmap
 

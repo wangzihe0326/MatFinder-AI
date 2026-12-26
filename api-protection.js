@@ -253,6 +253,31 @@ function validateAiBody(type, body) {
   return { materialIds: body.materialIds, language: body.language };
 }
 
+// Shared by both routes and the outbound adapter. A local read-only table
+// does not confer permission to hand any part of a record to a provider.
+function externalAiDenial(materials) {
+  const blocked = [];
+  let failedQuality = false;
+  for (const item of materials) {
+    const quality = item?.data_quality;
+    const eligible = item?.record_type === "commercial_grade" &&
+      item.record_origin === "imported" && item.scope_status === "in_scope" &&
+      item.catalog_visibility === "public" && validateId(item.id) && !/^(?:comm|gen)-/i.test(item.id) &&
+      quality?.recommendation_eligible === true && quality.reference_only === false &&
+      ["high", "medium"].includes(quality.level);
+    if (!eligible) failedQuality = true;
+    if (!eligible || item.externalAiAllowed !== true) blocked.push(item?.id);
+  }
+  if (!blocked.length) return null;
+  return {
+    status: failedQuality ? 422 : 403,
+    body: {
+      error: failedQuality ? "Material data failed quality checks" : "external_ai_not_authorized",
+      materialIds: blocked
+    }
+  };
+}
+
 class AiCoordinator {
   constructor({ now = Date.now, schedule = setTimeout, cancel = clearTimeout, protection } = {}) {
     this.now = now;
@@ -368,5 +393,6 @@ module.exports = {
   createAdminAuthenticator,
   createApiProtection,
   readJsonBody,
-  validateAiBody
+  validateAiBody,
+  externalAiDenial
 };

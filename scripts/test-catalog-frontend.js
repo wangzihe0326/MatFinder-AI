@@ -89,9 +89,10 @@ let queuedTimer = null;
 let fetchHandler = () => { throw new Error("Unexpected fetch"); };
 const paths = [];
 const context = vm.createContext({
-  document, URL, URLSearchParams,
+  document, URL, URLSearchParams, TextEncoder,
   fetch: (url, options) => { paths.push(url); return fetchHandler(url, options); },
   window: {
+    crypto: require('node:crypto').webcrypto,
     MatFinderConfig: { apiBaseUrl: "" },
     MatFinderPolymerFamilies: families,
     MatFinderCatalogSearch: {
@@ -524,6 +525,7 @@ function recommendationGrade(id, tensile = 40) {
     category_en: "Plastics", category_zh: "Plastics", summary: "Frontend fixture",
     description_en: "Frontend fixture", description_zh: "Frontend fixture",
     record_type: "commercial_grade", entityType: "commercial_grade", externalAiAllowed: true, uses: [],
+    record_origin: "imported", scope_status: "in_scope", catalog_visibility: "public",
     applications_en: [], applications_zh: [], tags: [], disadvantages: [], recyclable: true,
     maxTemp: 110, continuous_use_temperature: 110, tensile, density: 1.2,
     elongation: null, tg: null, tm: null, dielectric: null, notes: null,
@@ -770,20 +772,42 @@ async function recommendationFrontendChecks() {
   } finally { engine.createRecommendationService = factory; }
 }
 
+
+// The markers in these tests are local evidence titles, never model prose.
+function boundSelection(items, language, title) {
+  const kind = items.length === 1 ? "analysis" : "comparison";
+  const propertyKey = "tensile_strength";
+  const entries = items.map(item => {
+    const claims = item.evidence.properties[propertyKey];
+    let claim = claims.find(row => row.source.sourceTitle === title);
+    if (!claim) {
+      claim = { ...claims[0], evidenceId: "P-" + (item.id.charCodeAt(0) * 100 + claims.length), evidenceVersion: 1,
+        source: { ...claims[0].source, sourceTitle: title } };
+      claims.push(claim);
+    }
+    const { evidenceId, evidenceVersion, value, unit, valueType, testStandard, testCondition, source } = claim;
+    return { materialId: item.id, evidenceId, evidenceVersion, value, unit, valueType, testStandard, testCondition, source };
+  });
+  const groupId = "G-" + require("node:crypto").createHash("sha256")
+    .update(JSON.stringify([kind, language, propertyKey, entries])).digest("hex").slice(0, 24);
+  return { schemaVersion: 1, kind, language, groups: [{ groupId, propertyKey, entries }] };
+}
+
 async function entityFrontendChecks() {
   const state = read("state");
   let passed = 0;
   const selectedIds = () => Array.from(read("getSelectedMaterials()"), (item) => item.id);
-  const analysis = (id, language) => ({
-    overview: `ANALYSIS-${id}-${language}`, advantages: [], limitations: [], recommendedApplications: []
-  });
+  const analysis = (id, language) => boundSelection([recommendationGrade(id, 80)], language, `ANALYSIS-${id}-${language}`);
   const full = (id, tensile = 80) => {
-    for (const language of ["en", "zh"]) state.analysisCache.set(`${language}:${id}`, analysis(id, language));
-    return {
+    const item = {
       ...recommendationGrade(id, tensile), name: `FULL-${id}`, name_en: `FULL-${id}`, name_zh: `FULL-${id}-ZH`,
       notes: `FULL-NOTES-${id}`, manufacturer: "ENTITY TEST FIXTURE ONLY",
       evidence: { ...recommendationGrade(id, tensile).evidence, identity: { sources: [] } }
     };
+    for (const language of ["en", "zh"]) {
+      state.analysisCache.set(`${language}:${id}`, boundSelection([item], language, `ANALYSIS-${id}-${language}`));
+    }
+    return item;
   };
   const reset = () => {
     run("closeDetail(); materialDetailCache.clear(); selectedMaterialEntities.clear(); compareSelectionIntents.clear()");
@@ -1127,6 +1151,16 @@ async function entityFrontendChecks() {
     await read('toggleCompare("Q")'); assert.equal(state.selected.has("Q"), false);
     assert.ok(state.compareErrors.get("Q").includes("quarantined"));
     await read('toggleCompare("L")'); assert.deepEqual(selectedIds(), ["L"]);
+    const A = full("A");
+    respondDetails(new Map([["Q", Q], ["A", A]]));
+    await read('toggleCompare("A")'); read('setRoute("compare")');
+    assert.match(node("#compareTableWrap").innerHTML, /Reference only/);
+    assert.match(node("#aiCompareContent").textContent, /FULL-L/);
+    assert.doesNotMatch(node("#aiCompareContent").textContent, /FULL-A/);
+    const calls = paths.length;
+    assert.equal(node("#runAiCompareButton").disabled, true);
+    await node("#runAiCompareButton").emit("click");
+    assert.equal(paths.length, calls);
     await read('showDetail("Q")'); assert.equal(state.activeMaterial, Q);
     assert.ok(node("#analysisContent").innerHTML.includes("Untrusted record"));
     read("rerenderActiveAnalysis()");
@@ -1198,6 +1232,87 @@ async function entityFrontendChecks() {
     const retry = invoke(); release(ok({ materialId: "A", analysis: analysis("A", "en") }));
     await retry; await invoke();
     assert.equal(posts.length, 2); assert.ok(node("#analysisContent").textContent.includes("ANALYSIS-A-en"));
+  });
+
+  await check("F15 analysis rejects free text, invented IDs and altered facts, then retries locally", async () => {
+    const A = full("A");
+    state.analysisCache.clear();
+    respondDetails(new Map([["A", A]]));
+    await read('showDetail("A")');
+    const send = () => node("#runAiAnalysisButton").emit("click");
+    const valid = () => analysis("A", "en");
+    const mutations = [
+      result => { result.overview = "UNSUPPORTED-MODEL-CLAIM"; },
+      result => { result.kind = "comparison"; },
+      result => { result.language = "zh"; },
+      result => { result.groups = []; },
+      result => { result.groups.push(result.groups[0]); },
+      result => { result.groups[0].groupId = "G-" + "0".repeat(24); },
+      result => { result.groups[0].propertyKey = "hdt"; },
+      (_, entry) => { entry.materialId = "B"; },
+      (_, entry) => { entry.evidenceId = "P-64001"; },
+      (_, entry) => { entry.evidenceVersion++; },
+      (_, entry) => { entry.unit = "GPa"; },
+      (_, entry) => { entry.value = 999; },
+      (_, entry) => { entry.valueType = "maximum"; },
+      (_, entry) => { entry.testCondition = "WET"; },
+      (_, entry) => { entry.testStandard = "ISO 75"; },
+      (_, entry) => { delete entry.source; },
+      (_, entry) => { entry.source.sourceUrl = "javascript:alert(1)"; },
+      (_, entry) => { entry.source.sourceTitle = "UNSUPPORTED-MODEL-CLAIM"; }
+    ];
+    for (const mutate of mutations) {
+      const result = valid();
+      mutate(result, result.groups[0].entries[0]);
+      // The local claim check must work even without a digest implementation.
+      if (result.groups[0]?.groupId !== "G-" + "0".repeat(24)) {
+        assert.equal(Boolean(read("aiEvidenceMatches")(result, [A])), false, String(mutate));
+      }
+      fetchHandler = async () => ok({ materialId: "A", analysis: result });
+      await send();
+      assert.equal(state.analysisCache.size, 0, String(mutate));
+      assert.equal(node("#runAiAnalysisButton").disabled, false);
+      assert.match(node("#analysisContent").textContent, /Local evidence/);
+      assert.doesNotMatch(node("#analysisContent").textContent, /UNSUPPORTED-MODEL-CLAIM|999|javascript:/);
+    }
+    const crypto = context.window.crypto;
+    try {
+      context.window.crypto = undefined;
+      fetchHandler = async () => ok({ materialId: "A", analysis: valid() });
+      await send();
+      assert.equal(state.analysisCache.size, 1);
+      assert.match(node("#analysisContent").textContent, /ANALYSIS-A-en/);
+      A.evidence.properties.tensile_strength[1].value = 87;
+      read("rerenderActiveAnalysis()");
+      assert.equal(state.analysisCache.size, 0, "A changed source invalidates cached AI evidence");
+      assert.doesNotMatch(node("#analysisContent").textContent, /ANALYSIS-A-en/);
+    } finally { context.window.crypto = crypto; }
+  });
+
+  await check("F16 missing grants and nonpublic metadata prevent analysis and revoke a pending answer", async () => {
+    const A = full("A");
+    state.analysisCache.clear();
+    respondDetails(new Map([["A", A]])); await read('showDetail("A")');
+    paths.length = 0;
+    const send = () => node("#runAiAnalysisButton").emit("click");
+    for (const [field, invalid] of [["externalAiAllowed", "true"], ["scope_status", "out_of_scope"],
+      ["catalog_visibility", "review"], ["record_origin", "generated"], ["record_type", "legacy"]]) {
+      const good = A[field]; A[field] = invalid;
+      read("rerenderActiveAnalysis()");
+      assert.equal(node("#runAiAnalysisButton").disabled, true);
+      await send(); A[field] = good;
+    }
+    assert.deepEqual(paths, []);
+    let release;
+    fetchHandler = () => new Promise(resolve => { release = resolve; });
+    read("rerenderActiveAnalysis()");
+    const pending = send();
+    A.externalAiAllowed = false; read("rerenderActiveAnalysis()");
+    A.externalAiAllowed = true; read("rerenderActiveAnalysis()");
+    release(ok({ materialId: "A", analysis: analysis("A", "en") }));
+    await pending;
+    assert.equal(state.analysisCache.size, 0);
+    assert.doesNotMatch(node("#analysisContent").textContent, /ANALYSIS-A/);
   });
 
   await check("AI cooldown follows Retry-After across analysis and comparison without automatic retries", async () => {
@@ -1284,12 +1399,10 @@ async function comparisonFrontendChecks() {
     const promise = new Promise((success, failure) => { resolve = success; reject = failure; });
     return { promise, resolve, reject };
   };
-  const comparison = (marker) => ({
-    selectionAdvice: marker, keyDifferences: [marker + " difference"],
-    strengthsAndWeaknesses: [], recommendedUseCases: []
-  });
+  const comparison = (marker, ids = ["A", "B"], language = "en") =>
+    boundSelection(ids.map(id => fixtures.get(id)), language, marker);
   const reply = (post, marker, ids = post.body.materialIds) => post.resolve(ok({
-    materialIds: ids, comparison: comparison(marker)
+    materialIds: ids, comparison: comparison(marker, ids, post.body.language)
   }));
   const invoke = () => node("#runAiCompareButton").emit("click");
   const select = (id) => read(`toggleCompare(${JSON.stringify(id)})`);
@@ -1312,10 +1425,10 @@ async function comparisonFrontendChecks() {
       ...recommendationGrade(id), abbr: id,
       evidence: { ...recommendationGrade(id).evidence, identity: { sources: [] } }
     }]));
-    for (const id of fixtures.keys()) {
-      for (const lang of ["en", "zh"]) state.analysisCache.set(`${lang}:${id}`, {
-        overview: `ANALYSIS-${id}-${lang}`, advantages: [], limitations: [], recommendedApplications: []
-      });
+    for (const [id, item] of fixtures) {
+      for (const lang of ["en", "zh"]) {
+        state.analysisCache.set(`${lang}:${id}`, boundSelection([item], lang, `ANALYSIS-${id}-${lang}`));
+      }
     }
     posts = [];
     fetchHandler = (url, options) => {
@@ -1365,7 +1478,7 @@ async function comparisonFrontendChecks() {
     reply(posts[0], "CURRENT-AB"); await request;
     assert.equal(panel().title, "A vs B");
     assert.ok(panel().html.includes("CURRENT-AB"));
-    assert.equal(state.aiCompareCache.get(key(["A", "B"])).selectionAdvice, "CURRENT-AB");
+    assert.equal(state.aiCompareCache.get(key(["A", "B"])).groups[0].entries[0].source.sourceTitle, "CURRENT-AB");
     await invoke();
     assert.equal(posts.length, 1);
     assert.equal(panel().status, read('t("cachedComparison")'));
@@ -1379,7 +1492,7 @@ async function comparisonFrontendChecks() {
     assert.deepEqual(panel(), visible);
     assert.equal(panel().title, "A vs C");
     assert.equal(state.aiCompareCache.has(key(["A", "B"])), false);
-    assert.equal(state.aiCompareCache.get(key(["A", "C"])).selectionAdvice, "CURRENT-AC");
+    assert.equal(state.aiCompareCache.get(key(["A", "C"])).groups[0].entries[0].source.sourceTitle, "CURRENT-AC");
   });
 
   await check("C obsolete AB failure cannot overwrite successful AC", async () => {
@@ -1439,7 +1552,7 @@ async function comparisonFrontendChecks() {
       await old;
       assert.equal(state.language, "zh"); assert.deepEqual(panel(), visible);
       assert.equal(state.aiCompareCache.has(key(["A", "B"], "en")), false);
-      assert.equal(state.aiCompareCache.get(key(["A", "B"], "zh")).selectionAdvice, "CURRENT-ZH-AB");
+      assert.equal(state.aiCompareCache.get(key(["A", "B"], "zh")).groups[0].entries[0].source.sourceTitle, "CURRENT-ZH-AB");
     });
   }
 
@@ -1463,7 +1576,7 @@ async function comparisonFrontendChecks() {
       const visible = panel();
       reply(posts[0], "OLD-LIFECYCLE-AB"); await old;
       assert.deepEqual(panel(), visible); assert.equal(posts.length, 2);
-      assert.equal(state.aiCompareCache.get(key(["A", "B"])).selectionAdvice, "NEW-LIFECYCLE-AB");
+      assert.equal(state.aiCompareCache.get(key(["A", "B"])).groups[0].entries[0].source.sourceTitle, "NEW-LIFECYCLE-AB");
     });
   }
 
@@ -1476,8 +1589,8 @@ async function comparisonFrontendChecks() {
     reply(posts[1], "ORDER-BA"); await ba; await invoke();
     assert.equal(panel().title, "B vs A"); assert.ok(panel().html.includes("ORDER-BA"));
     assert.equal(posts.length, 2);
-    assert.equal(state.aiCompareCache.get(key(["A", "B"])).selectionAdvice, "ORDER-AB");
-    assert.equal(state.aiCompareCache.get(key(["B", "A"])).selectionAdvice, "ORDER-BA");
+    assert.equal(state.aiCompareCache.get(key(["A", "B"])).groups[0].entries[0].source.sourceTitle, "ORDER-AB");
+    assert.equal(state.aiCompareCache.get(key(["B", "A"])).groups[0].entries[0].source.sourceTitle, "ORDER-BA");
   });
 
   await check("J pending deduplicates and failure permits a fresh retry", async () => {
@@ -1485,7 +1598,8 @@ async function comparisonFrontendChecks() {
     assert.equal(posts.length, 1);
     posts[0].resolve({ ok: false, status: 503, json: async () => ({ error: "CURRENT-FAILURE" }) });
     await Promise.all([first, duplicate]);
-    assert.ok(panel().html.includes("CURRENT-FAILURE")); assert.equal(state.aiCompareCache.size, 0);
+    assert.ok(!panel().html.includes("CURRENT-FAILURE"));
+    assert.ok(panel().html.includes("Local evidence")); assert.equal(state.aiCompareCache.size, 0);
     const error = panel(); read("render()"); assert.deepEqual(panel(), error);
     const retry = invoke(); assert.equal(posts.length, 2);
     assert.equal(panel().status, read('t("generating")'));
@@ -1504,7 +1618,7 @@ async function comparisonFrontendChecks() {
     const duplicate = invoke(); assert.equal(posts.length, 1);
     reply(posts[0], "STILL-CURRENT-AB"); await Promise.all([request, duplicate]);
     assert.ok(panel().html.includes("STILL-CURRENT-AB"));
-    assert.equal(state.aiCompareCache.get(key(["A", "B"])).selectionAdvice, "STILL-CURRENT-AB");
+    assert.equal(state.aiCompareCache.get(key(["A", "B"])).groups[0].entries[0].source.sourceTitle, "STILL-CURRENT-AB");
   });
 
   await check("L confirmed replacement changes AB to BC and invalidates AB", async () => {
@@ -1544,6 +1658,45 @@ async function comparisonFrontendChecks() {
       assert.ok(panel().html.includes("CURRENT-PENDING-AC"));
     });
   }
+
+  await check("F15 pair must match both local claims in the same context", async () => {
+    const payload = () => comparison("AB-LOCAL-ONLY");
+    for (const mutate of [
+      entries => { entries.reverse(); },
+      entries => { entries.pop(); },
+      entries => { entries[1].unit = "GPa"; },
+      entries => { entries[1].testCondition = "WET"; },
+      entries => { entries[0].source = null; }
+    ]) {
+      const result = payload();
+      mutate(result.groups[0].entries);
+      const request = invoke();
+      posts.at(-1).resolve(ok({ materialIds: ["A", "B"], comparison: result }));
+      await request;
+      assert.equal(state.aiCompareCache.size, 0);
+      assert.match(panel().html, /Local evidence/);
+      assert.doesNotMatch(panel().html, /AB-LOCAL-ONLY/);
+    }
+    const request = invoke(); reply(posts.at(-1), "VALID-PAIR"); await request;
+    assert.match(panel().html, /VALID-PAIR/);
+    fixtures.get("B").externalAiAllowed = false;
+    read("renderAiComparePanel()");
+    assert.equal(state.aiCompareCache.size, 0);
+    assert.equal(node("#runAiCompareButton").disabled, true);
+    assert.doesNotMatch(panel().html, /VALID-PAIR/);
+    assert.match(panel().html, /B \(B\)/);
+    const count = posts.length; await invoke(); assert.equal(posts.length, count);
+  });
+
+  await check("F16 denied mixed comparison shows only requested blocked grades, never upstream prose", async () => {
+    const request = invoke();
+    posts[0].resolve({ ok: false, status: 403, json: async () =>
+      ({ error: "PROVIDER-ERROR", materialIds: ["B", "NOT-REQUESTED"] }) });
+    await request;
+    assert.equal(state.aiCompareCache.size, 0);
+    assert.match(panel().html, /AI unavailable for B/);
+    assert.doesNotMatch(panel().html, /NOT-REQUESTED|PROVIDER-ERROR/);
+  });
 
   await check("O tuple encoding avoids delimiter collisions", async () => {
     assert.notEqual(read('getAiCompareCacheKey([{id:"A::B"},{id:"C"}], "en")'),
