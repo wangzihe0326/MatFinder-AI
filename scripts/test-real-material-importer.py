@@ -121,7 +121,7 @@ def fixture(grade="TEST-ONLY-GRADE", include_second_condition=False):
                     {
                         "certificationName": "RoHS",
                         "certificationStatus": "compliant",
-                        "scope": "TEST ONLY - NOT A REAL CERTIFICATION SCOPE",
+                        "scope": f"Grade: {grade}",
                         "sourceType": "manufacturer",
                         "sourceTitle": (
                             "TEST ONLY - NOT A REAL CERTIFICATION RECORD"
@@ -353,6 +353,12 @@ vm.runInContext(fs.readFileSync(process.argv[5], "utf8"), browserContext);
   assert.equal(reviewed.catalog_visibility, "review");
   const held = await createRecommendationService({ materials: [reviewed] }).recommend("RoHS");
   assert.equal(held.groups.verifiedMatches.length, 0);
+  const noBinding = structuredClone(reviewed);
+  noBinding.catalog_visibility = "public";
+  noBinding.evidence.certifications[0].scope = "TEST ONLY - NOT A REAL CERTIFICATION SCOPE";
+  const pending = await createRecommendationService({ materials: [noBinding] }).recommend("RoHS");
+  assert.equal(pending.groups.potentialMatches.length, 1);
+  assert.equal(pending.groups.verifiedMatches.length, 0);
   const service = createRecommendationService({
     materials: [{ ...reviewed, catalog_visibility: "public" }]
   });

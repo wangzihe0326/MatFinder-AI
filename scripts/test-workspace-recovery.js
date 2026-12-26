@@ -206,6 +206,18 @@ async function main() {
       assert.equal(await page.evaluate(() => state.recommendationResult?.query), await input.inputValue());
       assert.deepEqual(errors, []);
     }
+    // Reuse the exact 23 audit fixtures. Neither a rejected nor a pending
+    // record can enable export or appear as a verified match on its own.
+    for (const { id, query, item } of require("./test-engineering-audit").cases) {
+      const data = envelope([null]);
+      Object.assign(data.items[0], item);
+      await runFixture(data, query);
+      const totals = await page.evaluate(() => state.recommendationResult.totals);
+      assert.equal(totals.verified, 0, id + " " + query);
+      assert.equal(totals.potential + totals.rejected, 1, id + " " + query);
+      assert.equal(await exportButton.count(), 0, id + " " + query);
+    }
+    console.log("Engineering audit browser PASS: 23/23 blocked from verified matches and export.");
     const oil = "mineral oil; 23°C; 24 h";
     const examples = [
       [proof("flexibility", "flexible"), proof("continuous_use_temperature", 110, "degC")],
@@ -309,7 +321,9 @@ async function main() {
     assert.equal(await page.evaluate(() => materials.some(item => item.id === "GRADE-0")), true);
     for (const [code, prompt] of [
       ["zh", "禁止使用 PC，拉伸强度不低于 50 MPa"],
-      ["en", "Exclude PC, tensile strength at least 50 MPa"]
+      ["en", "Exclude PC, tensile strength at least 50 MPa"],
+      ["zh", "不能用 PC，拉伸强度不低于 50 MPa"],
+      ["en", "PC is not permitted, tensile strength at least 50 MPa"]
     ]) {
       await language(code);
       await runFixture(mixed, prompt);

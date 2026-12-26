@@ -97,17 +97,56 @@ async function checkBrowser(browser, width) {
     assert.equal(new URL(page.url()).search, "?family=PF-PEEK");
     await fits();
   }
+  async function checkScreening(en) {
+    const alloys = new Set(data.filter(r => r.cat === "Metals" && r.zh.startsWith("铝合金")).map(r => r.code));
+    const queries = [
+      [en ? "phone case, ABS is not permitted" : "手机外壳，不得使用ABS", "PC", code => !code.includes("ABS")],
+      [en ? "Aluminum heat sink, must be an aluminum alloy" : "散热器用铝材，必须是铝合金", "Al 6061", code => alloys.has(code)],
+      [en ? "phone case, XYZ prohibited" : "手机外壳，不得使用XYZ", null]
+    ];
+    for (const [query, expected, eligible] of queries) {
+      await page.locator("#q").fill(query);
+      await page.waitForFunction(value => history.state?.explorer.query === value, query);
+      for (const view of ["home", "ai"]) {
+        if (view === "ai") await page.locator("#recommend").click();
+        assert.equal(await active.getAttribute("data-go"), view);
+        if (!expected) {
+          assert.equal(await rows.count(), 0, query);
+          assert.match(await page.locator("#content").innerText(), en ? /Unrecognized exclusion/ : /无法可靠解析排除条件/);
+          continue;
+        }
+        if (expected === "PC") {
+          assert.match(await page.locator("#content .screening-note").innerText(), en ? /Exclusions use/ : /已按材料名称、代码或类别排除/);
+        }
+        const more = page.locator("#content [data-go=more]");
+        while (await more.count()) {
+          const before = await rows.count();
+          await more.click();
+          const after = await rows.count();
+          assert.ok(after > before && after <= data.length, "Load more failed for " + query);
+        }
+        const codes = await rows.locator(".code").allTextContents();
+        assert.ok(codes.includes(expected), view + " missing " + expected + " for " + query);
+        for (const code of codes) assert.ok(eligible(code), view + " returned " + code + " for " + query);
+        await fits();
+      }
+      await page.locator("#nav [data-go=home]").click();
+    }
+    console.log("F22 F40 search and advisor exclusions and alloy scope " + (en ? "en" : "zh") + " at " + width + "px PASS");
+  }
   try {
     await page.goto(origin);
     await rows.first().waitFor();
     await fits();
     assert.equal(await page.locator("#content").getAttribute("aria-busy"), "false");
     assert(await page.getByRole("searchbox", { name: /搜索材料/ }).count());
+    await checkScreening(false);
     await page.locator("#actions [data-go=lang]").press("Enter");
     assert.equal(await page.locator("html").getAttribute("lang"), "en");
     await fits();
     assert(await page.getByRole("searchbox", { name: /Search materials/ }).count());
     assert.match(await page.locator("meta[name=description]").getAttribute("content"), /commercial grade/);
+    await checkScreening(true);
     const query = "transparent cover without PC";
     await page.locator("#q").fill(query);
     await page.locator("#q").press("Enter");

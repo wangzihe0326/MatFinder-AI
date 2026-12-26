@@ -66,6 +66,18 @@ for (const query of ["手机外壳，禁用ABS", "不要 ABS", "phone case witho
   checkEveryResult(query, noABS);
 }
 for (const query of [
+  "手机外壳，不得使用ABS", "手机外壳，严禁使用ABS", "手机外壳，不可用ABS", "手机外壳，不得含有ABS",
+  "手机外壳，不可选用 ABS", "手机外壳不能含 ABS", "手机外壳，严禁添加ＡＢＳ",
+  "手机壳，ABS 禁用", "phone case ABS prohibited", "phone case must be free of ABS",
+  "phone case ABS is not permitted", "phone case should not contain ABS", "do not use ABS for a phone case",
+  "phone case can't include ABS", "phone case ABS must not be used",
+  "手机外壳，ABS不能使用", "手机外壳，不能是ABS", "phone case must not be ABS"
+]) {
+  assert.equal(results(query).notices.excluded, true, query);
+  checkEveryResult(query, noABS);
+  assert.ok(results(query).ranked.some(x => x.r.code === "PC"), query + " should retain PC");
+}
+for (const query of [
   "透明外壳，禁止使用PC", "除了PC以外的透明材料", "not PC transparent cover",
   "phone case without PC", "不含PC的透明罩", "禁止使用聚碳酸酯的透明外壳",
   "除PC外的透明材料", "PC以外的透明材料", "透明护罩，无 PC", "非PC的外壳",
@@ -85,6 +97,11 @@ for (const query of [
   "手机外壳，不用PC和ABS", "手机外壳，禁止 PC、ABS", "禁用 ABS，PC",
   "phone case without PC and ABS", "no PC, ABS", "avoid PC or ABS",
   "手机壳不含PC，禁用ABS", "phone case without polycarbonate or ABS",
+  "手机外壳，不得使用ABS和PC", "手机外壳，严禁使用 PC、ABS", "手机外壳，PC与ABS均不可用",
+  "phone case PC and ABS are not permitted", "phone case, PC, ABS prohibited",
+  "phone case, polycarbonate or ABS banned", "phone case free of ABS and PC",
+  "phone case ABS/PC prohibited", "phone case PC and ABS must not be used",
+  "手机外壳，禁用PC，ABS禁用", "phone case without PC, ABS prohibited",
 ]) {
   checkEveryResult(query, r => noABS(r) && noPC(r));
 }
@@ -95,6 +112,12 @@ assert.ok(match("不要 PC").direct.some(x => x.r.code === "PCTG"));
 for (const query of ["手机壳禁用XYZ", "phone case without PC and unknown", "不需要透明的外壳"]) {
   blocked(query, "exclusion");
 }
+for (const query of [
+  "手机外壳，不得使用XYZ", "手机壳严禁采用ABS及未知料", "手机外壳，XYZ禁用",
+  "phone case, XYZ prohibited", "phone case XYZ and ABS banned", "phone case free of unknown",
+  "phone case must not contain ABS and unknown", "phone case ABS and XYZ are not permitted",
+  "phone case PC and Teflon prohibited", "phone case, ABS is not prohibited"
+]) blocked(query, "exclusion");
 for (const query of ["密度小于 1 的塑料", "density < 1 g/cm³ plastic", "tensile strength at least 60 MPa", "≤ 1.0 g/cm³"]) {
   blocked(query, "numeric");
 }
@@ -107,7 +130,12 @@ assert.equal(results("耐 200°C 高温的绝缘件").notices.numeric, true);
 assert.ok(!results("不易变形的支架").notices.excluded);
 
 // F40. Alloy searches exclude pure aluminum, ceramics and composites.
-for (const query of ["铝合金", "铝合金散热器", "aluminum alloy heat sink", "Aluminium-alloy heatsink"]) {
+for (const query of [
+  "铝合金", "铝合金散热器", "aluminum alloy heat sink", "Aluminium-alloy heatsink",
+  "散热器用铝材，必须是铝合金", "散热器铝材，要求铝合金", "铝合金（aluminum）散热器",
+  "aluminium heat sink, must be an aluminium alloy", "aluminum cooling bracket, aluminium-alloy only",
+  "散热器，钛合金也考虑过，但必须是铝合金", "titanium alternatives, must use aluminum alloys"
+]) {
   checkEveryResult(query, r => r.cat === "Metals" && /^铝合金/.test(r.zh));
   assert.ok(results(query).ranked.some(x => x.r.code === "Al 6061"));
 }
@@ -115,6 +143,11 @@ for (const query of ["AlN", "氮化铝", "aluminium nitride"]) {
   assert.equal(results(query).direct[0].r.code, "AlN", query);
 }
 assert.equal(results("工业纯铝").direct[0].r.code, "Al 1100");
+assert.ok(results("铝合金或钛合金支架").ranked.some(x => x.r.code.startsWith("Ti")));
+assert.ok(results("必须是铝合金或钛合金支架").ranked.some(x => x.r.code.startsWith("Ti")));
+assert.ok(results("heatsink must be aluminum alloy or titanium").ranked.some(x => x.r.code.startsWith("Ti")));
+assert.ok(results("铝材散热器").ranked.some(x => x.r.code === "Al 1100"));
+checkEveryResult("散热器，禁用铝合金", r => !r.zh.startsWith("铝合金"));
 for (const query of natural.flat()) assert.ok(results(query).ranked.length >= 3, query);
 for (const query of ["asdfghjkl", "🙂🙂"]) {
   const m = match(query);

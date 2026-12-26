@@ -48,6 +48,25 @@ async function run() {
   }
   assert.equal(evaluate(strength, [claim(70, { valueType: "minimum" })]).bucket, "verified");
   assert.equal(evaluate("拉伸强度不超过50 MPa", [claim(40, { valueType: "minimum" })]).bucket, "potential");
+  const min = claim(55, { valueType: "minimum" });
+  const max = claim(0.075, { valueType: "maximum", unit: "GPa" });
+  for (const pair of [[min, max], [max, min]]) {
+    const selected = evaluate("保证拉伸强度 ≥ 50 MPa", pair);
+    assert.equal(selected.bucket, "verified");
+    assert.equal(selected.requirementResults[0].evidenceDetails.length, 2);
+    assert.equal(evaluate("TS ≤ 80 MPa", pair).bucket, "verified");
+    assert.equal(evaluate("TS ≤ 70 MPa", pair).bucket, "rejected");
+    assert.equal(evaluate(strength, [...pair, claim(40)]).bucket, "potential");
+    assert.equal(evaluate(strength, [...pair, claim(45, { valueType: "maximum" })]).bucket, "potential");
+  }
+  const wet = claim(45, { testCondition: "23°C", state: "wet", specimen: "4 mm" });
+  const dry = claim(70, { testCondition: "23°C", state: "dry", specimen: "1 mm" });
+  for (const pair of [[wet, dry], [dry, wet]]) {
+    assert.equal(evaluate(strength, pair).bucket, "potential");
+    assert.equal(evaluate(strength + "，湿态", pair).bucket, "rejected");
+    assert.equal(evaluate(strength + "，干态", pair).bucket, "verified");
+    assert.equal(evaluate(strength + "，湿态，1 mm", pair).bucket, "potential");
+  }
   for (const q of ["禁止使用 PC、PA66，拉伸强度 ≥ 50 MPa", "Exclude PC and PA66, tensile strength ≥ 50 MPa",
     "不要 PC 和 PA66，拉伸强度 ≥ 50 MPa", "avoid PA66, PC, tensile strength ≥ 50 MPa"]) {
     const materials = ["PA66", "PC", "PC/ABS", "PP", "PE"].map(f => grade([claim(60)], f));
@@ -69,6 +88,77 @@ async function run() {
   }
   assert.ok(has("导电塑料", "conductive"));
   assert.ok(has("non-conductive housing", "electrical"));
+  // F07: aliases, blends, passive lists and separate positive/optional clauses.
+  for (const q of [
+    "不得选用尼龙66与聚碳酸酯", "不准用 PA66 或 PC", "PA66、PC 均不可用",
+    "PA66, PC must not be used", "PC or nylon 6,6 is not permitted",
+    "must not contain PA66 or PC", "PA66 and PC are disallowed", "cannot use PA66/PC",
+    "don't use PC or PA66", "不许用 PC 和 PA66", "can't include PA66 and PC",
+    "除 PA66 和 PC 以外", "materials other than PC and PA66", "except for PA66 or PC",
+    "严禁使用PA66和PC，不要求透明", "不需要透明且不能用 PA66 和 PC",
+    "PA66 and PC are prohibited, prefer ABS", "禁用 PA66，PC，优先 PP"
+  ]) {
+    const query = q + ", " + strength;
+    const materials = ["PA66", "PC", "PC/ABS", "PA66+GF30", "PP", "PE"].map(f => grade([claim(60)], f));
+    const result = await engine.createRecommendationService({ materials }).recommend(query);
+    assert.deepEqual(Array.from(result.recommendations, x => x.material.id).sort(), ["PE", "PP"], q);
+    assert.deepEqual(Array.from(result.rejectedMaterialIds).sort(), ["PA66", "PA66+GF30", "PC", "PC/ABS"], q);
+  }
+  for (const q of ["不要求使用 PC", "PC is not required", "优先 PC", "ABS prohibited, prefer PC",
+    "PC is permitted", "PC not prohibited", "no need to use PC", "prefer not to use PC", "尽量不用 PC",
+    "must not exceed 80 MPa tensile strength", "PC lead-free"]) {
+    assert.ok(!parse(q).exclusions.includes("PC"), q);
+  }
+  for (const q of ["tensile strength >= 50 MPa without PC", "tensile strength >= 50 MPa and PC is prohibited",
+    "PC and ABS not permitted, tensile strength >= 50 MPa", "拉伸强度 ≥ 50 MPa 且不能用 PC"]) {
+    assert.equal(engine.scoreMaterial(q, grade([claim(70)], "PC")).bucket, "rejected", q);
+    assert.equal(engine.scoreMaterial(q, grade([claim(40)], "PP")).bucket, "rejected", q);
+    assert.equal(engine.scoreMaterial(q, grade([claim(70)], "PP")).bucket, "verified", q);
+  }
+  assert.ok(parse("禁用 PE 和 XYZ").unsupportedConstraints.length);
+  assert.equal(engine.scoreMaterial("禁止PE，" + strength, grade([claim(70)], "LLDPE")).bucket, "rejected");
+  assert.equal(engine.scoreMaterial("禁止PE，" + strength, grade([claim(70)], "PET")).bucket, "verified");
+  assert.equal(engine.scoreMaterial("禁用 PA6，" + strength, grade([claim(70)], "PA66")).bucket, "verified");
+
+  // F20: parse the whole negated expression before detecting the affirmative root.
+  const insulator = "electrical_insulation", conductor = "electrical_conductivity";
+  function electricalItem(properties) {
+    const item = grade([claim(65)]);
+    for (const [key, value] of Object.entries(properties)) {
+      item.evidence.properties[key] = [claim(value, { propertyKey: key, unit: null, testStandard: "Fixture" })];
+    }
+    return item;
+  }
+  for (const q of ["不能导电", "不应具有导电性", "没有导电性", "非导电材料",
+    "must not be electrically conductive", "non-electrically conductive", "does not conduct electricity",
+    "don't conduct electricity", "mustn't be electrically conductive", "doesn’t conduct electricity"]) {
+    const query = q + ", " + strength;
+    assert.ok(has(q, "electrical") && !has(q, "conductive"), q);
+    assert.equal(engine.scoreMaterial(query, electricalItem({ [conductor]: "conductive" })).bucket, "rejected", q);
+    assert.equal(engine.scoreMaterial(query, electricalItem({ [insulator]: "insulating" })).bucket, "verified", q);
+    assert.equal(engine.scoreMaterial(query, electricalItem({})).bucket, "potential", q);
+    assert.equal(engine.scoreMaterial(query, electricalItem({ [insulator]: "insulating",
+      [conductor]: "conductive" })).bucket, "potential", q);
+  }
+  for (const q of ["无需导电", "不要求绝缘", "不要求导电性", "conductivity not required",
+    "not required to be conductive", "no need for electrical insulation", "prefer non-conductive"]) {
+    assert.ok(!has(q, "electrical") && !has(q, "conductive"), q);
+  }
+  for (const q of ["thermally conductive", "conductive heat transfer", "thermal conductivity",
+    "thermally non-conductive", "non-electrical component", "thermal insulator", "热绝缘"]) {
+    assert.ok(!has(q, "conductive") && !has(q, "electrical"), q);
+  }
+  assert.equal(engine.scoreMaterial("electrically conductive", electricalItem({ [conductor]: "conductive" })).bucket, "verified");
+  assert.equal(engine.scoreMaterial("electrically conductive", electricalItem({ [insulator]: "insulating" })).bucket, "rejected");
+  const unverified = electricalItem({ [conductor]: "conductive" });
+  unverified.evidence.properties[conductor][0].verificationStatus = "unverified";
+  assert.equal(engine.scoreMaterial("不导电", unverified).bucket, "potential");
+  const conflict = engine.scoreMaterial("not conductive", electricalItem({ [insulator]: "insulating",
+    [conductor]: "conductive" })).requirementResults[0];
+  assert.equal(conflict.status, "unverifiable");
+  assert.equal(conflict.evidenceSources.length, 2);
+  assert.ok(has("thermally conductive, electrically insulating", "electrical"));
+  assert.ok(!has("thermally conductive, electrically insulating", "conductive"));
   assert.equal(evaluate("不使用含氟材料，" + strength, [claim(70)]).bucket, "potential");
   assert.equal(evaluate("必须满足特殊未知规范，" + strength, [claim(70)]).bucket, "potential");
   assert.equal(evaluate("优先透明，" + strength, [claim(70)]).bucket, "verified");

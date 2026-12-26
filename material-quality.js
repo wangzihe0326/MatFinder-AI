@@ -2,6 +2,7 @@ const {
   PROPERTY_DEFINITIONS,
   comparisonReading,
   numericEvidenceKey,
+  normalizeValueType,
   PROPERTY_UNITS,
   buildLegacyEvidence,
   finiteNumber
@@ -244,6 +245,18 @@ function physicalConflictIssues(material, evidence) {
   return issues;
 }
 
+function conflictingReadings(byType) {
+  // The spread tolerance applies to like-for-like readings only. Opposite
+  // bounds describe an interval, whose tightest limits must still agree.
+  for (const { min, max } of Object.values(byType)) {
+    if ((max - min) / Math.max(Math.abs(min), 1) > 0.3) return true;
+  }
+  const lower = byType.minimum?.max ?? -Infinity;
+  const upper = byType.maximum?.min ?? Infinity;
+  if (lower > upper) return true;
+  return Boolean(byType.typical && (byType.typical.min < lower || byType.typical.max > upper));
+}
+
 function evidenceConflictIssues(evidence) {
   const issues = [];
   const identity = evidence.identity || {};
@@ -287,20 +300,22 @@ function evidenceConflictIssues(evidence) {
       const number = numeric ? comparisonReading(propertyKey, claim) : finiteNumber(claim.value);
       if (number === null) return;
       // Impact energy per unit length cannot be compared with energy per area.
-      const key = [
+      const key = JSON.stringify([
         numeric && propertyKey !== "impact_strength" ? PROPERTY_UNITS[propertyKey][0] : claim.unit || "unknown",
         normalizeText(claim.testStandard),
-        normalizeText(claim.testCondition)
-      ].join("|");
-      if (!grouped.has(key)) grouped.set(key, []);
-      grouped.get(key).push(number);
+        normalizeText(claim.testCondition),
+        normalizeText(claim.specimen),
+        normalizeText(claim.state)
+      ]);
+      if (!grouped.has(key)) grouped.set(key, Object.create(null));
+      const byType = grouped.get(key);
+      const type = normalizeValueType(claim.valueType);
+      const range = byType[type] ??= { min: number, max: number };
+      range.min = Math.min(range.min, number);
+      range.max = Math.max(range.max, number);
     });
-    for (const values of grouped.values()) {
-      if (values.length < 2) continue;
-      const min = Math.min(...values);
-      const max = Math.max(...values);
-      const denominator = Math.max(Math.abs(min), 1);
-      if ((max - min) / denominator > 0.3) {
+    for (const byType of grouped.values()) {
+      if (conflictingReadings(byType)) {
         issues.push(issue(
           `property_source_conflict:${propertyKey}`,
           `${propertyLabel(propertyKey)} has materially conflicting values under the same stated conditions.`,

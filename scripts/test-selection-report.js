@@ -46,6 +46,8 @@ async function main() {
     page.setDefaultTimeout(7000);
     const errors = [];
     let recalls = 0, failFourth = true, version = generation, catalogVersion = generation;
+    let detailOverride, holdDetail;
+    const detailRequests = [];
     page.on("pageerror", e => errors.push(e.message));
     await context.route("**/*", route => {
       const request = route.request();
@@ -66,7 +68,10 @@ async function main() {
         if (pathname.startsWith("/api/materials/")) {
           const id = decodeURIComponent(pathname.slice("/api/materials/".length));
           if (failFourth && id === "CATALOG-43") return route.fulfill({ status: 404, json: { error: "TEST missing" } });
-          return json({ ...catalog.find(item => item.id === id), generation: catalogVersion });
+          detailRequests.push(id);
+          const detail = structuredClone(detailOverride || catalog.find(item => item.id === id));
+          const response = () => json({ ...detail, generation: catalogVersion });
+          return holdDetail ? holdDetail(response) : response();
         }
         if (pathname === "/api/recommendation-candidates") {
           recalls++;
@@ -223,6 +228,109 @@ async function main() {
     const tg = await page.locator("#compareTableWrap").innerText();
     assert.match(tg, /126 degC/);
     assert.doesNotMatch(tg, /12 deg C/);
+    // An explicit null means there is no proof that two responses use the
+    // same evidence. Reuse the ID, change both the values and decision.
+    catalogVersion = version = null;
+    await page.evaluate(() => loadPublicMaterialPage(1));
+    await routeTo("home");
+    await page.fill("#requirementInput", query);
+    const id = "REJECT-ABS";
+    const openGrade = async () => {
+      await card(id).locator("[data-detail-id]").click();
+      await dialog.locator(".requirement-evidence-table").waitFor();
+      return dialog.innerText();
+    };
+    const revise = (revision, strength, temp) => {
+      const claims = items[3].evidence.properties;
+      Object.assign(claims.tensile_strength[0], { value: strength, evidenceVersion: revision });
+      Object.assign(claims.continuous_use_temperature[0], { value: temp, evidenceVersion: revision });
+    };
+    await page.click("#recommendButton");
+    assert.match(await openGrade(), /0\.042 GPa/);
+    await page.keyboard.press("Escape");
+    revise(8, 0.071, 118);
+    await page.evaluate(() => loadPublicMaterialPage(2));
+    assert.equal(await page.locator("[data-export-report]").count(), 0);
+    assert.equal(await page.evaluate(() => state.activeMaterial), null);
+    await page.click("#recommendButton");
+    const newDetail = await openGrade();
+    assert.match(newDetail, /0\.071 GPa/);
+    assert.doesNotMatch(newDetail, /0\.042 GPa|Evidence version 7\b/);
+    await page.keyboard.press("Escape");
+    const answer = await page.evaluate(() => buildCopilotAnswer("Tensile strength?"));
+    assert.match(answer, /0\.071 GPa.*v8/);
+    assert.doesNotMatch(answer, /0\.042 GPa/);
+    assert.match(await generate(), /0\.071 GPa/);
+    await card(id).locator("[data-compare-id]").click();
+    await page.waitForFunction(value => state.selected.has(value), id);
+    await routeTo("compare");
+    const current = await page.locator("#compareTableWrap").innerText();
+    assert.match(current, /0\.071 GPa/);
+    assert.doesNotMatch(current, /0\.042 GPa/);
+    await routeTo("home");
+    const before = recalls;
+    revise(9, 0.072, 119);
+    await page.click("#recommendButton");
+    await card(id).waitFor();
+    assert.equal(recalls, before + 1);
+    assert.deepEqual(await selected(), []);
+    assert.equal(await page.evaluate(() => state.activeMaterial), null);
+    assert.match(await openGrade(), /0\.072 GPa/);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => materialDetailCache.size + state.recommendationCache.size), 0);
+    // Reordered, more detailed records are legitimate. A conflicting claim
+    // even under the same revision must never appear alongside the decision.
+    detailOverride = structuredClone(items[3]);
+    detailOverride.evidence.properties = Object.fromEntries(Object.entries(detailOverride.evidence.properties).reverse());
+    detailOverride.evidence.properties.tensile_strength[0].source.detailOnly = "Test metadata";
+    assert.match(await openGrade(), /0\.072 GPa/);
+    await page.keyboard.press("Escape");
+    detailOverride.evidence.properties.tensile_strength[0].value = 0.03;
+    await card(id).locator("[data-detail-id]").click();
+    await page.waitForFunction(() => !state.recommendationResult);
+    assert.equal(await page.locator("[data-export-report]").count(), 0);
+    assert.equal(await page.evaluate(() => getCopilotContext().item), null);
+    assert.match(await page.innerText("#loadNotices"), /evidence.*changed/i);
+    assert.equal(await page.inputValue("#requirementInput"), query);
+    detailOverride = null;
+    await page.click("#recommendButton");
+    await card(id).waitFor();
+    // An older, delayed detail cannot claim a comparison slot after a resubmit.
+    let release;
+    const requested = page.waitForRequest(req => req.url().endsWith("/materials/" + id));
+    holdDetail = respond => { release = respond; };
+    await card(id).locator("[data-compare-id]").click();
+    await requested;
+    revise(10, 0.073, 120);
+    await page.click("#recommendButton");
+    await card(id).waitFor();
+    holdDetail = null;
+    const beforeRelease = detailRequests.length;
+    const stale = page.waitForEvent("requestfinished", req => req.url().endsWith("/materials/" + id));
+    await release();
+    await stale;
+    assert.match(await openGrade(), /0\.073 GPa/);
+    assert.deepEqual(await selected(), []);
+    assert.deepEqual(detailRequests.slice(beforeRelease), [id]);
+    assert.deepEqual(await page.evaluate(() => [state.compareErrors.size, compareSelectionIntents.size]), [0, 0]);
+    await saveScreen(dialog, "unsealed-detail-v10");
+    await page.keyboard.press("Escape");
+    for (const change of [
+      detail => { detail.evidence.properties.tensile_strength[0].source.sourceDate = "2026-01-01"; },
+      detail => { detail.evidence.properties.tensile_strength[0].testCondition = "wet"; },
+      detail => { detail.evidence.certifications.push({ certificationName: "TEST", scope: "unconfirmed" }); }
+    ]) {
+      detailOverride = structuredClone(items[3]);
+      change(detailOverride);
+      await card(id).locator("[data-compare-id]").click();
+      await page.waitForFunction(() => !state.recommendationResult);
+      assert.equal(await page.locator("[data-export-report]").count(), 0);
+      assert.deepEqual(await selected(), []);
+      detailOverride = null;
+      await page.click("#recommendButton");
+      await card(id).waitFor();
+    }
+    console.log("F10 null generations v7-v10, detail/answers/comparison/report, evidence drift and late response PASS");
     assert.deepEqual(errors, []);
     console.log("F09 version mismatch blocked, no unexpected network, AI or page errors PASS");
   } finally {

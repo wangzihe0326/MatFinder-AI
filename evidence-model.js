@@ -205,12 +205,18 @@ function normalizeMaterialSource(source) {
 function normalizePropertyEvidence(row, identity = {}) {
   const numeric = finiteNumber(row.value ?? row.value_numeric);
   const text = nullableText(row.value_text);
+  // Only carry explicit property-level dimensions. The current SQLite rows
+  // express these in test_condition and must not inherit a material's state.
+  const state = nullableText(row.state);
+  const specimen = nullableText(row.specimen);
   return {
     propertyKey: row.propertyKey ?? row.property_key,
     value: numeric !== null ? numeric : text,
     unit: nullableText(row.unit),
     testStandard: nullableText(row.testStandard ?? row.test_standard),
     testCondition: nullableText(row.testCondition ?? row.test_condition),
+    ...(state ? { state } : {}),
+    ...(specimen ? { specimen } : {}),
     valueType: normalizeValueType(row.valueType ?? row.value_type),
     verificationStatus: normalizeVerificationStatus(row.verificationStatus ?? row.verification_status),
     confidenceLevel: normalizeConfidenceLevel(row.confidenceLevel ?? row.confidence_level),

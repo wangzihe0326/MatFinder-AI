@@ -3,6 +3,7 @@
   "description": "Frozen review evidence, not learned from the current checkout. Function/callsite identities classify known execution paths. Closed source inventory and frozen canonical UTF-8 source-text SHA-256 hashes bind transitive SQL producers/aliases/constants. CRLF and lone CR are normalized to LF; BOM and other content are preserved. Substantive source changes remain fail-closed and require explicit renewed review; no wildcard sink approval or source formatter.",
   "excluded": [
     "scripts/test-api-protection.js",
+    "scripts/test-engineering-audit.js",
     "scripts/test-engineering-evidence.js",
     "scripts/test-engineering-numbers.js",
     "scripts/test-engineering-qualitative.js",
@@ -107,21 +108,21 @@
     "catalog-policy.js": "9c04aae09375a75f154312996c1056eaeb46fd58120125bd4fe2d98bce315c1b",
     "catalog-stats-artifact.js": "af2e2eb143c62140a561a14ff064701960d34c60d009968b015f4f201af87edb",
     "data/materials.js": "aa2fe3253ca2343a37311d6254b65f9147e8cea70e2d6c2e10e0530f7ba66b7f",
-    "evidence-model.js": "4f5327865b82919845ff5a27a88b73714471ccabaaf5452b29d1b9382a879853",
+    "evidence-model.js": "37e6a498273fa586b5e0c1a9eaaa04459f75ed36c2e2e67474198f5d4f68c820",
     "evidence-validator.js": "4016ca606e5ab0ce573669fa15c7236194aea0d512b0cfb6b2a93d0feee49d88",
-    "material-quality.js": "99c4569edd33b55728057b63a915a0db0a39bfc660b49597524ce2298892f1ab",
+    "material-quality.js": "19afe8ed310c140ae8b9ce4db222393a130388321f2ac696d274f691935ba32f",
     "material-repository.js": "1eee8e851c3b5c92f02870b350ad021adb7c59fc5e5b56aba44a6a967401707d",
     "openai-responses.js": "5135fb5f74e9d12cd844075db8318c0aae2bd11c95d1a480a259d651b3d2bf49",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
     "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
-    "public/app.js": "1dfba439b709485ae10b5d8f6a5c759ddabc90a9870dd9b58922515ddb69bf1f",
-    "public/assets/explorer/explorer.js": "d19cf9eeb1da2e5288c17da7d2adab2deefb9333e2ef84fa7e52f8aaffa0014e",
+    "public/app.js": "0d3cda657160a270a62e0cff6e3d15ea7eb5209a78d0f15af9b744365ac58d0a",
+    "public/assets/explorer/explorer.js": "6b6898a03bb83334e5ffe4ccdc025ea6781f019a18cb10ca891bb60909f71352",
     "public/assets/explorer/samples.js": "b1f90f9071f4cb7cd392ab6763e1b81f6c3d39ca59fd879909f2cc60b560f62f",
     "public/catalog-layer.js": "933b580b5a1695caf90816c1ea53e12879c02e6831ae25152761621d88454a08",
     "public/catalog-search.js": "3aa192ef608f264096e66a76066199e33b353d23c7e6afe64efdd2fbc3052cf5",
     "public/config.js": "ca0ccabb8f0605989cc36f5b57e64aa32d482f95bd3d82336dae9146c5a36a36",
     "public/polymer-families.js": "00b9084cad9137aeca68843f649b55652af1cd69078290e99d4fc999e2dcacb9",
-    "public/recommendation-engine.js": "084d48b923781eb28cb86dfb4bdff6adc241a2d89d55504b15592f75c492fce8",
+    "public/recommendation-engine.js": "877455554c5be6425851c4248cfe8a34cc451175858355c8073048d9e1ac0eac",
     "schema-contract.js": "7febf91aaf81cab477c1f5f521da8edb9265455aff8e1af26ff753d0e414e8c3",
     "scripts/additional-materials.js": "ce099c5de919255196f23982d3ef58d2454f9759448f6defcdfbd23703b007dd",
     "scripts/analyze-database-storage.py": "47633ad999f25c070273db6c978fbe57d3c9591f0eabc2bdf65438e58b43a137",
@@ -278,7 +279,7 @@
     {
       "file": "material-quality.js",
       "owner": "evidenceConflictIssues",
-      "bodySHA256": "308e3af83342ab2c03a754db9a2b3cf0a4ea6ce7de58f222a8eb67ca336e611b",
+      "bodySHA256": "1965da2305949a2980bc07547241a737cdec234f13d3ef4d4503d171f42a9ded",
       "sites": [
         {
           "api": "get",
@@ -986,7 +987,7 @@
     {
       "file": "public/app.js",
       "owner": "resolveMaterialById",
-      "bodySHA256": "52d82160bfeeb47c08710b3d72cdf6b61f618fd1a6731468db9feede2e1edda9",
+      "bodySHA256": "002e443517f09c9233d602681f0eccfcda099d6952a211d470443ef8f7544526",
       "sites": [
         {
           "api": "get",
@@ -1024,7 +1025,7 @@
     {
       "file": "public/app.js",
       "owner": "runRecommendation",
-      "bodySHA256": "3d2fed701e5a87edc410871cca22009c6f74d54ce1bfde61eee465121f3c1332",
+      "bodySHA256": "a4be7aa5ac17f1024b727bbd1c84f40b15ca49e4de5ce603360f171bf1aef52f",
       "sites": [
         {
           "api": "get",
@@ -1100,7 +1101,7 @@
     {
       "file": "public/assets/explorer/explorer.js",
       "owner": "onclick/startExplorer/idf/mag/match",
-      "bodySHA256": "8d22a3f53c2cb69722069ca9d0eb11317c689c22215f148338e29219d98a0f91",
+      "bodySHA256": "410cabd0f681ea3ec655c58e6f240d98d88b58f45f53c7ed1731f3b598b38e70",
       "sites": [
         {
           "api": "get",
@@ -1113,7 +1114,7 @@
     {
       "file": "public/assets/explorer/explorer.js",
       "owner": "onclick/startExplorer/idf/mag/parseExclusions",
-      "bodySHA256": "401097e1025a27e20c10538415efa57a5d83454becb55ea4858d4b4ed5256510",
+      "bodySHA256": "9352d9256838dc28eb8d6018309f52935557180d474995056221b908cf313b05",
       "sites": [
         {
           "api": "exec",
@@ -1151,7 +1152,7 @@
     {
       "file": "public/recommendation-engine.js",
       "owner": "parseRequirement",
-      "bodySHA256": "859b85c1f433002c5af731fd1ef9e6d848e3a012f45f599fedfbeac2a3d4254f",
+      "bodySHA256": "595ce7ef8bf35f1177e16fcf3774b36f0c49370d0a25332126e5be1fe11f6edb",
       "sites": [
         {
           "api": "get",

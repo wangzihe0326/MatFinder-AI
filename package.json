@@ -22,7 +22,7 @@
     "test:explorer-matching": "node scripts/test-explorer-matching.js",
     "test:phase-a-boundaries": "node scripts/test-phase-a-boundaries.js",
     "test:workspace-recovery": "node scripts/test-workspace-recovery.js",
-    "test:engineering": "node scripts/test-engineering-numbers.js && node scripts/test-engineering-qualitative.js && node scripts/test-engineering-evidence.js",
+    "test:engineering": "node scripts/test-engineering-numbers.js && node scripts/test-engineering-qualitative.js && node scripts/test-engineering-evidence.js && node scripts/test-engineering-audit.js",
     "catalog:prepare": "python -B scripts/catalog_release.py",
     "test:ai-evidence": "node scripts/test-ai-evidence.js && node scripts/test-api-protection.js --evidence-only && node scripts/test-ai-roundtrip.js",
     "test:phase-e": "npm run test:ai-evidence && npm run test:phase-d",

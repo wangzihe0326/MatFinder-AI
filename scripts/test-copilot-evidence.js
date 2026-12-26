@@ -89,6 +89,22 @@ async function main() {
     assert.match(await ask("熔点？"), /252 degC.*ISO 11357-3/);
     assert.match(await ask("用途？"), /Harnesses/);
     assert.match(await ask("HDT 0.45 MPa？"), /证据不足/);
+    // Equivalent pressures must take the same path even when no claim matches.
+    const at045 = ["450 kPa", "450 千帕", "0.45 兆帕", "0.45 兆帕斯卡", "0.00045 GPa",
+      "0.00045 吉帕", "450000 Pa", "4.5 bar", "0.45 N/mm²", "０．４５ ＭＰａ", "0,45 MPa"];
+    for (const load of at045) {
+      const answer = await ask("HDT " + load + "？");
+      assert.match(answer, /0\.45 MPa.*证据不足/, load);
+      assert.doesNotMatch(answer, /125 degC|已验证/);
+    }
+    for (const question of ["HDT 450?", "HDT 0.45 kg?", "HDT 0.45 MPa / 1800 kPa?",
+      "热变形温度不低于 1.8 MPa？", "HDT 0.45~1.8 MPa?", "HDT 1..8 MPa?", "HDT ≥1.8 MPa?",
+      "HDT -1.8 MPa?", "HDT at 1,800 kPa?", "HDT 1.8 MPa or 0.45?"]) {
+      const answer = await ask(question);
+      assert.match(answer, /请.*载荷/, question);
+      assert.doesNotMatch(answer, /125 degC|已验证/);
+    }
+    assert.match(await ask("HDT1.8MPa？"), /125 degC.*1\.8 MPa/);
     assert.doesNotMatch(await conversation.innerText(), /已隔离|已阻断|GRADE-B/);
     assert.match(await ask("本周售价？"), /现有规则无法判断/);
     assert.match(await ask("为什么推荐？"), /没有该牌号的推荐结论/);
@@ -99,6 +115,13 @@ async function main() {
     const specified = await ask("HDT 0.45 MPa？");
     assert.match(specified, /140 degC.*0\.45 MPa/);
     assert.doesNotMatch(specified, /125 degC/);
+    for (const load of at045) {
+      const answer = await ask("热变形温度，载荷 " + load);
+      assert.match(answer, /140 degC.*0\.45 MPa/, load);
+      assert.doesNotMatch(answer, /125 degC/);
+    }
+    assert.match(await ask("HDT 450 kPa (0.45 MPa)?"), /140 degC.*0\.45 MPa/);
+    assert.match(await ask("HDT 1.8 兆帕？"), /125 degC.*1\.8 MPa/);
     assert.match(await ask("HDT 的载荷？"), /125 degC.*1\.8 MPa[\s\S]*140 degC.*0\.45 MPa/);
     console.log("F17 GRADE-A: 107 degC, HDT 125 at 1.8 MPa, Tg 56, Tm 252, Harnesses PASS");
 
@@ -107,6 +130,14 @@ async function main() {
     assert.match(await page.innerText("#copilotLabel"), /Rule-based/i);
     assert.match(await ask("Temperature?"), /GRADE-B[\s\S]*89 degC.*GRADE-B TDS/);
     assert.match(await ask("HDT at 0.45 MPa?"), /95 degC.*0\.45 MPa/);
+    assert.match(await ask("HDT at 450 kPa?"), /95 degC.*0\.45 MPa/);
+    assert.match(await ask("Heat deflection at 0.0018 GPa?"), /1\.8 MPa.*Insufficient evidence/);
+    for (const question of ["HDT at 0.45 or 1.8 MPa?", "HDT at 0.45 MPa and 1.8 MPa?",
+      "HDT at about 450 kPa?", "HDT not at 450 kPa?", "HDT at 4.5 barsm?", "HDT at 0.45 MPa/s?"]) {
+      const answer = await ask(question);
+      assert.match(answer, /Specify.*load/, question);
+      assert.doesNotMatch(answer, /95 degC|Verified/);
+    }
     assert.match(await ask("Tg?"), /Insufficient evidence/);
     assert.match(await ask("Melting point?"), /240 degC/);
     assert.match(await ask("Applications?"), /Connectors/);
@@ -118,9 +149,32 @@ async function main() {
     await page.selectOption("#languageSelect", "en");
     console.log("F17 GRADE-B: 89 degC, HDT 95 at 0.45 MPa, missing Tg, Tm 240, Connectors PASS");
 
+    const setCondition = testCondition => page.evaluate(value => {
+      state.activeMaterial.evidence.properties.hdt[0].testCondition = value;
+    }, testCondition);
+    for (const reading of ["450 kPa", "0.00045 GPa", "450 千帕", "0.45 兆帕", "4.5 bar"]) {
+      await setCondition(reading);
+      const answer = await ask("HDT at 0.45 MPa?");
+      assert.match(answer, /Verified.*95 degC/);
+      assert.ok(answer.includes(reading), "Preserve the evidence unit");
+    }
+    for (const reading of ["0.45 MPa, 1.8 MPa", "> 450 kPa", "0.45–1.8 MPa",
+      "not 450 kPa", "450", "dry", "0.45 MPa/s"]) {
+      await setCondition(reading);
+      const answer = await ask("HDT at 450 kPa?");
+      assert.match(answer, /Insufficient evidence/, reading);
+      assert.doesNotMatch(answer, /95 degC|Verified/);
+      assert.doesNotMatch(await ask("HDT?"), /95 degC|Verified/);
+    }
+    await setCondition("450 kPa");
+    await page.evaluate(() => { state.activeMaterial.evidence.properties.hdt[0].conflictStatus = "conflicting"; });
+    assert.match(await ask("HDT at 0.45 MPa?"), /Conflicting evidence/);
+    console.log("F17 equivalent loads, ambiguous pressures, missing conditions and conflict handling PASS");
+
     await page.evaluate(() => {
       const props = state.activeMaterial.evidence.properties;
       props.melting_temperature[0].conflictStatus = "conflicting";
+      props.hdt[0].conflictStatus = "none";
       props.hdt[0].testCondition = "dry";
       props.continuous_use_temperature[0].source = {};
     });

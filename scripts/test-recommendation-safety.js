@@ -99,7 +99,7 @@ function fixture(id, overrides = {}) {
     ? [{
         certificationName: "RoHS",
         certificationStatus: "compliant",
-        scope: "TEST FIXTURE ONLY - NOT A REAL CERTIFICATION SCOPE",
+        scope: overrides.scope ?? ("Grade: " + officialSource.commercialGrade),
         verificationStatus: overrides.certificationVerified === false ? "unverified" : "verified",
         confidenceLevel: overrides.certificationVerified === false ? "low" : "high",
         source: {
@@ -237,6 +237,11 @@ async function run() {
   );
 
   const certificationResult = await service.recommend("RoHS required");
+  const ambiguousScope = fixture("AMBIGUOUS", { certificationEvidence: true,
+    scope: "TEST FIXTURE ONLY - NOT A REAL CERTIFICATION SCOPE" });
+  const ambiguousResult = await browserContext.window.MatFinderAI
+    .createRecommendationService({ materials: [ambiguousScope] }).recommend("RoHS required");
+  assert.equal(ambiguousResult.status, "potential_matches");
   assert.ok(
     certificationResult.groups.verifiedMatches.some(
       (entry) => entry.material.id === "HIGH"

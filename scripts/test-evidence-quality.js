@@ -82,6 +82,7 @@ for (const [propertyKey, value, unit, expected] of [
 }
 
 const { assessMaterialQuality } = require("../material-quality");
+const { normalizePropertyEvidence } = require("../evidence-model");
 function dimensionFixture(value, unit) {
   const material = clone(valid);
   material.category = "Plastics";
@@ -119,6 +120,46 @@ for (const [n, unit] of [[35, "MPa"], [0.035, "GPa"]]) {
     assert.equal(assessMaterialQuality(mixed).level, "quarantined");
   }
 }
+
+// F19: the quality gate must distinguish an interval from source disagreement.
+function assertTensileQuality(level, readings) {
+  const material = dimensionFixture(55, "MPa");
+  const properties = material.evidence.properties;
+  const claims = readings.map(reading => ({ ...properties.tensile_strength[0],
+    testStandard: "ASTM D638", testCondition: "23°C", ...reading }));
+  for (const order of [claims, claims.slice().reverse()]) {
+    properties.tensile_strength = order;
+    const quality = assessMaterialQuality(material);
+    assert.equal(quality.level, level, JSON.stringify(readings));
+    assert.equal(quality.issues.some(i => i.code === "property_source_conflict:tensile_strength"),
+      level === "quarantined");
+  }
+}
+
+const lower = { valueType: "minimum", value: 55 };
+const upper = { valueType: "maximum", value: 75 };
+assertTensileQuality("high", [lower, upper]);
+assertTensileQuality("high", [lower, { ...upper, value: 0.075, unit: "GPa" }, { value: 70 }]);
+assertTensileQuality("high", [lower, { ...upper, value: 0.055, unit: "GPa" }]);
+assertTensileQuality("quarantined", [lower, { ...upper, value: 0.054, unit: "GPa" }]);
+assertTensileQuality("quarantined", [lower, upper, { value: 54 }]);
+assertTensileQuality("quarantined", [lower, upper, { value: 76 }]);
+assertTensileQuality("quarantined", [lower, { ...lower, value: 75 }]);
+assertTensileQuality("quarantined", [lower, { ...upper, conflictStatus: "conflicting" }]);
+assertTensileQuality("high", [{ value: 35, state: "dry" }, { value: 65, state: "wet" }]);
+assertTensileQuality("high", [{ value: 35, specimen: "1 mm" }, { value: 65, specimen: "4 mm" }]);
+assertTensileQuality("quarantined", [{ value: 35, state: "DRY" }, { value: 65, state: "dry" }]);
+
+const testRow = { property_key: "tensile_strength", value_numeric: 60, unit: "MPa",
+  test_standard: "ASTM D638", test_condition: "23°C", value_type: "typical" };
+for (const [state, specimen] of [["dry", "1 mm"], ["wet", "4 mm"]]) {
+  const claim = normalizePropertyEvidence({ ...testRow, state, specimen, internal: "not public" });
+  assert.deepEqual([claim.state, claim.specimen, claim.testCondition, claim.valueType],
+    [state, specimen, "23°C", "typical"]);
+  assert.ok(!Object.hasOwn(claim, "internal"));
+}
+const plain = normalizePropertyEvidence(testRow, { state: "dry", specimen: "4 mm" });
+assert.ok(!Object.hasOwn(plain, "state") && !Object.hasOwn(plain, "specimen"));
 
 const invalidRange = clone(valid);
 invalidRange.evidence.properties.density[0].value = 9;

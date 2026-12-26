@@ -798,7 +798,7 @@ async function boundaryAndParityChecks(databasePath) {
     addProperty(database, "MULTI", "dielectric_constant", 3.2, { unit: "1" });
     addProperty(database, "MULTI", "water_absorption", 0.1, { unit: "%" });
     insert(database, "material_certifications", {
-      material_id: "MULTI", certification_name: "RoHS", certification_status: "compliant", scope: "fixture grade",
+      material_id: "MULTI", certification_name: "RoHS", certification_status: "compliant", scope: "Grade: MULTI",
       verification_status: "verified", confidence_level: "high", source_type: "manufacturer",
       source_title: "AD05 certification", source_url: "https://example.invalid/ad05/rohs", source_date: "2026-01-01"
     });
@@ -862,6 +862,9 @@ async function boundaryAndParityChecks(databasePath) {
     assert.equal(ambiguous.status, "potential_matches");
     const certification = await recommend([byId.get("MULTI")], "RoHS compliant");
     assert.equal(certification.status, "verified_matches");
+    const unspecified = structuredClone(byId.get("MULTI"));
+    unspecified.evidence.certifications[0].scope = "fixture grade";
+    assert.equal((await recommend([unspecified], "RoHS compliant")).status, "potential_matches");
     const rejected = await recommend([byId.get("Q-CONFLICT"), byId.get("Q-NONRANKING"), byId.get("Q-EXPLICIT")], strengthQuery);
     assert.equal(rejected.status, "no_safe_match");
     assert.equal(rejected.recommendations.length, 0);

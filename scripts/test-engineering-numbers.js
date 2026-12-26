@@ -141,4 +141,81 @@ const contextPair = numbers("拉伸强度 60 MPa，ASTM D638，测试条件：23
 assert.deepEqual(Array.from(contextPair, b => [b.testStandard, b.testCondition, b.loadMpa]),
   [["ASTM D638", "23°C", undefined], ["ASTM D648", undefined, 1.8]]);
 assert.equal(evaluate("拉伸强度 > 50 MPa 且 ≤ 80 MPa", strength, 85, "MPa").bucket, "rejected");
+
+// F04. Check both the decision at the boundary and its direction. A parser
+// that blocks every unfamiliar sentence would fail the positive controls.
+for (const phrase of [
+  "cannot exceed 50 MPa", "must not exceed 50 MPa", "can't exceed 50 MPa",
+  "shall not exceed 50 MPa", "must not be greater than 50 MPa", "never exceed 50 MPa",
+  "may not be above 50 MPa", "up to 50 MPa", "50 MPa max", "50 MPa maximum",
+  "50 MPa at most", "50 MPa or lower", "limited to 50 MPa", "capped at 50 MPa",
+  "不得超过 50 MPa", "上限为 50 MPa", "最高 50 MPa", "最大 50MPa", "不可以超过50 MPa",
+  "不应该超过50 MPa", "上界 50 MPa", "最大允许值 50 MPa"
+]) {
+  const query = "tensile strength " + phrase;
+  expectOne(query, strength, "<=", 50);
+  for (const value of [49, 50, 51]) {
+    assert.equal(evaluate(query, strength, value, "MPa").bucket, value <= 50 ? "verified" : "rejected", query);
+    checks++;
+  }
+}
+expectOne("TS cannot fall below 50 MPa", strength, ">=", 50);
+expectOne("TS 50 MPa at least", strength, ">=", 50);
+for (const q of ["TS 50 MPa max or higher", "TS ≥50 MPa max", "TS ≤50 MPa minimum", "拉伸强度限值：50 MPa"]) {
+  assert.notEqual(evaluate(q, strength, 50, "MPa").bucket, "verified", q);
+}
+
+// F05. A typical reading cannot establish a guarantee in either direction.
+for (const [query, kind, value] of [
+  ["拉伸强度须保证不低于50 MPa", "minimum", 55],
+  ["拉伸强度的最小值≥50 MPa", "minimum", 55],
+  ["拉伸强度≥50 MPa，要求保证值", "minimum", 55],
+  ["tensile strength minimum value ≥ 50 MPa", "minimum", 55],
+  ["guarantee tensile strength ≥ 50 MPa", "minimum", 55],
+  ["保证拉伸强度 ≤ 50 MPa", "maximum", 45],
+  ["tensile strength 50 MPa max, guaranteed", "maximum", 45]
+]) {
+  assert.ok(numbers(query)[0].guaranteed);
+  assert.equal(evaluate(query, strength, value, "MPa").bucket, "potential");
+  assert.equal(evaluate(query, strength, value, "MPa", { valueType: kind }).bucket, "verified");
+  assert.match(engine.describeNumeric(numbers(query)[0], "zh"), /保证值/);
+}
+
+// F06/F19. Select the load, state, temperature and specimen from one reading.
+const hdt = "HDT at 1800 kPa ≥150°C, test condition: 4 mm";
+for (const q of ["HDT 1.8MPa ≥150°C，样品厚度4mm", "HDT 1.8MPa ≥150°C, sample 4mm"]) {
+  assert.equal(evaluate(q, "hdt", 160, "degC", { testCondition: "1.8 MPa, 1.5 mm" }).bucket, "potential", q);
+  assert.equal(evaluate(q, "hdt", 160, "degC", { testCondition: "1.8 MPa, 4 mm" }).bucket, "verified", q);
+}
+for (const prefix of ["<", ">", "not ", "非", "约", "0.5-"]) {
+  for (const testCondition of [prefix + "1.8 MPa, 4 mm", "1.8 MPa, " + prefix + "4 mm"]) {
+    assert.equal(evaluate(hdt, "hdt", 160, "degC", { testCondition }).bucket, "potential", testCondition);
+  }
+}
+assert.equal(numbers(hdt)[0].loadMpa, 1.8);
+assert.equal(numbers(hdt)[0].thicknessMm, 4);
+for (const [testCondition, specimen, expected] of [
+  ["1.8 MPa, 4.00 mm", undefined, "verified"], ["1800 kPa", "4 mm", "verified"],
+  ["1.8 MPa", undefined, "potential"], ["0.45 MPa", "4 mm", "potential"],
+  ["1.8 MPa, 14 mm", "4 mm", "potential"], ["1.8 MPa, 1.5 mm", undefined, "potential"],
+  ["1.8 MPa, 0.45 MPa", "4 mm", "potential"]
+]) assert.equal(evaluate(hdt, "hdt", 160, "degC", { testCondition, specimen }).bucket, expected);
+const wet = "拉伸强度 ≥ 50 MPa，湿态，试验条件：23°C 4 mm";
+for (const q of ["拉伸强度≥50 MPa，状态为湿态", "拉伸强度≥50 MPa，湿润态", "tensile strength≥50 MPa, measured wet"]) {
+  for (const testCondition of ["23°C dry", "23°C non-wet", "23°C 未在湿态测试"]) {
+    assert.equal(evaluate(q, strength, 70, "MPa", { testCondition }).bucket, "potential", q + testCondition);
+  }
+  assert.equal(evaluate(q, strength, 70, "MPa", { testCondition: "23°C wet" }).bucket, "verified", q);
+}
+assert.equal(numbers(wet)[0].state, "wet");
+assert.match(engine.describeNumeric(numbers(wet)[0], "zh"), /4 mm.*湿态/);
+for (const [testCondition, state, specimen, expected] of [
+  ["23 degC", "wet", "4 mm", "verified"], ["23°C wet 4 mm", null, null, "verified"],
+  ["23°C dry", "wet", "4 mm", "potential"], ["23°C", "调湿态", "4 mm", "potential"],
+  ["23°C wet", null, "14 mm", "potential"], ["123°C wet", null, "4 mm", "potential"],
+  ["23°C", null, "4 mm", "potential"]
+]) assert.equal(evaluate(wet, strength, 70, "MPa", { testCondition, state, specimen }).bucket, expected);
+for (const [query, reading] of [["TS ≥ 50 MPa, wet and dry", "wet"], ["TS ≥ 50 MPa, 1 mm, 4 mm", "4 mm"]]) {
+  assert.notEqual(evaluate(query, strength, 70, "MPa", { testCondition: reading }).bucket, "verified");
+}
 console.log(`Engineering numeric regressions PASS (${checks} boundary, parsing and refusal cases plus context and conversion pairs)`);

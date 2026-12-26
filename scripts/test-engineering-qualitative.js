@@ -17,9 +17,9 @@ const property = (propertyKey, value, options = {}) => ({
   [propertyKey]: [{ ...verified, propertyKey, value, testStandard: "Fixture", testCondition: "23 °C", ...options }]
 });
 const tensile = property("tensile_strength", 70, { unit: "MPa", testStandard: "ISO 527", valueType: "typical" });
-function evaluate(query, properties, certifications = []) {
+function evaluate(query, properties, certifications = [], extraIdentity = {}) {
   const item = {
-    name: "Test", id: "TEST",
+    name: "Test", id: "TEST", ...extraIdentity,
     data_quality: { level: "high", confidence_level: "high", verification_status: "verified", recommendation_eligible: true },
     evidence: { identity: { commercialGrade: "T-100" }, properties, certifications }
   };
@@ -53,12 +53,42 @@ for (const proof of [
   { ...certificate("RoHS"), verificationStatus: "unverified" }, { ...certificate("RoHS"), source: {} }
 ]) decision(evaluate("RoHS", {}, [proof]), "RoHS", "unverifiable");
 decision(evaluate("RoHS", {}, [certificate("Ro")]), "RoHS", "unknown");
+for (const status of ["non-compliant", "not compliant", "expired"]) {
+  decision(evaluate("RoHS", {}, [certificate("RoHS", status, "Unspecified scope")]), "RoHS", "not_satisfied");
+}
+decision(evaluate("RoHS", {}, [certificate("RoHS", "compliant", "Unspecified scope")]), "RoHS", "unverifiable");
 decision(evaluate("FDA", {}, [certificate("FDA 21 CFR 177.1580", "approved", "other grade: X-200 only")]),
   "FDA", "unverifiable");
 const conflicting = [certificate("RoHS"), certificate("RoHS", "noncompliant")];
 for (const pair of [conflicting, [...conflicting].reverse()]) {
   decision(evaluate("RoHS", {}, pair), "RoHS", "unverifiable");
 }
+// Only explicit, whole-grade bindings count. A single matching word inside a
+// restricted or unresolved scope is not a grant for every variant of that grade.
+for (const scope of ["T-100", "Ｔ－１００", "Valid only for grade T-100", "Only grades X-200 and T-100",
+  "仅适用于牌号 T-100、X-200", "牌号：T-100", "T-100 only", "仅限 T-100"]) {
+  const result = evaluate("RoHS", {}, [certificate("RoHS", "compliant", scope)]);
+  decision(result, "RoHS", "satisfied");
+  assert.equal(result.bucket, "verified", scope);
+}
+for (const scope of ["Only grades T-1000 and T-100B", "Valid for grade T-100 except black",
+  "T-100，仅限华北", "适用范围待确认", "pending", "all grades", "T-100 excluding X-200",
+  "牌号：X-200 或 T-1000", "For grades X-200 and Z-300", "仅限 X-200", ["T-100"]]) {
+  decision(evaluate("RoHS", {}, [certificate("RoHS", "compliant", scope)]), "RoHS", "unverifiable");
+}
+for (const scope of ["Excludes grade T-100", "All grades except X-200 and T-100",
+  "T-100 excluded", "不适用于牌号 T-100", "仅限 T-100，排除 T-100"]) {
+  decision(evaluate("RoHS", {}, [certificate("RoHS", "compliant", scope)]), "RoHS", "not_satisfied");
+}
+for (const name of ["RoHS pending approval", "RoHS not certified", "RoHS 仅限X-200", "RoHS 不合格"]) {
+  decision(evaluate("RoHS", {}, [certificate(name)]), "RoHS", "unverifiable");
+}
+decision(evaluate("RoHS 2", {}, [certificate("RoHS 2.0")]), "RoHS", "satisfied");
+decision(evaluate("RoHS 3", {}, [certificate("RoHS 2.0")]), "RoHS", "unverifiable");
+decision(evaluate("FDA", {}, [certificate("FDA 21 CFR 177.1580")]), "FDA", "satisfied");
+decision(evaluate("RoHS", {}, [certificate("RoHS")], { commercialGrade: "X-200" }), "RoHS", "unverifiable");
+decision(evaluate("RoHS", {}, [certificate("RoHS", ["compliant"])]), "RoHS", "unverifiable");
+decision(evaluate("RoHS", {}, [certificate(["RoHS"])]), "RoHS", "unverifiable");
 for (const query of ["must reach 50 MPa tensile strength", "无需 RoHS", "RoHS is not required"]) {
   assert.equal(engine.parseRequirement(query).certificationRequirements.length, 0, query);
 }
@@ -79,6 +109,38 @@ for (const [suffix, expected] of [["", "unverifiable"], [" at 3 mm", "unverifiab
   const result = evaluate("UL94 V0 at 1.5 mm", property("flame_rating", "V-0" + suffix),
     [certificate("UL 94 V-0" + suffix)]);
   decision(result, "UL 94", expected);
+}
+
+// Parse the complete result, not a target class mentioned in a failure or plan.
+for (const [value, expected] of [
+  ["未通过 V-0", "not_satisfied"], ["V-0 不符合", "not_satisfied"],
+  ["V-0 test failed", "not_satisfied"], ["does not meet V-0", "not_satisfied"],
+  ["failed to achieve V-0", "not_satisfied"], ["目标 V-0", "unverifiable"],
+  ["V-0 not tested", "unverifiable"], ["V-0 awaiting approval", "unverifiable"],
+  ["V-0 or V-1", "unverifiable"], ["V-0 at 1.5 mm, HB at 0.8 mm", "unverifiable"],
+  ["V-0", "satisfied"], ["V0 (1.50 mm)", "satisfied"], ["阻燃等级：V-0", "satisfied"]
+]) {
+  const result = evaluate("UL 94 V-0, tensile strength at least 50 MPa",
+    { ...tensile, ...property("flame_rating", value) }, [certificate("UL 94 " + value)]);
+  decision(result, "flame_rating", expected);
+  decision(result, "UL 94", expected);
+  decision(result, "tensile_strength", "satisfied");
+}
+for (const [specimen, expected] of [["1.50 mm", "satisfied"], ["0.8 mm", "unverifiable"],
+  ["1.5–3 mm", "unverifiable"], ["", "unverifiable"]]) {
+  decision(evaluate("阻燃 V-0 1.5 mm", property("flame_rating", "V-0", { specimen })), "flame_rating", expected);
+}
+decision(evaluate("阻燃 V-0", property("flame_rating", "V-0", { testCondition: "1.5 mm; fail" })),
+  "flame_rating", "not_satisfied");
+decision(evaluate("阻燃 V-0", property("flame_rating", "not tested", { testCondition: "V-0" })),
+  "flame_rating", "unverifiable");
+for (const [scope, expected] of [
+  ["Grade: T-100; V-0 at 1.5 mm", "satisfied"], ["Grade: X-200; V-0 at 1.5 mm", "unverifiable"],
+  ["Grade: T-100; V-0 at 3.0 mm", "unverifiable"], ["Grade: T-100; HB at 1.5 mm", "not_satisfied"],
+  ["Grade: T-100; V-0 fail at 1.5 mm", "not_satisfied"], ["Grade: T-100; target V-0 at 1.5 mm", "unverifiable"]
+]) {
+  decision(evaluate("UL 94 V-0 at 1.5 mm", property("flame_rating", "V-0 at 1.5 mm"),
+    [certificate("UL 94", "certified", scope)]), "UL 94", expected);
 }
 
 // E098–110 and bilingual equivalents. Different properties cannot substitute for one another.

@@ -248,15 +248,27 @@ function nearby(q){
 }
 // Only treat explicit families and categories as hard filters. Keep screening
 // examples separate from commercial catalog queries and verified properties.
+const alloyName=/铝合金|\b(?:aluminum|al)[ -]+alloys?\b/
+const aluminumName=/铝材|\baluminum\b(?![ -]+alloys?\b)/
+function isAluminumAlloy(r){return r.cat==='Metals'&&r.zh.startsWith('铝合金')}
 const families=[
  [/不锈钢|stainless steel|\binox\b/,r=>/stainless/.test(r.title)],
- [/铝合金|\b(?:aluminum|al)[ -]+alloys?\b/,r=>r.cat==='Metals'&&r.zh.startsWith('铝合金')],
- [/铝材|\baluminum\b(?![ -]+alloys?\b)/,r=>/aluminum/.test(r.title)],
+ [alloyName,isAluminumAlloy],
+ [aluminumName,r=>/aluminum/.test(r.title)],
  [/钛合金|\btitanium\b/,r=>/titanium/.test(r.title)],
  [/硅胶|硅橡胶|\bsilicone rubber\b/,r=>/silicone/.test(r.title)],
  [/尼龙|\bnylon\b/,r=>/polyamide|nylon/.test(r.title)],
  [/碳纤维|\bcarbon fib(?:er|re)\b/,r=>/carbon[- ]fib|^cf[-/]/.test(r.title)]
 ]
+function requestedFamilies(q){
+ // The broad word "aluminum" must not undo a narrower alloy requirement.
+ // A separate alternative such as "aluminum alloy or titanium" stays valid.
+ const alloy=alloyName.test(q)
+ const strict=alloy&&/(?:必须|只能|仅限|要求|限定|指定|只用)\s*(?:是|为|使用|采用|选用|用)?\s*铝合金|铝合金限定|\b(?:must (?:be|use)|only|restricted to|required to be)\s+(?:an? )?(?:aluminum|al)[ -]+alloys?\b|\b(?:aluminum|al)[ -]+alloys? (?:only|required)\b/.test(q)
+ const alternatives=/铝合金\s*或|\b(?:aluminum|al)[ -]+alloys? or\b/.test(q)
+ if(strict&&!alternatives)return [isAluminumAlloy]
+ return families.filter(([re])=>!(alloy&&re===aluminumName)&&re.test(q)).map(([,test])=>test)
+}
 function categories(q){
  const tokens=words(q)
  return Object.keys(cats).filter(k=>q.includes(cats[k])||tokens.includes(k.toLowerCase().replace(/s$/,''))||tokens.includes(k.toLowerCase()))
@@ -276,7 +288,7 @@ const exclusionTerms=unique([
  '不锈钢','硅橡胶','铝合金','铝材','钛合金','碳纤维','尼龙','硅胶','stainless steel','inox',
  'aluminum','aluminum alloy','aluminum alloys','titanium','carbon fiber','carbon fibre','silicone rubber','nylon'
 ]).sort((a,b)=>b.length-a.length)
-const exclusionCue=/(?:禁止|禁用|不要|不用|不想用|不考虑|不含|不能|不允许|不采用|不使用|避免|排除|去除|除去|除了|不需要)\s*(?:使用|采用|包含|用)?\s*|\b(?:without|exclude|excluding|avoid|except(?: for)?|no|not(?: use| using| made of)?)\b\s*/
+const exclusionCue=/(?:严禁|禁止|禁用|不要|不用|不想用|不考虑|不需要|不允许|不准|不许|不得|不能|不可(?:以)?|不应(?:该)?|不(?=含|采用|使用|选用|添加|包含)|避免|排除|去除|除去|除了)\s*(?:使用|采用|选用|包含|含有|含|添加|加入|掺入|用|是|有|为)?\s*|\b(?:without|exclude|excluding|avoid|except(?: for)?|free (?:of|from)|no|(?:not|cannot|never|(?:ca|do|does|must|should)n['’]t)(?: be)?(?: (?:use|using|contain|include|select|made of|made from))?)\b\s*/
 function exclusionTerm(text){
  return exclusionTerms.find(key=>text.startsWith(key)&&
   !(/[a-z0-9]$/.test(key)&&/^[a-z0-9-]/.test(text.slice(key.length))))
@@ -297,16 +309,47 @@ function excludes(term){
  const cat=categories(term)
  if(cat.length)return r=>cat.includes(r.cat)
 }
+// A trailing prohibition applies to the entire material list immediately
+// before it. Never reinterpret an unknown list member as a positive request.
+function trailingTerm(text){
+ return exclusionTerms.find(key=>text.endsWith(key)&&
+  !(/^[a-z0-9]/.test(key)&&/[a-z0-9-]$/.test(text.slice(0,-key.length))))
+}
+function stripPostfix(input,forbidden){
+ const postfix=/\b(?:(?:is|are|was|were)\s+)?(?:prohibited|banned|forbidden|disallowed|not (?:allowed|permitted|acceptable)|(?:must|shall|should) not be used)\b|(?:均|都)?(?:禁用|(?:禁止|不得|不可|不能)(?:使用|用))(?=\s*(?:[,;。.]|$))/g
+ let rest='',start=0
+ for(const marker of input.matchAll(postfix)){
+  let left=input.slice(start,marker.index).trimEnd()
+  while(true){
+   const term=trailingTerm(left)
+   const predicate=term&&excludes(term)
+   if(!predicate)return null
+   forbidden.push(predicate)
+   left=left.slice(0,-term.length).trimEnd()
+   const sep=left.match(/(?:以及|或者|及|和|或|与|、|&|\+|\/|,|\b(?:and|or))$/)
+   if(!sep)break
+   const before=left.slice(0,sep.index).trimEnd()
+   // Leave a preceding independent clause to the prefix parser.
+   if(sep[0]===','&&(!trailingTerm(before)||exclusionCue.test(before)))break
+   left=before
+  }
+  rest+=left+' '
+  start=marker.index+marker[0].length
+ }
+ return rest+input.slice(start)
+}
 function parseExclusions(input){
+ const forbidden=[]
+ input=stripPostfix(input,forbidden)
+ if(input===null)return null
  let rest=input.replace(/\bnon[ -]?metals?(?:lic)?\b/g,'without metal')
   .replace(/\bnon[ -](?=[a-z])/g,'without ')
-  .replace(/\b([a-z][a-z0-9/-]*)[ -]free\b/g,'without $1')
+  .replace(/\b([a-z][a-z0-9/-]*)[ -]free\b(?!\s+(?:of|from)\b)/g,'without $1')
   // Only treat 无/非 as negation before an identifier. Keep 无人机 and 非常 intact.
   .replace(/[无非]\s*/g,(word,i,s)=>exclusionTerm(s.slice(i+word.length))?'禁用':word)
   .replace(/(^|[^排去])除[了去]?\s*([^,。;]{1,48}?)(?:以外|之外|外)/g,'$1禁用$2 ')
   .replace(/(^|[,。;\s])([^,。;\s]{1,48}?)(?:以外|之外)/g,'$1禁用$2 ')
  let positive='',cue
- const forbidden=[]
  while((cue=exclusionCue.exec(rest))){
   positive+=rest.slice(0,cue.index)+' '
   rest=rest.slice(cue.index+cue[0].length)
@@ -358,8 +401,8 @@ function match(q){
  q=query
  const cases=nearby(q)
  const direct=[],ranked=[]
- const scope=categories(q), requested=families.filter(([re])=>re.test(q))
- const candidates=library.filter(r=>(!scope.length||scope.includes(r.cat))&&(!requested.length||requested.some(([,test])=>test(r)))&&!forbidden.some(f=>f(r)))
+ const scope=categories(q), requested=requestedFamilies(q)
+ const candidates=library.filter(r=>(!scope.length||scope.includes(r.cat))&&(!requested.length||requested.some(test=>test(r)))&&!forbidden.some(f=>f(r)))
  const parts=words(q).filter(t=>/^[a-z0-9]+$/.test(t)&&t.length>=2)
  const explicit=q?unique(library.filter(r=>!r.gen&&((r.zh.length>=2&&q.includes(r.zh))||parts.includes(r.cc)||norm(r.code)===q)).map(r=>r.code)):[]
  for(const r of candidates){

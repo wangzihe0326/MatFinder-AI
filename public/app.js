@@ -1,7 +1,10 @@
 let materials = [];
 let polymerFamilies = [];
 let catalogLayerStats = null;
-let catalogPageGeneration = null;
+// Undefined belongs to older APIs. An explicit null means the server could
+// not attest the version, so IDs cannot carry evidence across requests.
+let catalogPageGeneration;
+let evidenceResetNotice = false;
 let pilotStatus = { target: 0, families: [], counts: {}, slots: [] };
 let auditSummary = {};
 let auditMaterials = [];
@@ -1964,8 +1967,12 @@ function renderLoadNotices() {
   if (!catalogLoadError && optionalLoads.stats.status === "error") keys.push("stats");
   if (["families", "materials"].includes(state.route) && optionalLoads.families.status === "error") keys.push("families");
   if (state.route === "pilot" && optionalLoads.pilot.status === "error") keys.push("pilot");
-  area.hidden = !keys.length;
-  area.innerHTML = keys.map(key => `
+  const reset = evidenceResetNotice && !catalogLoadError;
+  area.hidden = !keys.length && !reset;
+  const message = zh
+    ? "证据已变化或无法核对版本。已清除旧记录，请重新评估需求并选择牌号。"
+    : "Evidence changed or its version could not be confirmed. Previous records cleared. Re-evaluate and select grades again.";
+  area.innerHTML = (reset ? "<div role=\"alert\">" + message + "</div>" : "") + keys.map(key => `
     <div><span>${labels[key]}${zh ? "暂时无法加载。" : " could not be loaded."}</span>
       <button type="button" data-retry-load="${key}" ${coolingDown(key) ? "disabled" : ""}>${retryLabel(key)}</button>
     </div>`).join("");
@@ -2062,6 +2069,7 @@ async function loadPublicMaterialPage(page = 1) {
     const payload = await requestApiJson(`/api/materials?${catalogQueryParams(safePage)}`);
     if (requestId !== catalogRequestId) return;
     if (!Array.isArray(payload.items) || !Number.isSafeInteger(payload.total) || payload.total < 0 ||
+        (payload.generation != null && !sameCatalogGeneration(payload.generation, payload.generation)) ||
         !["categories", "performance", "domains"].every(key => Array.isArray(payload.facets?.[key]?.options))) {
       throw new Error("Invalid catalog response");
     }
@@ -2072,12 +2080,14 @@ async function loadPublicMaterialPage(page = 1) {
     }
     const restoring = catalogInitializing || catalogLoadError;
     catalogInitializing = false;
-    if ((catalogPageGeneration && !sameCatalogGeneration(catalogPageGeneration, payload.generation)) ||
-        (!catalogPageGeneration && payload.generation && !restoring)) {
+    const legacy = catalogPageGeneration === undefined && payload.generation === undefined;
+    if ((!restoring || catalogPageGeneration !== undefined) && !legacy &&
+        !sameCatalogGeneration(catalogPageGeneration, payload.generation)) {
+      evidenceResetNotice = Boolean(state.selected.size || state.activeMaterial || state.recommendationResult);
       invalidateCatalogEntities();
       invalidateRecommendations();
     }
-    catalogPageGeneration = payload.generation || null;
+    catalogPageGeneration = payload.generation;
     reconcileCatalogStats();
     materials = payload.items;
     materialCatalogTotal = payload.total;
@@ -2094,8 +2104,8 @@ async function loadPublicMaterialPage(page = 1) {
     if (requestId !== catalogRequestId) return;
     catalogInitializing = false;
     rememberCooldown("catalog", error);
-    if (catalogPageGeneration) invalidateCatalogEntities();
-    catalogPageGeneration = null;
+    if (catalogPageGeneration !== undefined) invalidateCatalogEntities();
+    catalogPageGeneration = undefined;
     pendingCatalogStats ??= catalogLayerStats;
     catalogLayerStats = null;
     materials = [];
@@ -2310,9 +2320,57 @@ function invalidateCatalogEntities() {
   closeDetail();
 }
 
+// Match the public candidate projection, not the entire detail document.
+// Extra provenance fields and the order of properties/claims are immaterial.
+function decisionEvidence(item) {
+  const quality = item.data_quality;
+  const claims = list => (list || []).map(claim => {
+    const source = claim.source || {};
+    return JSON.stringify([
+      claim.evidenceId, claim.evidenceVersion, claim.verificationStatus, claim.confidenceLevel,
+      claim.propertyKey, claim.value, claim.unit, claim.valueType, claim.testStandard,
+      claim.testCondition, claim.conflictStatus, claim.certificationName, claim.certificationStatus, claim.scope,
+      source.sourceType, source.sourceTitle, source.sourceUrl, source.sourceDate
+    ]);
+  }).sort();
+  const properties = item.evidence?.properties || {};
+  const keys = [...propertyEvidenceDefinitions.map(([key]) => key),
+    "electrical_insulation", "electrical_conductivity", "waterproof_sealing"];
+  return JSON.stringify([
+    item.id, item.name, item.abbr, item.record_type, item.externalAiAllowed,
+    item.family || item.evidence?.identity?.materialFamily,
+    item.material_family || item.evidence?.identity?.materialFamily,
+    item.commercialGrade || item.grade_name || item.evidence?.identity?.commercialGrade,
+    quality.level, quality.recommendation_eligible, quality.reference_only,
+    keys.map(key => claims(properties[key])), claims(item.evidence?.certifications)
+  ]);
+}
+
+function conflictsWithDisplayedEvidence(item) {
+  const groups = state.recommendationResult?.allGroups || {};
+  const previous = [state.activeMaterial, ...getSelectedMaterials()];
+  for (const group of Object.values(groups)) {
+    const match = group.find(candidate => candidate.material.id === item.id);
+    if (match) previous.push(match.material);
+  }
+  const actual = decisionEvidence(item);
+  return previous.some(prior => prior?.id === item.id && decisionEvidence(prior) !== actual);
+}
+
+function unsealedEvidence() {
+  return catalogPageGeneration === null || state.recommendationResult?.unsealed;
+}
+
+function compatibleWithCatalog(generation) {
+  if (generation === undefined) return true;
+  if (generation !== null && !sameCatalogGeneration(generation, generation)) return false;
+  if (catalogPageGeneration === undefined) return true;
+  return generation === null ? catalogPageGeneration === null : sameCatalogGeneration(generation, catalogPageGeneration);
+}
+
 async function resolveMaterialById(id) {
   if (typeof id !== "string" || !id) throw new Error("Invalid material ID.");
-  if (materialDetailCache.has(id)) return materialDetailCache.get(id);
+  if (!unsealedEvidence() && materialDetailCache.has(id)) return materialDetailCache.get(id);
   if (materialDetailRequests.has(id)) return materialDetailRequests.get(id);
   const request = (async () => {
     const response = await fetch(apiUrl(`/api/materials/${encodeURIComponent(id)}`));
@@ -2320,11 +2378,15 @@ async function resolveMaterialById(id) {
     if (!response.ok) throw new Error(item?.error || "Failed to load material detail.");
     validateMaterialDetail(item, id);
     if (materialDetailRequests.get(id) !== request) throw new Error("Obsolete material request.");
-    if (catalogPageGeneration && Object.hasOwn(item, "generation") &&
-        !sameCatalogGeneration(item.generation, catalogPageGeneration)) {
+    const unsealed = unsealedEvidence() || item.generation === null;
+    if (!compatibleWithCatalog(item.generation) || (unsealed && conflictsWithDisplayedEvidence(item))) {
+      evidenceResetNotice = true;
+      invalidateCatalogEntities();
+      invalidateRecommendations();
+      render();
       throw new Error(keyedText("The dataset has changed. Refresh the catalog.", "数据版本已变化，请刷新目录。"));
     }
-    setBoundedCache(materialDetailCache, id, item, MATERIAL_DETAIL_CACHE_LIMIT);
+    if (!unsealed) setBoundedCache(materialDetailCache, id, item, MATERIAL_DETAIL_CACHE_LIMIT);
     return item;
   })();
   materialDetailRequests.set(id, request);
@@ -2644,13 +2706,13 @@ function recommendationView(result, order = "id", extend = "") {
 
 function snapshotRecommendation(result, payload) {
   const generation = payload.generation;
-  if ((generation && !sameCatalogGeneration(generation, generation)) ||
-      (catalogPageGeneration && Object.hasOwn(payload, "generation") && !sameCatalogGeneration(generation, catalogPageGeneration))) {
+  if (!compatibleWithCatalog(generation)) {
     throw new Error("Candidate generation does not match the catalog.");
   }
   const snapshot = {
     ...result, catalogEmpty: payload.total === 0,
-    capturedAt: new Date().toISOString(), generation: generation || null
+    capturedAt: new Date().toISOString(), generation: generation || null,
+    unsealed: catalogPageGeneration === null || generation === null
   };
   function freeze(value) {
     if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
@@ -2736,7 +2798,7 @@ async function runRecommendation() {
     const key = candidatePoolKey();
     // Older catalogs omit generation altogether and support only the original
     // exact-query cache. An explicit null means verification failed: never cache it.
-    let result = !catalogPageGeneration && state.recommendationCache.get(query);
+    let result = catalogPageGeneration === undefined && state.recommendationCache.get(query);
     if (!result) {
       const pool = await requestCandidatePool(key);
       if (requestId !== recommendationRequestId) return;
@@ -2749,12 +2811,14 @@ async function runRecommendation() {
         result = snapshotRecommendation(await service.recommend(query, { limit: payload.total }), payload);
         if (requestId !== recommendationRequestId) return;
         candidatePool = pool.etag ? pool : null;
-        if (candidatePool || (!catalogPageGeneration && !Object.hasOwn(payload, "generation"))) {
+        if (candidatePool || (catalogPageGeneration === undefined && !Object.hasOwn(payload, "generation"))) {
           // Large full-result snapshots must not accumulate across searches.
           setBoundedCache(state.recommendationCache, query, result, payload.total > recommendationPageSize ? 1 : 20);
         }
       }
     }
+    evidenceResetNotice = Boolean(result.unsealed && (state.selected.size || state.activeMaterial));
+    if (result.unsealed) invalidateCatalogEntities();
     state.recommendations = result.recommendations;
     state.recommendationCriteria = result.criteria;
     state.recommendationResult = result;
@@ -3576,7 +3640,7 @@ function detectCopilotIntent(prompt) {
 
 function copilotPropertyKeys(text) {
   const keys = [];
-  if (/\bhdt\b|heat deflection|heat distortion|热变形|载荷|负荷/i.test(text)) keys.push("hdt");
+  if (/\bhdt(?![a-z])|heat deflection|heat distortion|热变形|载荷|负荷/i.test(text)) keys.push("hdt");
   if (/\btg\b|glass transition|玻璃化/i.test(text)) keys.push("glass_transition_temperature");
   if (/\btm\b|melting|熔点|熔融/i.test(text)) keys.push("melting_temperature");
   if (/continuous[- ]use|service temperature|连续使用|长期使用/i.test(text) ||
@@ -3615,8 +3679,36 @@ function buildCopilotEvidenceAnswer(item) {
   ].join("\n");
 }
 
-function copilotHdtLoads(text) {
-  return Array.from(String(text).normalize("NFKC").matchAll(/(\d*\.?\d+)\s*MPa\b/gi), match => Number(match[1]));
+// Missing load = list documented tests. An attempted but ambiguous load must
+// never fall through to that same list. Use this parser for BOTH sides.
+function copilotHdtLoads(text, evidence = false) {
+  let input = String(text ?? "").normalize("NFKC").toLowerCase()
+    .replace(/\bhdt(?=[\d.])/g, "hdt ")
+    .replace(/(?<![\d.,])0,(\d+)(?![\d.,])/g, "0.$1");
+  if (evidence) {
+    // Preserve other documented conditions in the answer, without counting
+    // the dimensions of the test bar or method as pressure readings.
+    input = input.replace(/\b(?:iso\s*75(?:-\d+)?|astm\s*d\s*648)\b/g, " ")
+      .replace(/\d+(?:\.\d+)?\s*(?:mm\b|毫米|(?:°|deg)\s*c\b)/g, " ");
+  }
+  const loads = new Set();
+  let invalid = false;
+  const pressure = /(?<![a-z\d.,])(\d+(?:\.\d+)?|\.\d+)\s*(gpa|mpa|kpa|pa|[吉兆千]?帕(?:斯卡)?|n\s*\/\s*mm\^?2|bars?|巴)(?![a-z\d/^])/g;
+  const rest = input.replace(pressure, (raw, amount, unit, offset) => {
+    const prefix = input.slice(0, offset);
+    if (/[+−–—~±<>=≠≤≥-]\s*$/.test(prefix)) invalid = true;
+    const exponent = /^(?:gpa|吉)/.test(unit) ? 3 : /^(?:kpa|千)/.test(unit) ? -3
+      : /^(?:pa|帕)/.test(unit) ? -6 : /^(?:bar|巴)/.test(unit) ? -1 : 0;
+    const load = Number(amount + "e" + exponent);
+    if (!Number.isFinite(load) || load <= 0) invalid = true;
+    loads.add(load);
+    return " ";
+  });
+  if (invalid || /\d|[±<>=≠≤≥~]|\b(?:[mgk]?pa|bars?|psi)\b|[吉兆千]?帕/.test(rest) ||
+      /(?:不低于|不高于|不超过|至少|至多|大于|小于|低于|高于|超过|近似|约|非|不是|以上|以下)|\b(?:not|about|approximately|below|above|over|at least|at most|up to|less than|greater than)\b/.test(rest)) {
+    return null;
+  }
+  return [...loads];
 }
 
 function copilotPropertyAnswer(item, key, question) {
@@ -3626,11 +3718,12 @@ function copilotPropertyAnswer(item, key, question) {
   const rows = item.evidence?.properties?.[key] || [];
   let claims = rows.filter(claim => claim && (!claim.propertyKey || claim.propertyKey === key));
   const loads = key === "hdt" ? copilotHdtLoads(question) : [];
-  if (loads.length > 1) return `${label} · ${keyedText("Specify one HDT load.", "请每次指定一个 HDT 载荷。")}`;
+  if (!loads || loads.length > 1) return [label, keyedText("Specify one exact HDT load with its pressure unit.",
+    "请指定一个准确的 HDT 载荷并注明压力单位。")].join(" · ");
   if (loads.length) {
     claims = claims.filter(claim => {
-      const recorded = copilotHdtLoads(claim.testCondition);
-      return recorded.length === 1 && recorded[0] === loads[0];
+      const recorded = copilotHdtLoads(claim.testCondition, true);
+      return recorded?.length === 1 && recorded[0] === loads[0];
     });
   }
   if (projection?.projectionState === "conflicting" ||
@@ -3646,11 +3739,12 @@ function copilotPropertyAnswer(item, key, question) {
     if (claim.verificationStatus === "quarantined" || claim.confidenceLevel === "quarantined" ||
         source.sourceType === "generated" || !String(claim.value ?? "").trim() || !claim.unit) return missing;
     const condition = claim.testCondition;
-    const loadUnknown = key === "hdt" && copilotHdtLoads(condition).length !== 1;
+    if (key === "hdt" && copilotHdtLoads(condition, true)?.length !== 1) {
+      return keyedText("Load unconfirmed", "载荷待核");
+    }
     const gaps = [
       !claim.testStandard && keyedText("Standard missing", "缺少测试标准"),
-      !condition && keyedText("Condition missing", "缺少测试条件"),
-      loadUnknown && keyedText("Load unconfirmed", "载荷待核")
+      !condition && keyedText("Condition missing", "缺少测试条件")
     ].filter(Boolean);
     const reference = gaps.length || !window.MatFinderAI.claimIsVerifiable(claim, key) ||
       !["high", "medium"].includes(claim.confidenceLevel) ||
@@ -4159,7 +4253,7 @@ function render() {
 
 function marginOrderLabel(result, index) {
   const row = result.allGroups.verifiedMatches[0].requirementResults[index];
-  return requirementLabel(row) + " " + window.MatFinderAI.describeNumeric(row.bound);
+  return requirementLabel(row) + " " + window.MatFinderAI.describeNumeric(row.bound, state.language);
 }
 
 function rankingExplanation(result) {
@@ -4339,7 +4433,7 @@ function requirementSummary(parsed) {
   const zh = state.language === "zh";
   return [
     ...(parsed.criteria || []).map(c => c.bound
-      ? localizeTerm(c.label) + " " + window.MatFinderAI.describeNumeric(c.bound)
+      ? localizeTerm(c.label) + " " + window.MatFinderAI.describeNumeric(c.bound, state.language)
       : localizeTerm(c.label)),
     ...(parsed.certificationRequirements || []).map(c => c.label),
     ...(parsed.requiredFamilies || []).map(family => (zh ? "指定 " : "Require ") + family),
@@ -4569,7 +4663,7 @@ function requirementExplanation(row, language = state.language) {
   if (row.bound?.issue) return "请核对属性、量纲、比较方向、工作温区和试验条件。";
   if (row.comparisonValue != null && ["satisfied", "not_satisfied"].includes(row.status)) {
     const comparison = row.comparisonValue + " " + (row.comparisonUnit === "degC" ? "°C" : row.comparisonUnit);
-    return comparison + (row.status === "satisfied" ? " 满足 " : " 不满足 ") + window.MatFinderAI.describeNumeric(row.bound);
+    return comparison + (row.status === "satisfied" ? " 满足 " : " 不满足 ") + window.MatFinderAI.describeNumeric(row.bound, language);
   }
   if (/conflict/i.test(text)) return "证据冲突，请逐项核对数值、条件和来源。";
   if (/^Specify the test standard/.test(text)) return "有多组试验数据，请指定标准、温度、试样状态和取值类型。";
@@ -4583,6 +4677,13 @@ function requirementExplanation(row, language = state.language) {
   if (/^Independent certification evidence/.test(text)) return "缺少独立认证证据。";
   if (/^Verified certification evidence/.test(text)) return "独立认证证据支持此要求。";
   if (/^The verified certification/.test(text)) return "认证记录显示未通过或已过期。";
+  if (/^The certificate explicitly excludes/.test(text)) return "该证书明确排除此牌号。";
+  if (/^The verified property contradicts/.test(text)) return "已验证的物性与这一要求相反。";
+  if (/^The reported flame class differs/.test(text)) return "报告的阻燃等级与要求不符。";
+  if (/^The reported flame class matches/.test(text)) return "报告的阻燃等级符合要求。";
+  if (/^HB alone/.test(text)) return "仅有 HB 等级不足以证明所需的阻燃性能。";
+  if (/^Confirm the flame class/.test(text)) return "请先核实阻燃等级及试样条件。";
+  if (/^Verified evidence does not support the requested flame/.test(text)) return "已核实的证据表明阻燃性能未达到要求。";
   if (/^Confirm the certificate/.test(text)) return "请核实证书来源、牌号、适用范围及版次。";
   if (/^Certification is pending/.test(text)) return "认证待定或结论不明。";
   if (/^Property evidence is/.test(text)) return "物性证据尚未核实。";
@@ -4642,7 +4743,7 @@ function renderRequirementEvidenceTable(requirementResults) {
           </div>`;
         }).join("");
         const requirement = requirementLabel(result);
-        const detected = result.bound ? window.MatFinderAI.describeNumeric(result.bound) : result.detectedConstraint;
+        const detected = result.bound ? window.MatFinderAI.describeNumeric(result.bound, state.language) : result.detectedConstraint;
         return `
           <article class="requirement-evidence-row is-${escapeAttribute(result.status)}">
             <div>
