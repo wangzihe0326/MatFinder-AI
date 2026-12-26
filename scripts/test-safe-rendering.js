@@ -345,6 +345,11 @@ async function browserChecks(browser, origin) {
     await page.locator(".compare-button").nth(0).click();
     await page.waitForFunction(() => state.selected.size === 3);
     await page.locator(".compare-button").nth(1).click();
+    const replacement = page.locator("#compareReplacement");
+    await replacement.waitFor();
+    assert.deepEqual(await page.evaluate(() => [...state.selected]), items.slice(0, 3).map((item) => item.id));
+    await noExecution(page, "comparison replacement dialog");
+    await replacement.locator("[data-replace-index]").first().click();
     await page.waitForFunction(() => state.selected.has("MOCK-FOURTH"));
     assert.deepEqual(await page.evaluate(() => [...state.selected]), items.slice(1).map((item) => item.id));
     await page.locator('a[data-route-link="compare"]').click();

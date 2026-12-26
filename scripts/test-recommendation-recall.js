@@ -579,6 +579,9 @@ async function fullDetailedOracleChecks(databasePath) {
         assert.equal(actual.groups.verifiedMatches[0].material.id, "Z999-BEST");
         assert.equal(actual.groups.verifiedMatches[0].score, 100);
         assert.ok(actual.groups.verifiedMatches[0].requirementResults[0].evidenceSource);
+        const ref = actual.groups.verifiedMatches[0].requirementResults[0].evidenceDetails[0];
+        assert.match(ref.evidenceId, /^P-\d+$/);
+        assert.ok(ref.evidenceVersion > 0);
       }, undefined, false, {
         signal: controller.signal,
         recordFailure: rememberFailure,
@@ -738,7 +741,14 @@ function reportCompatibilityChecks(databasePath) {
     // Preserve the pre-FA-003 report oracle; public projection aliases intentionally have a different contract.
     const detailed = compact.map((item) => repository.getMaterialById(item.id, { audit: true }));
     const { assertReportCompatibility } = require("./test-catalog-frontend");
-    const html = assertReportCompatibility(detailed, compact);
+    // Keep the profile fallback oracle, then verify that the same old fields
+    // never become an independent judgment in the evidence-only report.
+    const { reports, profiles: html } = assertReportCompatibility(detailed, compact);
+    for (const report of Object.values(reports)) {
+      assert.match(report, /70 MPa/);
+      assert.match(report, /data-evidence-id="P-\d+"/);
+      assert.doesNotMatch(report, /Fixture restriction|Not listed as recyclable|Continuous use temperature is limited|Low elongation suggests|Selection note:|Some profile values are not specified|部分档案数值未明确|选材提示/);
+    }
     assert.ok(html["en:REPORT-LIST"].includes("Fixture restriction &lt;limited&gt;."));
     assert.ok(!html["en:REPORT-RECYCLED"].includes("Not listed as recyclable"));
     assert.ok(html["en:REPORT-NONRECYCLED"].includes("Not listed as recyclable"));
@@ -750,7 +760,7 @@ function reportCompatibilityChecks(databasePath) {
         assert.deepEqual(compact[index][field], detailed[index][field], "report field: " + field);
       assert.ok(!("source_note" in compact[index]) && !("sources" in compact[index]) && !("identity" in compact[index].evidence));
     }
-    console.log("F2 report compatibility passed: five real detailed/compact profiles, exact EN/ZH export HTML, explicit/fallback disadvantages, recyclable, numeric/null values, selection note and alternative scores.");
+    console.log("F2 report compatibility passed: five real detailed/compact profiles, identical EN/ZH evidence reports, explicit/fallback profile restrictions checked separately.");
   } finally { repository.close(); }
 }
 
@@ -817,7 +827,7 @@ async function boundaryAndParityChecks(databasePath) {
       assert.ok(!("source_note" in compact[index]) && !("sources" in compact[index]) && !("record_origin" in compact[index]));
       assert.ok(!("identity" in compact[index].evidence));
       for (const [key, claims] of Object.entries(compact[index].evidence.properties)) {
-        const fields = ["propertyKey", "value", "unit", "testStandard", "testCondition", "valueType", "verificationStatus", "confidenceLevel", "conflictStatus"];
+        const fields = ["evidenceId", "evidenceVersion", "propertyKey", "value", "unit", "testStandard", "testCondition", "valueType", "verificationStatus", "confidenceLevel", "conflictStatus"];
         assert.deepEqual(claims.map((claim) => fields.map((field) => claim[field])),
           full[index].evidence.properties[key].map((claim) => fields.map((field) => claim[field])), key);
         assert.deepEqual(claims.map((claim) => claim.source),
@@ -856,7 +866,11 @@ async function boundaryAndParityChecks(databasePath) {
 }
 
 function assertEnvelope(payload, total, eligible, reference) {
-  assert.deepEqual(Object.keys(payload).sort(), ["items", "total", "eligibleTotal", "referenceTotal", "complete", "bounded"].sort());
+  assert.deepEqual(Object.keys(payload).sort(), ["items", "total", "eligibleTotal", "referenceTotal", "complete", "bounded", "generation"].sort());
+  if (payload.generation !== null) {
+    assert.equal(payload.generation.formatVersion, 1);
+    for (const field of ["datasetDigest", "policyDigest"]) assert.match(payload.generation[field], /^[a-f0-9]{64}$/);
+  }
   assert.equal(payload.total, total);
   assert.equal(payload.items.length, total);
   assert.equal(payload.eligibleTotal, eligible);

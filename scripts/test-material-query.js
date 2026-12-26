@@ -862,7 +862,9 @@ function frontendCardChecks() {
     sliceFunction("escapeHtml", "parseExternalSourceUrl"),
     sliceFunction("escapeAttribute", "getSearchText"),
     sliceFunction("formatValue", "escapeHtml"),
-    sliceFunction("materialSummary", "localizeRecommendationReason"),
+    sliceFunction("materialSummary", "localizeRecommendationReasonFor"),
+    sliceFunction("isVerifiedCatalogGrade", "renderCatalogHeading"),
+    sliceFunction("rejectedForCurrentRequest", "canSendToAi"),
     sliceFunction("formatQualityCheckedValue", "getRecommendationForMaterial"),
     sliceFunction("renderCards", "resetMaterialsPage")
   ].join("\n");
@@ -883,6 +885,12 @@ function frontendCardChecks() {
   assert.ok(!cards[0].innerHTML.includes("220 deg C"));
   assert.ok(cards[1].innerHTML.includes("<span>Continuous use</span><strong>Unknown</strong>"));
   assert.ok(!cards[1].innerHTML.includes("180 deg C"));
+  context.state.recommendationResult = { rejectedMaterialIds: [specialId] };
+  renderCards([{ id: specialId, name: "Rejected grade", category: "Numeric", tags: [],
+    data_quality: { level: "high", recommendation_eligible: true } }]);
+  assert.equal(cards.length, 3);
+  assert.ok(cards[2].innerHTML.includes("detail-button"));
+  assert.ok(!cards[2].innerHTML.includes("compare-button"));
 }
 
 async function withServer(databasePath, callback) {

@@ -373,11 +373,18 @@
     return !/\b(?:color|colour|region|black|white|red|blue|green)\b|限定地区|颜色|黑色|白色/.test(scope);
   }
 
+  function hasDocumentSource(source) {
+    const url = String(source?.sourceUrl || "").trim();
+    if (!String(source?.sourceTitle || "").trim() || !/^https?:\/\/[^\s/\\?#%]+(?:[/?#][^\s\\]*)?$/i.test(url)) return false;
+    if (typeof URL === "undefined") return true; // Sandboxed rule evaluators have no browser URL parser.
+    try { return Boolean(new URL(url).hostname); } catch { return false; }
+  }
+
   function certificateDecision(item, requirement, proof) {
     const source = proof.source || proof;
     const trusted = proof.verificationStatus === "verified" && ["high", "medium"].includes(proof.confidenceLevel) &&
       ["manufacturer", "official_datasheet"].includes(source.sourceType) &&
-      Boolean(String(source.sourceTitle || "").trim()) && /^https?:\/\/\S+$/i.test(String(source.sourceUrl || ""));
+      hasDocumentSource(source);
     if (!trusted || !applicableCertificateScope(item, proof.scope) ||
         /\b(?:not|non[- ]?compliant|expired|revoked|pending|failed)\b|不符合|不合规|待定|未通过/.test(evidenceText(proof.certificationName)) ||
         (requirement.detail && requirement.detail !== certificationDetail(requirement.code, proof.certificationName))) {
@@ -403,6 +410,7 @@
     }).map((proof) => ({
       ...certificateDecision(item, requirement, proof),
       value: [proof.certificationName, proof.certificationStatus, proof.scope].filter(Boolean).join(" — "),
+      evidenceId: proof.evidenceId, evidenceVersion: proof.evidenceVersion,
       source: evidenceSourceFor({ source: proof.source || proof })
     })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     const base = {
@@ -410,6 +418,8 @@
       materialValue: proofs.map((p) => p.value).join(" / ") || null,
       evidenceSource: proofs.length === 1 ? proofs[0].source : null,
       evidenceSources: proofs.map((p) => p.source).filter(Boolean),
+      evidenceDetails: proofs.map(({ value, source, evidenceId, evidenceVersion }) =>
+        ({ value, source, evidenceId, evidenceVersion })),
       critical: true, propertyKey: null
     };
     if (!proofs.length) return { ...base, status: "unknown", explanation: "Independent certification evidence is unavailable." };
@@ -782,7 +792,9 @@
     base.materialValue = applicable.map(formatClaimValue).filter(Boolean).join(" / ") || null;
     base.evidenceDetails = applicable.map(c => ({
       value: formatClaimValue(c), standard: c.testStandard, condition: c.testCondition,
-      valueType: c.valueType, source: evidenceSourceFor(c)
+      valueType: c.valueType, source: evidenceSourceFor(c),
+      evidenceId: c.evidenceId, evidenceVersion: c.evidenceVersion,
+      specimen: c.specimen, state: c.state
     }));
     if (applicable.length === 1) base.evidenceSource = evidenceSourceFor(applicable[0]);
     if (applicable.some(c => c.conflictStatus && c.conflictStatus !== "none")) return gap("Source evidence is marked conflicting.");
@@ -799,6 +811,9 @@
     if (contexts.size > 1) return gap("Specify the test standard, temperature, specimen, state and value type.");
     const decisions = applicable.map(c => bound ? compareMeasurement(c, bound) :
       evaluateQualitativeClaim(id, c, { query: parsed.required }));
+    decisions.forEach(({ comparisonValue, comparisonUnit }, index) => {
+      if (comparisonValue != null) Object.assign(base.evidenceDetails[index], { comparisonValue, comparisonUnit });
+    });
     if (decisions.some(d => d.status !== decisions[0].status)) {
       return gap("Conflicting evidence for this condition. Review all listed values and sources.");
     }
@@ -827,8 +842,7 @@
     const sourceVerified =
       ["verified", "partially_verified"].includes(claim.verificationStatus) &&
       ["manufacturer", "official_datasheet", "academic", "distributor"].includes(source.sourceType) &&
-      /^https?:\/\/\S+$/i.test(String(source.sourceUrl || "")) &&
-      Boolean(source.sourceTitle);
+      hasDocumentSource(source);
     if (!sourceVerified) return false;
     if (numericEngineeringProperties.has(propertyKey)) {
       return Boolean(claim.testStandard && claim.testCondition);
@@ -837,7 +851,7 @@
   }
 
   function evidenceGapExplanation(claim, propertyKey) {
-    if (!claim.source?.sourceUrl || !claim.source?.sourceTitle) return "Source not verified.";
+    if (!hasDocumentSource(claim.source)) return "Source not verified.";
     if (!["verified", "partially_verified"].includes(claim.verificationStatus)) return "Property evidence is not verified.";
     if (!claim.testStandard) return "Test standard unavailable.";
     if (!claim.testCondition && propertyKey) return "Test condition unavailable.";
@@ -850,7 +864,9 @@
       sourceType: claim.source.sourceType || "unknown",
       sourceTitle: claim.source.sourceTitle || null,
       sourceUrl: claim.source.sourceUrl || null,
-      sourceDate: claim.source.sourceDate || null
+      sourceDate: claim.source.sourceDate || null,
+      sourceVersion: claim.source.sourceVersion || null,
+      sourcePage: claim.source.sourcePage ?? null
     };
   }
 
@@ -992,6 +1008,7 @@
     describeNumeric,
     scoreMaterial,
     extractCriteria,
+    claimIsVerifiable,
     evaluateEvidenceRecommendation
   };
 

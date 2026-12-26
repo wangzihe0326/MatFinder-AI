@@ -33,7 +33,7 @@
               <option value="en">English</option>
             </select>
           </label>
-          <span><strong id="totalCount">0</strong> <span data-i18n="materialsUnit">种材料</span></span>
+          <span><strong id="totalCount">—</strong> <span data-i18n="catalogGradesUnit">个目录牌号</span></span>
           <button id="compareCountButton" class="top-count-button" type="button" data-route-link="compare">
             <strong id="selectedCount">0</strong> <span data-i18n="comparedUnit">个对比</span>
           </button>
@@ -51,19 +51,19 @@
           </div>
           <div class="home-stats" aria-label="Product highlights">
             <div class="home-stat">
-              <strong id="homeFamilyCount">0</strong>
+              <strong id="homeFamilyCount">—</strong>
               <span data-i18n="statPolymerFamilies">Polymer families</span>
             </div>
             <div class="home-stat">
-              <strong id="homeVerifiedGradeCount">0</strong>
+              <strong id="homeVerifiedGradeCount">—</strong>
               <span data-i18n="statVerifiedGrades">Verified commercial grades</span>
             </div>
             <div class="home-stat">
-              <strong id="homeVerifiedPropertyCount">0</strong>
+              <strong id="homeVerifiedPropertyCount">—</strong>
               <span data-i18n="statVerifiedProperties">Verified property data points</span>
             </div>
             <div class="home-stat">
-              <strong id="homeAwaitingCount">0</strong>
+              <strong id="homeAwaitingCount">—</strong>
               <span data-i18n="statAwaitingVerification">Materials awaiting verification</span>
             </div>
           </div>
@@ -98,15 +98,19 @@
         <div id="recommendationResults" class="recommendation-results" aria-live="polite"></div>
       </section>
 
-      <section id="copilotPanel" class="copilot-panel route-panel" data-route-pages="copilot" aria-label="MatFinder AI Copilot">
+      <section id="copilotPanel" class="copilot-panel route-panel" data-route-pages="copilot" aria-labelledby="copilotLabel">
         <div class="analysis-header">
           <div>
-            <p class="result-label" data-i18n="copilotLabel">MatFinder AI Copilot</p>
+            <p id="copilotLabel" class="result-label" data-i18n="copilotLabel">Rule-based Q&amp;A · Local evidence</p>
             <h2 data-i18n="copilotTitle">Ask about the selected material</h2>
           </div>
           <span id="copilotContext" class="analysis-status" data-i18n="copilotContextEmpty">No material selected</span>
         </div>
-        <div class="copilot-suggestions" aria-label="Suggested Copilot questions">
+        <div class="copilot-suggestions">
+          <button type="button" data-copilot-prompt-zh="连续使用温度是多少？" data-copilot-prompt-en="Continuous use temperature?">Continuous use temperature?</button>
+          <button type="button" data-copilot-prompt-zh="HDT 的载荷是多少？" data-copilot-prompt-en="What is the HDT load?">What is the HDT load?</button>
+          <button type="button" data-copilot-prompt-zh="Tg 和熔点是多少？" data-copilot-prompt-en="What are Tg and Tm?">What are Tg and Tm?</button>
+          <button type="button" data-copilot-prompt-zh="有哪些典型用途？" data-copilot-prompt-en="Typical applications?">Typical applications?</button>
           <button type="button" data-copilot-prompt-zh="为什么推荐这种材料？" data-copilot-prompt-en="Why is this material recommended?">Why recommended?</button>
           <button type="button" data-copilot-prompt-zh="它有什么优势？" data-copilot-prompt-en="What are the advantages?">Advantages</button>
           <button type="button" data-copilot-prompt-zh="它有哪些限制？" data-copilot-prompt-en="What are the limitations?">Limitations</button>
@@ -114,7 +118,7 @@
         </div>
         <div id="copilotMessages" class="copilot-messages" aria-live="polite"></div>
         <form id="copilotForm" class="copilot-form">
-          <input id="copilotInput" type="text" autocomplete="off" placeholder="Ask about recommendation reasons, advantages, limitations, or alternatives" />
+          <input id="copilotInput" type="text" autocomplete="off" placeholder="Ask about temperature, HDT load, Tg, Tm or applications" />
           <button class="primary-button" type="submit" data-i18n="copilotSend">Ask</button>
         </form>
       </section>
@@ -226,7 +230,8 @@
           <div class="toolbar">
             <div>
               <p class="result-label" data-i18n="databaseLabel">材料数据库</p>
-              <h2 id="resultTitle">全部材料</h2>
+              <h2 id="resultTitle" aria-live="polite">匹配牌号</h2>
+              <p id="catalogPageSummary" class="summary" hidden></p>
             </div>
             <div class="toolbar-controls">
               <label for="sortSelect" data-i18n="sortLabel">排序</label>
@@ -357,8 +362,8 @@
           </section>
           <article class="about-card">
             <h3 data-i18n="aboutDatasetTitle">Dataset</h3>
-            <p><strong id="aboutMaterialCount">0</strong> <span data-i18n="materialsUnit">materials</span></p>
-            <p><strong id="aboutCategoryCount">0</strong> <span data-i18n="aboutCategoriesUnit">categories</span></p>
+            <p><strong id="aboutMaterialCount">—</strong> <span data-i18n="catalogGradesUnit">catalog grades</span></p>
+            <p><strong id="aboutCategoryCount">—</strong> <span data-i18n="aboutCategoriesUnit">categories</span></p>
           </article>
           <section class="about-section about-section-wide">
             <h3 data-i18n="aboutEngineTitle">Recommendation Logic</h3>
@@ -401,6 +406,16 @@
         </div>
       </section>
     </div>
+
+    <dialog id="compareReplacement" class="workspace-dialog" aria-labelledby="replaceTitle"></dialog>
+    <dialog id="reportPreview" class="workspace-dialog" aria-labelledby="reportBlocked">
+      <p id="reportBlocked" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="retryReport" type="button"></button>
+        <button id="closeReport" type="button"></button>
+      </div>
+      <iframe id="reportFrame" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" title="Report"></iframe>
+    </dialog>
 
     <dialog id="detailDialog">
       <article class="detail-card">

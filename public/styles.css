@@ -1008,6 +1008,7 @@ button:hover {
 
 .copilot-messages {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   max-height: 300px;
   overflow: auto;
@@ -1016,6 +1017,12 @@ button:hover {
   border-radius: 8px;
   background: var(--panel-soft);
   -webkit-overflow-scrolling: touch;
+}
+
+.copilot-message,
+#copilotContext {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .copilot-message {
@@ -3133,6 +3140,18 @@ body[data-route="audit"] .about-page {
   gap: 3px;
 }
 
+.requirement-evidence-sources .evidence-reference {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+
+.requirement-evidence-sources .evidence-reference + .evidence-reference {
+  border-top: 1px solid #edf1f0;
+  margin-top: 5px;
+  padding-top: 8px;
+}
+
 .requirement-evidence-row span,
 .requirement-evidence-row small,
 .property-evidence-row dt {
@@ -4599,6 +4618,10 @@ td {
 }
 @container evidence (max-width: 565px) {
   .requirement-evidence-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recommendation-card .requirement-evidence-sources { grid-column: 1 / -1; }
+}
+@container evidence (min-width: 425px) and (max-width: 565px) {
+  .recommendation-card .requirement-evidence-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container evidence (max-width: 295px) {
   .requirement-evidence-row { grid-template-columns: minmax(0, 1fr); }
@@ -4624,3 +4647,42 @@ td {
   .recommendation-card .rank { width: fit-content; }
   .recommendation-card .score-box { display: flex; flex-direction: column; align-items: stretch; }
 }
+
+/* Keep the saved decision readable in the side-by-side table and print fallback. */
+.decision-context {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.decision-context small { color: #526575; }
+.comparison-evidence { min-width: 245px; white-space: normal; vertical-align: top; }
+.comparison-evidence .requirement-evidence-row { grid-template-columns: minmax(0, 1fr); }
+.workspace-dialog {
+  padding: clamp(16px, 3vw, 28px);
+  color: #203846;
+  background: white;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.workspace-dialog p { margin: 0 0 14px; }
+#compareReplacement { max-width: 520px; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+#compareReplacement .dialog-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+.dialog-actions button {
+  padding: 10px 14px;
+  border: 1px solid #b7c8ce;
+  border-radius: 8px;
+  background: #f5fafb;
+  color: #153646;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.dialog-actions button:hover, .dialog-actions button:focus-visible, #retryReport {
+  background: #0b6563;
+  color: white;
+}
+#reportFrame { width: 100%; height: 63vh; margin-top: 16px; border: 1px solid #b7c8ce; }

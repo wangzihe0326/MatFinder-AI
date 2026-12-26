@@ -1,0 +1,150 @@
+// F17: exercise real detail, question and language controls with intercepted fixtures only.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+const origin = "https://matfinder.invalid";
+const root = path.resolve(__dirname, "../public");
+const generation = { formatVersion: 1, datasetDigest: "a".repeat(64), policyDigest: "b".repeat(64) };
+const catalog = { generation, items: [], total: 0, facets: {
+  categories: { all: 0, options: [] }, domains: { all: 0, options: [] },
+  performance: { all: 0, options: [], groups: [] }
+} };
+const stats = { generation, polymerFamilies: 0, verifiedCommercialGrades: 0,
+  verifiedPropertyDataPoints: 0, materialsAwaitingVerification: 0 };
+
+function grade(id, temp, hdt, load, tg, tm, use) {
+  const claim = (value, testStandard, testCondition) => ({
+    value, unit: "degC", testStandard, testCondition, valueType: "typical",
+    confidenceLevel: "high", verificationStatus: "verified", conflictStatus: "none", evidenceVersion: 3,
+    source: { sourceTitle: id + " TDS", sourceType: "manufacturer", sourceUrl: "https://example.invalid/" + id }
+  });
+  return {
+    id, name: "Test PA66", abbr: "PA66", category: "Plastics", record_type: "commercial_grade",
+    entityType: "commercial_grade", tags: [], uses: [use], notes: "", summary: "Synthetic only",
+    // Deliberately disagree with evidence, so any legacy fallback fails the test.
+    maxTemp: 999, continuous_use_temperature: 999, tg: 999, tm: 999,
+    data_quality: { level: "high", recommendation_eligible: true, reference_only: false, issues: [] },
+    evidence: { properties: {
+      continuous_use_temperature: [claim(temp, "UL 746B", "dry")],
+      hdt: [claim(hdt, "ISO 75", load + " MPa")],
+      glass_transition_temperature: tg == null ? [] : [claim(tg, "ISO 11357-2", "10 K/min")],
+      melting_temperature: [claim(tm, "ISO 11357-3", "10 K/min")]
+    }, certifications: [] }
+  };
+}
+
+async function main() {
+  const a = grade("GRADE-A", 107, 125, 1.8, 56, 252, "Harnesses");
+  const b = grade("GRADE-B", 89, 95, 0.45, null, 240, "Connectors");
+  const browser = await chromium.launch({ headless: true,
+    ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
+  try {
+    const ctx = await browser.newContext({ serviceWorkers: "block" });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(7000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const routes = { "/api/catalog-stats": stats, "/api/materials": catalog,
+      "/api/materials/GRADE-A": a, "/api/materials/GRADE-B": b };
+    await ctx.route("**/*", route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const key = url.pathname;
+      if (url.origin === origin && request.method() === "GET") {
+        if (Object.hasOwn(routes, key)) return route.fulfill({ json: routes[key] });
+        if (key === "/favicon.ico") return route.fulfill({ status: 204 });
+        if (key === "/copilot") return route.fulfill({ path: path.join(root, "index.html") });
+        if (/^\/(?:[\w-]+\.(?:js|css)|assets\/polymer-network\.svg)$/.test(key)) {
+          return route.fulfill({ path: path.join(root, key) });
+        }
+      }
+      errors.push("Unexpected request: " + key);
+      return route.abort();
+    });
+    await page.goto(origin + "/copilot");
+    await page.waitForFunction(() => !catalogInitializing);
+    const conversation = page.locator("#copilotMessages");
+    const ask = async question => {
+      await page.fill("#copilotInput", question);
+      await page.press("#copilotInput", "Enter");
+      const reply = await conversation.locator(".is-assistant").last().innerText();
+      assert.doesNotMatch(reply, /999|GF-ABS|1000°C|undefined/);
+      return reply;
+    };
+    const select = async id => {
+      await page.evaluate(id => showDetail(id), id);
+      assert.equal(await page.locator("[data-ask-copilot]").count(), 1, await page.innerText("#detailContent"));
+      await page.locator("[data-ask-copilot]").click();
+      assert.ok((await page.innerText("#copilotContext")).includes(id));
+      assert.equal(await conversation.locator(".copilot-message").count(), 0);
+    };
+
+    assert.match(await page.innerText("#copilotLabel"), /规则问答/);
+    assert.match(await ask("温度？"), /打开/);
+    await select(a.id);
+    assert.match(await ask("连续使用温度？"), /GRADE-A[\s\S]*107 degC.*UL 746B.*dry.*v3.*GRADE-A TDS/);
+    assert.match(await ask("HDT 的载荷？"), /125 degC.*ISO 75.*1\.8 MPa/);
+    assert.match(await ask("Tg 是多少？"), /56 degC.*ISO 11357-2/);
+    assert.match(await ask("熔点？"), /252 degC.*ISO 11357-3/);
+    assert.match(await ask("用途？"), /Harnesses/);
+    assert.match(await ask("HDT 0.45 MPa？"), /证据不足/);
+    assert.doesNotMatch(await conversation.innerText(), /已隔离|已阻断|GRADE-B/);
+    assert.match(await ask("本周售价？"), /现有规则无法判断/);
+    assert.match(await ask("为什么推荐？"), /没有该牌号的推荐结论/);
+    await page.evaluate(() => {
+      const claims = state.activeMaterial.evidence.properties.hdt;
+      claims.push({ ...claims[0], value: 140, testCondition: "0.45 MPa" });
+    });
+    const specified = await ask("HDT 0.45 MPa？");
+    assert.match(specified, /140 degC.*0\.45 MPa/);
+    assert.doesNotMatch(specified, /125 degC/);
+    assert.match(await ask("HDT 的载荷？"), /125 degC.*1\.8 MPa[\s\S]*140 degC.*0\.45 MPa/);
+    console.log("F17 GRADE-A: 107 degC, HDT 125 at 1.8 MPa, Tg 56, Tm 252, Harnesses PASS");
+
+    await select(b.id);
+    await page.selectOption("#languageSelect", "en");
+    assert.match(await page.innerText("#copilotLabel"), /Rule-based/i);
+    assert.match(await ask("Temperature?"), /GRADE-B[\s\S]*89 degC.*GRADE-B TDS/);
+    assert.match(await ask("HDT at 0.45 MPa?"), /95 degC.*0\.45 MPa/);
+    assert.match(await ask("Tg?"), /Insufficient evidence/);
+    assert.match(await ask("Melting point?"), /240 degC/);
+    assert.match(await ask("Applications?"), /Connectors/);
+    assert.doesNotMatch(await conversation.innerText(), /GRADE-A|Harnesses|blocked/);
+    await page.selectOption("#languageSelect", "zh");
+    assert.equal(await conversation.locator(".copilot-message").count(), 0);
+    await page.locator('[data-copilot-prompt-en="Continuous use temperature?"]').click();
+    assert.match(await conversation.innerText(), /GRADE-B[\s\S]*89 degC/);
+    await page.selectOption("#languageSelect", "en");
+    console.log("F17 GRADE-B: 89 degC, HDT 95 at 0.45 MPa, missing Tg, Tm 240, Connectors PASS");
+
+    await page.evaluate(() => {
+      const props = state.activeMaterial.evidence.properties;
+      props.melting_temperature[0].conflictStatus = "conflicting";
+      props.hdt[0].testCondition = "dry";
+      props.continuous_use_temperature[0].source = {};
+    });
+    assert.match(await ask("Tm?"), /Conflicting evidence/);
+    assert.match(await ask("What is the HDT load?"), /Load unconfirmed/);
+    assert.match(await ask("Continuous use temperature?"), /Reference only.*Source incomplete/);
+    await page.evaluate(() => {
+      state.recommendationResult = { rejectedMaterialIds: [state.activeMaterial.id] };
+      updateCopilotContext();
+    });
+    assert.equal(await conversation.locator(".copilot-message").count(), 0);
+    assert.match(await ask("Recommend alternatives"), /Rejected for this request/);
+    await page.evaluate(() => {
+      state.recommendationResult = null;
+      state.activeMaterial.data_quality = { level: "quarantined", recommendation_eligible: false };
+    });
+    const blocked = await ask("Temperature?");
+    assert.match(blocked, /Quarantined/);
+    assert.doesNotMatch(blocked, /89 degC/);
+    assert.deepEqual(errors, []);
+    console.log("F17 incomplete sources, missing load, conflicts, rejected and quarantined records, no external calls PASS");
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

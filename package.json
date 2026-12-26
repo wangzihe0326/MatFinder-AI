@@ -23,6 +23,7 @@
     "test:phase-a-boundaries": "node scripts/test-phase-a-boundaries.js",
     "test:workspace-recovery": "node scripts/test-workspace-recovery.js",
     "test:engineering": "node scripts/test-engineering-numbers.js && node scripts/test-engineering-qualitative.js && node scripts/test-engineering-evidence.js",
+    "test:phase-c": "node scripts/test-selection-report.js && node scripts/test-copilot-evidence.js && node scripts/test-evidence-layout.js && node scripts/test-catalog-counts.js && npm run test:phase-b",
     "test:phase-b": "npm run test:engineering && npm run test:phase-a && npm run test:safe-rendering",
     "test:phase-a": "npm run test:explorer-matching && npm run test:phase-a-boundaries && npm run test:catalog-frontend && npm run test:workspace-recovery",
     "test:catalog-layer": "node scripts/test-catalog-layer.js",

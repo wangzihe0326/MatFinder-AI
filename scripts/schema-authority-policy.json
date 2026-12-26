@@ -6,7 +6,11 @@
     "scripts/test-engineering-evidence.js",
     "scripts/test-engineering-numbers.js",
     "scripts/test-engineering-qualitative.js",
+    "scripts/test-catalog-counts.js",
     "scripts/test-catalog-frontend.js",
+    "scripts/test-copilot-evidence.js",
+    "scripts/test-evidence-layout.js",
+    "scripts/test-selection-report.js",
     "scripts/test-catalog-layer.js",
     "scripts/test-catalog-search.js",
     "scripts/test-catalog-stats-artifact.js",
@@ -93,18 +97,18 @@
     "evidence-model.js": "4f5327865b82919845ff5a27a88b73714471ccabaaf5452b29d1b9382a879853",
     "evidence-validator.js": "4016ca606e5ab0ce573669fa15c7236194aea0d512b0cfb6b2a93d0feee49d88",
     "material-quality.js": "99c4569edd33b55728057b63a915a0db0a39bfc660b49597524ce2298892f1ab",
-    "material-repository.js": "a52ffaa3f3946f879bfd881607d4e8749111bff2c753998cce45464ed4d4403a",
+    "material-repository.js": "494048e60c3434c2b4582c57e787f00c9c70753c4b6bc7b0b300bffd4cf53015",
     "openai-responses.js": "9b5dcd69ca5e377ba8db96e8639fe3adc469513c27a77f3852b9171f8c3f1c0d",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
     "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
-    "public/app.js": "fb037d638a1f31516f9cce82b363efa864866fad40ab6de77b493c34af9bf8e5",
+    "public/app.js": "693b97c98e52a7586492183561a6484a16fc010bfe6688703fe20facf3daf9dd",
     "public/assets/explorer/explorer.js": "2a854d7eec87cd245c58994e5b210361dccecb32b082b26f6ac16f4c1fa3325b",
     "public/assets/explorer/samples.js": "b1f90f9071f4cb7cd392ab6763e1b81f6c3d39ca59fd879909f2cc60b560f62f",
     "public/catalog-layer.js": "933b580b5a1695caf90816c1ea53e12879c02e6831ae25152761621d88454a08",
     "public/catalog-search.js": "3aa192ef608f264096e66a76066199e33b353d23c7e6afe64efdd2fbc3052cf5",
     "public/config.js": "ca0ccabb8f0605989cc36f5b57e64aa32d482f95bd3d82336dae9146c5a36a36",
     "public/polymer-families.js": "211d25e92dbb91a1f1ee29fc15d995bfaff110ee6d9e3433ff181b237d61a6ec",
-    "public/recommendation-engine.js": "e9c757c65dba9af97d5bc5b00575344cbee945fc7d7e7441a3bca47977973400",
+    "public/recommendation-engine.js": "c0cb9d1cc427535e3797195d09c1290bcc680a2d1d6b59579716cab5e0f2528b",
     "schema-contract.js": "7febf91aaf81cab477c1f5f521da8edb9265455aff8e1af26ff753d0e414e8c3",
     "scripts/additional-materials.js": "ce099c5de919255196f23982d3ef58d2454f9759448f6defcdfbd23703b007dd",
     "scripts/analyze-database-storage.py": "47633ad999f25c070273db6c978fbe57d3c9591f0eabc2bdf65438e58b43a137",
@@ -135,7 +139,7 @@
     "scripts/validate-material-database.js": "99954781d5d23e34c878e91caf6eaa6b864b54a97880409542ee4381151c019a",
     "scripts/validate-real-material-import.js": "046a4a341abb5de3537355fae78634da819f8a95fe04c55188e0ff3572d5a24e",
     "scripts/write-materials-sqlite.py": "d749111d7a0413a0076d49e47784ee24f2b330a96c48278630d6325e68c6440d",
-    "server.js": "701cb9daaa40ce8d5720e9395b594ca0a7e37ace8e269fd5031870202fc971bf"
+    "server.js": "9d76d8442edf55265e4c0bfdd7652007f7740ada47136c6180bf6257e905bd81"
   },
   "owners": [
     {
@@ -388,7 +392,7 @@
     {
       "file": "material-repository.js",
       "owner": "MaterialRepository._attachEvidence",
-      "bodySHA256": "6134dc02884a39ca35897f7adf5c25ffe252f2add8a6e5d428c0503dd98f45bc",
+      "bodySHA256": "f2a31167380d31b0e5d9605899920525273f256daf590f9a9ddb75eaf1dd9f7b",
       "sites": [
         {
           "api": "_all",
@@ -420,7 +424,7 @@
         },
         {
           "api": "read",
-          "expressionSHA256": "aa940756fe48a507e268e1014d1121c559aaa0747c62d80ee93cca5a94a400cf"
+          "expressionSHA256": "b7d15ac84fb3edb68b95dbcb9f69a496fbc4d570b452f0a7e828b5aa02df870a"
         },
         {
           "api": "get",
@@ -870,7 +874,7 @@
     {
       "file": "public/app.js",
       "owner": "renderCards",
-      "bodySHA256": "e60e8cfbf2b72b0d967fe714f7106506da62def03be0be6612d2eab4627ea007",
+      "bodySHA256": "c4ea8f51525b92dbf03630c1ec83552f45e5008fd72281387ef61b3e70e8b35a",
       "sites": [
         {
           "api": "get",
@@ -938,7 +942,7 @@
     {
       "file": "public/app.js",
       "owner": "renderRecommendationCard",
-      "bodySHA256": "6b79b81949964f6fdf6d0c85299322293e3d0aa2eb54cb4d532ef8f102f2f763",
+      "bodySHA256": "21c0e2ef35605836bf1f202f8fe9954a80e4db5c97199b3292d8535b648a193e",
       "sites": [
         {
           "api": "get",
@@ -968,8 +972,12 @@
     {
       "file": "public/app.js",
       "owner": "resolveMaterialById",
-      "bodySHA256": "a2cf3415b932e55c8783d19fd608e6928c8ee48024103933743ebd83620a0987",
+      "bodySHA256": "52d82160bfeeb47c08710b3d72cdf6b61f618fd1a6731468db9feede2e1edda9",
       "sites": [
+        {
+          "api": "get",
+          "expressionSHA256": "853ed52411d25556e3bddf588fa11e80aeeac4cc8d8ada92ca48d6fad1759f5b"
+        },
         {
           "api": "get",
           "expressionSHA256": "853ed52411d25556e3bddf588fa11e80aeeac4cc8d8ada92ca48d6fad1759f5b"
@@ -1002,7 +1010,7 @@
     {
       "file": "public/app.js",
       "owner": "runRecommendation",
-      "bodySHA256": "4e2d1258980d7f14a1c8dd2d41484e041366a189769dd43db86c18e13672cf49",
+      "bodySHA256": "f753a28927439a76f7f4cddd0cd52db7c0410552cb7371e607032ee132758535",
       "sites": [
         {
           "api": "get",
@@ -1028,11 +1036,19 @@
     {
       "file": "public/app.js",
       "owner": "toggleCompare",
-      "bodySHA256": "401b38123f0f96d9759efbc81013454d93103f9379e566cba070c7e8a5705a5b",
+      "bodySHA256": "26135d22e70027e439ad74c1494ae1072d80621989eb296215a3d89de9056c33",
       "sites": [
         {
           "api": "get",
+          "expressionSHA256": "42dc6b2d5ffe46aad3491704ceb0b5d175c9597f441b710732b4ac54ce365a83"
+        },
+        {
+          "api": "get",
           "expressionSHA256": "853ed52411d25556e3bddf588fa11e80aeeac4cc8d8ada92ca48d6fad1759f5b"
+        },
+        {
+          "api": "get",
+          "expressionSHA256": "42dc6b2d5ffe46aad3491704ceb0b5d175c9597f441b710732b4ac54ce365a83"
         },
         {
           "api": "get",
@@ -2274,7 +2290,7 @@
     {
       "file": "server.js",
       "owner": "<module>",
-      "bodySHA256": "a08d3c0e74850025314bf4afe9a7e5917541ddd2a275c1a9bd084ec62a4e6f76",
+      "bodySHA256": "577eb7c29628695bcedc9dedde49da7218e92ac50f23e11d206b2970ec5a66de",
       "sites": [
         {
           "api": "get",

@@ -201,6 +201,19 @@ Run `npm test` for the full acceptance suite, including database isolation and
 the shared-source, two-grade certification test. Run `npm run test:sec-01`
 for the source guard and browser safety checks.
 
+Run `npm run test:phase-c` for the report, local rule-based Q&A, responsive
+evidence cards and catalog count checks, followed by the Phase B suite.
+The four browser fixtures intercept all traffic. Set `MATFINDER_REPORT_DIR`
+or `MATFINDER_LAYOUT_DIR` to a temporary directory outside the repository
+to retain the synthetic report or layout screenshots.
+
+Reports use the saved recommendation, including its query, timestamp, dataset
+and policy digests when available, and per-claim IDs and versions. The evidence
+version identifies an internal record. Document revision and page are shown
+only when supplied, including explicit PDF page fragments. Pending grades
+are listed separately. Changing catalog generations clears old selections and
+detail caches. If printing is blocked, retry from the retained preview.
+
 The workbench shows the detected requirements before selection. Check the
 property, operator, units and test conditions. Service temperature, HDT at a
 given load, glass transition and melting temperature are separate properties.

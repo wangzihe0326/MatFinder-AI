@@ -363,8 +363,10 @@ const server = http.createServer(async (request, response) => {
         return;
       }
       try {
+        const generation = repository.getCatalogGeneration();
         const candidates = repository.getRecommendationCandidates();
         sendJson(response, 200, {
+          generation: generation && repository.getCatalogGeneration() ? generation : null,
           items: candidates,
           total: candidates.length,
           eligibleTotal: candidates.filter((item) => item.data_quality.recommendation_eligible).length,
@@ -399,7 +401,7 @@ const server = http.createServer(async (request, response) => {
         const payload = toAuditMaterial(material);
         adminTicket.context.checkpoint();
         sendAdminJson(response, 200, payload, adminTicket);
-      } else sendJson(response, 200, material);
+      } else sendJson(response, 200, { ...material, generation: repository.getCatalogGeneration() });
       return;
     }
 

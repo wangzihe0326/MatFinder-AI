@@ -1458,6 +1458,7 @@ class MaterialRepository {
       const material = byId.get(row.material_id);
       if (!material) continue;
       const claim = normalizePropertyEvidence(row, material.evidence.identity);
+      claim.evidenceId = "P-" + row.id;
       material.evidence.properties[claim.propertyKey] ||= [];
       material.evidence.properties[claim.propertyKey].push(claim);
     }
@@ -1473,6 +1474,7 @@ class MaterialRepository {
       `
         SELECT
           evidence_row.material_id,
+          evidence_row.id,
           evidence_row.certification_name,
           evidence_row.certification_status,
           evidence_row.scope,
@@ -1503,6 +1505,7 @@ class MaterialRepository {
       const material = byId.get(row.material_id);
       if (!material) continue;
       material.evidence.certifications.push({
+        evidenceId: "C-" + row.id,
         certificationName: nullableText(row.certification_name),
         certificationStatus: nullableText(row.certification_status) || "unknown",
         scope: nullableText(row.scope),
@@ -1993,6 +1996,8 @@ function recommendationCandidateFromMaterial(material) {
       verificationStatus: claim.verificationStatus,
       confidenceLevel: claim.confidenceLevel,
       conflictStatus: claim.conflictStatus,
+      evidenceId: claim.evidenceId,
+      evidenceVersion: claim.evidenceVersion,
       source: recommendationSource(claim.source)
     }));
   }
@@ -2004,6 +2009,8 @@ function recommendationCandidateFromMaterial(material) {
       scope: claim.scope,
       verificationStatus: claim.verificationStatus,
       confidenceLevel: claim.confidenceLevel,
+      evidenceId: claim.evidenceId,
+      evidenceVersion: claim.evidenceVersion,
       source: recommendationSource(claim.source)
     }))
   };

@@ -48,7 +48,6 @@ const i18n = {
     brandEyebrow: "高分子为核心的工程材料数据库 + AI",
     languageLabel: "语言",
     filtersToggle: "筛选",
-    materialsUnit: "种材料",
     comparedUnit: "个对比",
     requirementLabel: "需求描述",
     requirementPlaceholder: "需要一种轻量、耐热、并且电绝缘的材料。",
@@ -184,18 +183,24 @@ const i18n = {
     navFamilies: "Learn",
     navPilot: "Pilot",
     navCompare: "Compare",
-    navCopilot: "AI Copilot",
+    navCopilot: "Rule-based Q&A",
     navAudit: "Audit",
     navAbout: "About",
     languageLabel: "Language",
     filtersToggle: "Filters",
-    materialsUnit: "materials",
-    verifiedGradesUnit: "verified grades",
+    catalogGradesUnit: "catalog grades",
     comparedUnit: "compared",
     statPolymerFamilies: "Polymer families",
-    statVerifiedGrades: "Verified commercial grades",
+    statVerifiedGrades: "Verified across catalog (including partial)",
     statVerifiedProperties: "Verified property data points",
-    statAwaitingVerification: "Materials awaiting verification",
+    statAwaitingVerification: "Pending across catalog (including quarantined)",
+    catalogMatches: "Matching grades",
+    catalogLoading: "Loading…",
+    catalogPage: "This page",
+    catalogVerified: "Verified",
+    catalogPending: "Pending review",
+    catalogWithPartial: "Verified (including partial)",
+    catalogWithQuarantine: "Pending review (including quarantined)",
     polymerFamiliesLabel: "Polymer Families",
     polymerFamiliesSearchTitle: "Learning-first family results",
     openLearningPages: "Open learning pages",
@@ -203,8 +208,9 @@ const i18n = {
     familyLearningIntro: "Family-level knowledge is educational context. It is never a commercial grade and never enters recommendation values.",
     familyTypicalWarning: "Typical ranges cannot replace a commercial-grade TDS.",
     familySourcesPending: "Learning sources awaiting review",
-    verifiedGradesTitle: "Verified Commercial Grades",
-    noVerifiedGrades: "No verified or potential commercial grades have been imported yet.",
+    verifiedGradesTitle: "Verified grades",
+    partialGradesTitle: "Partially verified grades",
+    noCatalogGrades: "No commercial grades are visible in the catalog.",
     pilotLabel: "Pilot Data",
     pilotTitle: "First reviewed commercial-grade pilot",
     pilotIntro: "Twelve neutral planning slots across ABS, PC, PA66, POM, and PP. No manufacturer or grade is prefilled.",
@@ -214,7 +220,7 @@ const i18n = {
     auditBoundaryTitle: "Audit boundary",
     auditBoundaryBody: "Audit counts are operational inventory only. They are not trusted material or property claims.",
     auditSearchLabel: "Search isolated records",
-    potentialGradesTitle: "Potential Commercial Grades with Missing Evidence",
+    pendingGradesTitle: "Grades pending review",
     homeHeroLabel: "MatFinder AI",
     homeHeroTitle: "AI-powered material selection assistant",
     homeHeroBody: "Learn polymer families separately, then screen only evidence-backed commercial grades for engineering recommendations.",
@@ -239,12 +245,12 @@ const i18n = {
     recommendButton: "Recommend",
     clearButton: "Clear",
     analysisPanelLabel: "Contextual AI Analysis",
-    copilotLabel: "MatFinder AI Copilot",
+    copilotLabel: "Rule-based Q&A · Local evidence",
     copilotTitle: "Ask about the selected material",
     copilotContextEmpty: "No material selected",
     copilotSend: "Ask",
-    copilotPlaceholder: "Ask about recommendation reasons, advantages, limitations, or alternatives",
-    copilotEmpty: "Open a material detail from Home recommendations or the polymer-centered library, then use Copilot for follow-up questions about that real material record.",
+    copilotPlaceholder: "Ask about temperature, HDT load, Tg, Tm or applications",
+    copilotEmpty: "Choose a question above or ask about this grade. Answers use local rules and the selected record only.",
     copilotNoContext: "Open a material detail from Home or the polymer-centered library first so I can answer from a real material record.",
     copilotDefaultQuestion: "How should I evaluate this material?",
     copilotContextPrefix: "Using",
@@ -254,9 +260,8 @@ const i18n = {
     copilotAlternativesTitle: "Alternatives",
     copilotOverviewTitle: "Material snapshot",
     copilotScore: "Score",
-    copilotMatchedRequirements: "Matched requirements",
-    copilotNoRecommendation: "This material is not in the current recommendation result, so I am using the material profile only.",
-    copilotSourceNote: "Answer based on local material data and the current scoring result.",
+    copilotNoRecommendation: "There is no current recommendation for this grade.",
+    copilotSourceNote: "Rule-based answer from the current record. Check the original grade documentation before selection.",
     selectMaterial: "Select a material",
     gptExplanation: "GPT explanation",
     analysisEmpty: "Open a material detail to request AI analysis manually.",
@@ -271,7 +276,7 @@ const i18n = {
     materialsPageLabel: "Polymer-centered database",
     materialsPageTitle: "Browse the polymer-centered engineering library",
     materialsPageBody: "Search polymer families for learning and keep verified or potential commercial grades in a separate engineering catalog.",
-    catalogTotalMaterials: "Total materials",
+    catalogTotalMaterials: "All catalog grades",
     catalogCategories: "Categories",
     catalogTopCategory: "Largest category",
     materialCategory: "Material category",
@@ -319,7 +324,7 @@ const i18n = {
     matchStatusPendingValue: "Waiting for requirement",
     matchStatusPendingHelper: "Enter selection needs to generate a match score",
     detailsAi: "View explanation",
-    askCopilot: "Ask Copilot",
+    askCopilot: "Rule-based Q&A",
     exportReport: "Export PDF report",
     reportTitle: "Material Selection Report",
     reportRequirementText: "User requirement",
@@ -472,19 +477,25 @@ const zhDetailLabels = {
   navFamilies: "\u5b66\u4e60",
   navPilot: "\u8bd5\u70b9",
   navCompare: "\u6750\u6599\u5bf9\u6bd4",
-  navCopilot: "AI \u52a9\u624b",
+  navCopilot: "规则问答",
   navAudit: "\u5ba1\u8ba1",
   navAbout: "\u5173\u4e8e",
   brandEyebrow: "\u9ad8\u5206\u5b50\u4e3a\u6838\u5fc3\u7684\u5de5\u7a0b\u6750\u6599\u6570\u636e\u5e93 + AI",
   languageLabel: "\u8bed\u8a00",
   filtersToggle: "\u7b5b\u9009",
-  materialsUnit: "\u79cd\u6750\u6599",
-  verifiedGradesUnit: "\u4e2a\u5df2\u9a8c\u8bc1\u724c\u53f7",
+  catalogGradesUnit: "个目录牌号",
   comparedUnit: "\u4e2a\u5bf9\u6bd4",
   statPolymerFamilies: "\u9ad8\u5206\u5b50\u6750\u6599\u5bb6\u65cf",
-  statVerifiedGrades: "\u5df2\u9a8c\u8bc1\u5546\u4e1a\u724c\u53f7",
+  statVerifiedGrades: "全目录已验证（含部分验证）",
   statVerifiedProperties: "\u5df2\u9a8c\u8bc1\u7269\u6027\u6570\u636e\u70b9",
-  statAwaitingVerification: "\u7b49\u5f85\u9a8c\u8bc1\u7684\u6750\u6599",
+  statAwaitingVerification: "全目录待核（含隔离）",
+  catalogMatches: "匹配牌号",
+  catalogLoading: "加载中…",
+  catalogPage: "本页",
+  catalogVerified: "已验证",
+  catalogPending: "待核",
+  catalogWithPartial: "已验证（含部分验证）",
+  catalogWithQuarantine: "待核（含隔离）",
   polymerFamiliesLabel: "\u9ad8\u5206\u5b50\u6750\u6599\u5bb6\u65cf",
   polymerFamiliesSearchTitle: "\u5b66\u4e60\u4f18\u5148\u7684\u5bb6\u65cf\u641c\u7d22\u7ed3\u679c",
   openLearningPages: "\u6253\u5f00\u5b66\u4e60\u9875",
@@ -493,7 +504,8 @@ const zhDetailLabels = {
   familyTypicalWarning: "\u5178\u578b\u8303\u56f4\u4e0d\u80fd\u66ff\u4ee3\u5177\u4f53\u5546\u4e1a\u724c\u53f7 TDS\u3002",
   familySourcesPending: "\u5b66\u4e60\u6765\u6e90\u5f85\u590d\u6838",
   verifiedGradesTitle: "\u5df2\u9a8c\u8bc1\u5546\u4e1a\u724c\u53f7",
-  noVerifiedGrades: "\u5c1a\u672a\u5bfc\u5165\u5df2\u9a8c\u8bc1\u6216\u6f5c\u5728\u5339\u914d\u7684\u5546\u4e1a\u724c\u53f7\u3002",
+  partialGradesTitle: "部分验证的商业牌号",
+  noCatalogGrades: "目录中暂无可见的商业牌号。",
   pilotLabel: "\u8bd5\u70b9\u6570\u636e",
   pilotTitle: "\u9996\u6279\u771f\u5b9e\u5546\u4e1a\u724c\u53f7\u5ba1\u6838\u8bd5\u70b9",
   pilotIntro: "\u5728 ABS\u3001PC\u3001PA66\u3001POM \u548c PP \u4e2d\u8bbe\u7f6e 12 \u4e2a\u4e2d\u6027\u8ba1\u5212\u4f4d\uff0c\u4e0d\u9884\u586b\u5236\u9020\u5546\u6216\u724c\u53f7\u3002",
@@ -503,7 +515,7 @@ const zhDetailLabels = {
   auditBoundaryTitle: "\u5ba1\u8ba1\u8fb9\u754c",
   auditBoundaryBody: "\u5ba1\u8ba1\u6570\u5b57\u53ea\u662f\u8fd0\u8425\u5e93\u5b58\uff0c\u4e0d\u662f\u53ef\u4fe1\u6750\u6599\u6216\u7269\u6027\u58f0\u660e\u3002",
   auditSearchLabel: "\u641c\u7d22\u5df2\u9694\u79bb\u8bb0\u5f55",
-  potentialGradesTitle: "\u7f3a\u5c11\u8bc1\u636e\u7684\u6f5c\u5728\u5546\u4e1a\u724c\u53f7",
+  pendingGradesTitle: "待核商业牌号",
   homeHeroLabel: "MatFinder AI",
   homeHeroTitle: "AI \u6750\u6599\u9009\u578b\u52a9\u624b",
   homeHeroBody: "\u5148\u5206\u5f00\u5b66\u4e60\u9ad8\u5206\u5b50\u6750\u6599\u5bb6\u65cf\uff0c\u518d\u4ec5\u7528\u5177\u6709\u8bc1\u636e\u7684\u771f\u5b9e\u5546\u4e1a\u724c\u53f7\u8fdb\u884c\u5de5\u7a0b\u63a8\u8350\u3002",
@@ -535,7 +547,7 @@ const zhDetailLabels = {
   materialsPageLabel: "\u9ad8\u5206\u5b50\u6750\u6599\u6570\u636e\u5e93",
   materialsPageTitle: "\u9ad8\u5206\u5b50\u4e3a\u6838\u5fc3\u7684\u5de5\u7a0b\u6750\u6599\u5e93",
   materialsPageBody: "\u5b66\u4e60\u7528\u7684\u9ad8\u5206\u5b50\u6750\u6599\u5bb6\u65cf\u4e0e\u5de5\u7a0b\u7b5b\u9009\u7528\u7684\u5df2\u9a8c\u8bc1\u6216\u5f85\u8865\u8bc1\u5546\u4e1a\u724c\u53f7\u5206\u5f00\u5c55\u793a\u3002",
-  catalogTotalMaterials: "\u6750\u6599\u603b\u6570",
+  catalogTotalMaterials: "全目录牌号总数",
   catalogCategories: "\u6750\u6599\u7c7b\u522b",
   catalogTopCategory: "\u6700\u5927\u7c7b\u522b",
   materialCategory: "\u6750\u6599\u7c7b\u522b",
@@ -673,12 +685,12 @@ const zhDetailLabels = {
   propertyElectricalInsulation: "\u7535\u7edd\u7f18",
   propertyWaterproof: "\u9632\u6c34 / \u4f4e\u5438\u6c34",
   propertyFlameRetardant: "\u963b\u71c3",
-  copilotLabel: "MatFinder AI \u52a9\u624b",
+  copilotLabel: "规则问答 · 本地证据",
   copilotTitle: "\u8be2\u95ee\u5f53\u524d\u6750\u6599",
   copilotContextEmpty: "\u5c1a\u672a\u9009\u62e9\u6750\u6599",
   copilotSend: "\u63d0\u95ee",
-  copilotPlaceholder: "\u8be2\u95ee\u63a8\u8350\u539f\u56e0\u3001\u4f18\u52bf\u3001\u9650\u5236\u6216\u66ff\u4ee3\u6750\u6599",
-  copilotEmpty: "\u5148\u4ece\u9996\u9875\u63a8\u8350\u7ed3\u679c\u6216\u9ad8\u5206\u5b50\u4e3a\u6838\u5fc3\u7684\u6750\u6599\u5e93\u6253\u5f00\u4e00\u4e2a\u6750\u6599\u8be6\u60c5\uff0c\u7136\u540e\u7528 Copilot \u8ffd\u95ee\u8be5\u6750\u6599\u7684\u4f18\u52bf\u3001\u9650\u5236\u6216\u66ff\u4ee3\u65b9\u6848\u3002",
+  copilotPlaceholder: "询问温度、HDT 载荷、Tg、熔点或用途",
+  copilotEmpty: "可选择上方问题或直接提问。回答仅依据本地规则和当前牌号记录。",
   copilotNoContext: "\u8bf7\u5148\u4ece\u9996\u9875\u6216\u9ad8\u5206\u5b50\u4e3a\u6838\u5fc3\u7684\u6750\u6599\u5e93\u6253\u5f00\u4e00\u4e2a\u6750\u6599\u8be6\u60c5\uff0c\u6211\u624d\u80fd\u57fa\u4e8e\u771f\u5b9e\u6750\u6599\u6570\u636e\u56de\u7b54\u3002",
   copilotDefaultQuestion: "\u5e94\u8be5\u5982\u4f55\u8bc4\u4f30\u8fd9\u79cd\u6750\u6599\uff1f",
   copilotContextPrefix: "\u5f53\u524d\u6750\u6599",
@@ -688,11 +700,10 @@ const zhDetailLabels = {
   copilotAlternativesTitle: "\u66ff\u4ee3\u6750\u6599",
   copilotOverviewTitle: "\u6750\u6599\u5feb\u7167",
   copilotScore: "\u5206\u6570",
-  copilotMatchedRequirements: "\u5339\u914d\u9700\u6c42",
-  copilotNoRecommendation: "\u8be5\u6750\u6599\u4e0d\u5728\u5f53\u524d\u63a8\u8350\u7ed3\u679c\u4e2d\uff0c\u56e0\u6b64\u6211\u53ea\u4f7f\u7528\u6750\u6599\u6863\u6848\u56de\u7b54\u3002",
-  copilotSourceNote: "\u56de\u7b54\u57fa\u4e8e\u672c\u5730\u6750\u6599\u6570\u636e\u548c\u5f53\u524d\u8bc4\u5206\u7ed3\u679c\u3002",
+  copilotNoRecommendation: "当前没有该牌号的推荐结论。",
+  copilotSourceNote: "规则问答仅依据当前记录，选材前请核对牌号原始资料。",
   exportReport: "\u5bfc\u51fa PDF \u62a5\u544a",
-  askCopilot: "\u8be2\u95ee Copilot",
+  askCopilot: "规则问答",
   reportTitle: "\u6750\u6599\u9009\u578b\u62a5\u544a",
   reportRequirementText: "\u7528\u6237\u9700\u6c42",
   reportDetectedRequirements: "\u8bc6\u522b\u9700\u6c42",
@@ -1123,6 +1134,7 @@ const elements = {
   resetButton: document.querySelector("#resetButton"),
   sortSelect: document.querySelector("#sortSelect"),
   resultTitle: document.querySelector("#resultTitle"),
+  catalogPageSummary: document.querySelector("#catalogPageSummary"),
   activeFilters: document.querySelector("#activeFilters"),
   materialsGrid: document.querySelector("#materialsGrid"),
   materialsPagination: document.querySelector("#materialsPagination"),
@@ -1345,10 +1357,6 @@ function materialSummary(item) {
   return `${materialName(item)}\u5c5e\u4e8e${materialCategory(item)}\uff0c\u5178\u578b\u7528\u9014\u5305\u62ec${uses || t("notSpecified")}\uff0c\u8fde\u7eed\u4f7f\u7528\u6e29\u5ea6\u7ea6 ${formatValue(item.continuous_use_temperature, " deg C")}\u3002`;
 }
 
-function localizeRecommendationReason(reason) {
-  return localizeRecommendationReasonFor(reason, state.language);
-}
-
 function localizeRecommendationReasonFor(reason, language) {
   if (language !== "zh") return reason;
   const verificationMatch = String(reason).match(/^requires external verification: (.+)$/);
@@ -1437,11 +1445,6 @@ function applyLanguage() {
     button.textContent = state.language === "zh" ? button.dataset.copilotPromptZh : button.dataset.copilotPromptEn;
   });
 
-  const totalCountUnit = elements.totalCount.nextElementSibling;
-  if (totalCountUnit) totalCountUnit.textContent = t("verifiedGradesUnit");
-  if (elements.aboutMaterialCount.nextElementSibling) {
-    elements.aboutMaterialCount.nextElementSibling.textContent = t("verifiedGradesUnit");
-  }
   if (elements.aboutCategoryCount.nextElementSibling) {
     elements.aboutCategoryCount.nextElementSibling.textContent = t("statPolymerFamilies");
   }
@@ -1865,6 +1868,7 @@ async function loadOptionalData(key) {
   try {
     const data = await requestApiJson(resource.path);
     if (key === "stats") {
+      if (!data) throw new Error("Invalid catalog statistics");
       pendingCatalogStats = data;
       if (!catalogInitializing && !catalogLoadError) reconcileCatalogStats();
       renderCatalogStats();
@@ -1878,11 +1882,14 @@ async function loadOptionalData(key) {
       pilotStatus = data;
       renderPilotStatus();
     }
-    resource.status = "ready";
+    if (resource.status === "loading") resource.status = "ready";
   } catch (error) {
     resource.status = "error";
     rememberCooldown(key, error);
-    if (key === "families") {
+    if (key === "stats") {
+      catalogLayerStats = pendingCatalogStats = null;
+      renderCatalogStats();
+    } else if (key === "families") {
       polymerFamilies = [];
       elements.familySearchResults.replaceChildren();
       elements.familyLearningGrid.replaceChildren();
@@ -1936,7 +1943,9 @@ async function loadPublicMaterialPage(page = 1) {
     }
     const restoring = catalogInitializing || catalogLoadError;
     catalogInitializing = false;
-    if (catalogPageGeneration && !sameCatalogGeneration(catalogPageGeneration, payload.generation)) {
+    if ((catalogPageGeneration && !sameCatalogGeneration(catalogPageGeneration, payload.generation)) ||
+        (!catalogPageGeneration && payload.generation && !restoring)) {
+      invalidateCatalogEntities();
       invalidateRecommendations();
     }
     catalogPageGeneration = payload.generation || null;
@@ -1955,6 +1964,7 @@ async function loadPublicMaterialPage(page = 1) {
     if (requestId !== catalogRequestId) return;
     catalogInitializing = false;
     rememberCooldown("catalog", error);
+    if (catalogPageGeneration) invalidateCatalogEntities();
     catalogPageGeneration = null;
     pendingCatalogStats ??= catalogLayerStats;
     catalogLayerStats = null;
@@ -2099,6 +2109,23 @@ function validateMaterialDetail(item, id) {
   }
 }
 
+function invalidateCatalogEntities() {
+  // A grade ID can be reused with different evidence in a later generation.
+  materialDetailCache.clear();
+  materialDetailRequests.clear();
+  selectedMaterialEntities.clear();
+  compareSelectionIntents.clear();
+  state.selected.clear();
+  state.compareErrors.clear();
+  state.activeMaterial = null;
+  state.analysisCache.clear();
+  state.aiCompareCache.clear();
+  syncAiComparisonContext(true);
+  const replacement = document.querySelector("#compareReplacement");
+  if (replacement.open) replacement.close();
+  closeDetail();
+}
+
 async function resolveMaterialById(id) {
   if (typeof id !== "string" || !id) throw new Error("Invalid material ID.");
   if (materialDetailCache.has(id)) return materialDetailCache.get(id);
@@ -2108,6 +2135,11 @@ async function resolveMaterialById(id) {
     const item = await response.json();
     if (!response.ok) throw new Error(item?.error || "Failed to load material detail.");
     validateMaterialDetail(item, id);
+    if (materialDetailRequests.get(id) !== request) throw new Error("Obsolete material request.");
+    if (catalogPageGeneration && Object.hasOwn(item, "generation") &&
+        !sameCatalogGeneration(item.generation, catalogPageGeneration)) {
+      throw new Error(keyedText("The dataset has changed. Refresh the catalog.", "数据版本已变化，请刷新目录。"));
+    }
     setBoundedCache(materialDetailCache, id, item, MATERIAL_DETAIL_CACHE_LIMIT);
     return item;
   })();
@@ -2393,6 +2425,27 @@ function validateRecommendationEnvelope(payload) {
   }
 }
 
+// Only the displayed groups and the full rejection index survive candidate recall.
+// The cache, on-screen explanation and export share this immutable decision.
+function snapshotRecommendation(result, payload) {
+  const generation = payload.generation;
+  if ((generation && !sameCatalogGeneration(generation, generation)) ||
+      (catalogPageGeneration && Object.hasOwn(payload, "generation") && !sameCatalogGeneration(generation, catalogPageGeneration))) {
+    throw new Error("Candidate generation does not match the catalog.");
+  }
+  const snapshot = {
+    ...result, catalogEmpty: payload.total === 0,
+    capturedAt: new Date().toISOString(), generation: generation || null
+  };
+  function freeze(value) {
+    if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
+    Object.freeze(value);
+    Object.values(value).forEach(freeze);
+  }
+  freeze(snapshot);
+  return snapshot;
+}
+
 function invalidateRecommendations() {
   recommendationRequestId += 1;
   state.recommendationLoading = false;
@@ -2425,7 +2478,7 @@ async function runRecommendation() {
       if (requestId !== recommendationRequestId) return;
       validateRecommendationEnvelope(payload);
       const service = window.MatFinderAI.createRecommendationService({ materials: payload.items });
-      result = { ...await service.recommend(query, { limit: 5 }), catalogEmpty: payload.total === 0 };
+      result = snapshotRecommendation(await service.recommend(query, { limit: 5 }), payload);
       if (requestId !== recommendationRequestId) return;
       setBoundedCache(state.recommendationCache, query, result, 20);
     }
@@ -2915,6 +2968,11 @@ function formatCanonicalProperty(item, propertyKey, legacyField, suffix = "") {
 }
 
 function renderCanonicalCompareCell(item, propertyKey, legacyField, suffix = "") {
+  const matchingRows = getScoredRecommendationForMaterial(item)?.requirementResults
+    ?.filter(row => row.propertyKey === propertyKey);
+  if (matchingRows?.length) {
+    return matchingRows.map(row => row.materialValue || t("notSpecified")).join(" / ");
+  }
   const projection = item.propertyProjections?.[propertyKey];
   if (!projection) return formatValue(item[legacyField], suffix); // Existing learning/audit representation.
   const cell = document.createElement("div");
@@ -2961,19 +3019,28 @@ function getRecommendationForMaterial(item) {
   return state.recommendations.find((candidate) => candidate.material.id === item.id) || null;
 }
 
-function meaningfulWarnings(candidate) {
-  return (candidate?.warnings || []).filter(Boolean);
+function decisionReasons(candidate, passed = true, language = state.language) {
+  if (!candidate || (passed && candidate.bucket === "rejected")) return [];
+  if (!candidate.requirementResults?.length) {
+    return ((passed ? candidate.reasons : candidate.warnings) || []).filter(Boolean)
+      .map(reason => localizeRecommendationReasonFor(reason, language));
+  }
+  return candidate.requirementResults.filter(row => (row.status === "satisfied") === passed)
+    .map(row => requirementLabel(row, language) + " · " + requirementExplanation(row, language));
 }
 
-function getActiveRecommendationRequirement() {
-  if (elements.requirementInput) {
-    return elements.requirementInput.value.trim();
+function requirementLabel(row, language = state.language) {
+  if (language === "zh" && row.propertyKey === "material_family") {
+    return row.requirement.replace("Exclude ", "禁用 ").replace("Require ", "指定 ");
   }
-  return String(state.recommendationQuery || "").trim();
+  return localizeTermFor(row.requirement, language);
 }
 
 function getScoredRecommendationForMaterial(item) {
-  return getActiveRecommendationRequirement() ? getRecommendationForMaterial(item) : null;
+  const result = state.recommendationResult;
+  if (!result?.query) return null;
+  return getRecommendationForMaterial(item) ||
+    result.groups?.rejectedMaterials?.find(candidate => candidate.material.id === item.id) || null;
 }
 
 function buildMaterialSummary(item, language) {
@@ -3016,32 +3083,59 @@ function buildMaterialSummary(item, language) {
   return `${name} is a ${category}. The material profile lists ${properties || "standard engineering-material properties"}. Typical applications include ${uses || "not specified"}. Confirm against the specific grade, process, and supplier data before selection.`;
 }
 
+function decisionLabel(candidate, language = state.language) {
+  if (candidate?.bucket === "verified") return keyedText("Verified match", "已验证匹配", language);
+  if (candidate?.bucket === "rejected") return keyedText("Rejected", "已拒绝", language);
+  return keyedText("Review required", "待核实", language);
+}
+
+function decisionContext(result) {
+  if (!result?.query) return "";
+  const version = result.generation;
+  const stamp = version
+    ? keyedText("Dataset ", "数据版本 ") + version.datasetDigest + " · " +
+      keyedText("Policy ", "策略版本 ") + version.policyDigest
+    : keyedText("Dataset version unavailable", "数据版本未提供");
+  return `<div class="decision-context">
+    <strong>${escapeHtml(result.query)}</strong>
+    <small>${escapeHtml([result.capturedAt, stamp].filter(Boolean).join(" · "))}</small>
+  </div>`;
+}
+
+function recommendationLimitations(candidate, language = state.language) {
+  if (!candidate) return [];
+  const warnings = decisionReasons(candidate, false, language);
+  if (candidate.referenceOnly || candidate.material.data_quality?.reference_only) {
+    warnings.push(keyedText("Reference only. Confirm grade identity and source quality.", "仅供参考，需核实牌号身份和来源质量。", language));
+  }
+  if (candidate.material.data_quality?.level === "quarantined") {
+    warnings.push(keyedText("Record quarantined.", "该记录已隔离。", language));
+  }
+  if (candidate.requirementResults?.some(row => row.evidenceDetails?.some(entry => entry.valueType === "typical"))) {
+    warnings.push(keyedText("Typical values apply to the stated conditions and are not guaranteed limits.",
+      "典型值仅适用于所列条件，不能代替保证值。", language));
+  }
+  if (!warnings.length) warnings.push(keyedText("Only the listed requirements were assessed. Confirm operating conditions before selection.",
+    "仅评估所列要求，选型前仍需核实实际工况。", language));
+  return [...new Set(warnings)];
+}
+
 function buildRecommendationSummary(item, candidate, language) {
-  if (!candidate) {
-    return buildMaterialSummary(item, language);
-  }
-
+  if (!candidate) return buildMaterialSummary(item, language);
   const name = materialNameFor(item, language);
-  const category = materialCategoryFor(item, language);
-  const score = candidate ? `${candidate.score}/100` : formatValueFor(null, "", language);
-  const reasons = (candidate?.reasons || []).map((reason) => localizeRecommendationReasonFor(reason, language)).filter(Boolean);
-  const warnings = meaningfulWarnings(candidate).map((warning) => localizeRecommendationReasonFor(warning, language));
-  const uses = materialUsesFor(item, language).slice(0, 3).join(language === "zh" ? "\u3001" : ", ");
-  const primaryReason = reasons.length ? reasons.join(language === "zh" ? "\u3001" : "; ") : (language === "zh" ? "\u672c\u5730\u6750\u6599\u6570\u636e\u7684\u7efc\u5408\u5339\u914d" : "the combined local material-data fit");
-  const warningText = warnings.length ? warnings[0] : (language === "zh" ? "\u8bc4\u5206\u5f15\u64ce\u672a\u6807\u51fa\u4e3b\u8981\u672a\u5339\u914d\u8b66\u544a" : "the scoring engine did not flag a major unmatched warning");
-
-  if (language === "zh") {
-    return `${name}\u5c5e\u4e8e${category}\uff0c\u63a8\u8350\u5206\u6570\u4e3a ${score}\u3002\u4e3b\u8981\u4f9d\u636e\u662f${primaryReason}\u3002\u672c\u5730\u6570\u636e\u96c6\u4e2d\u7684\u5178\u578b\u5e94\u7528\u5305\u62ec${uses || "\u672a\u8bf4\u660e"}\u3002\u9650\u5236\u63d0\u793a\uff1a${warningText}\u3002`;
-  }
-
-  return `${name} is a ${category} with a recommendation score of ${score}. The scoring engine favored it for ${primaryReason}. Typical local-dataset applications include ${uses || "not specified"}. Limitation signal: ${warningText}.`;
+  const reasons = decisionReasons(candidate, true, language);
+  return [name + " · " + decisionLabel(candidate, language), ...reasons, ...recommendationLimitations(candidate, language)]
+    .join(" · ");
 }
 
 function rankSimilarMaterials(item, limit = 5) {
   // A catalog page is not a safe source of alternatives to a constrained result.
   const active = state.recommendationResult;
-  const candidates = active?.query ? (active.groups?.verifiedMatches || []).map(entry => entry.material) : materials;
-  return candidates
+  if (active?.query) {
+    if (rejectedForCurrentRequest(item)) return [];
+    return (active.groups?.verifiedMatches || []).filter(entry => entry.material.id !== item.id).slice(0, limit);
+  }
+  return materials
     .filter((candidate) => candidate.id !== item.id && candidate.data_quality?.recommendation_eligible !== false)
     .map((candidate) => {
       const sharedTags = candidate.tags.filter((tag) => item.tags.includes(tag)).length;
@@ -3126,7 +3220,7 @@ function renderPropertyEvidence(item) {
             <div><dt>${languageIsZh ? "数值类型" : "Value type"}</dt><dd>${escapeHtml(claim?.valueType || "unknown")}</dd></div>
             <div><dt>${languageIsZh ? "验证状态" : "Verification status"}</dt><dd>${escapeHtml(claim?.verificationStatus || "unverified")}</dd></div>
             <div><dt>${languageIsZh ? "可信度" : "Confidence"}</dt><dd>${escapeHtml(claim?.confidenceLevel || "low")}</dd></div>
-            <div><dt>${languageIsZh ? "证据版本" : "Evidence version"}</dt><dd>${escapeHtml(claim?.evidenceVersion || 1)}</dd></div>
+            <div><dt>${languageIsZh ? "证据版本" : "Evidence version"}</dt><dd>${escapeHtml([claim?.evidenceId, claim?.evidenceVersion ?? t("notSpecified")].filter(Boolean).join(" · "))}</dd></div>
             <div><dt>${languageIsZh ? "冲突状态" : "Conflict status"}</dt><dd>${escapeHtml(claim?.conflictStatus || "none")}</dd></div>
             <div><dt>${languageIsZh ? "来源" : "Source"}</dt><dd>${sourceMarkup}</dd></div>
           </dl>
@@ -3196,6 +3290,7 @@ function renderCertificationEvidence(item) {
               <span>${escapeHtml(certification.certificationStatus || "unknown")}</span>
             </div>
             <dl>
+              <div><dt>${languageIsZh ? "证据版本" : "Evidence version"}</dt><dd>${escapeHtml([certification.evidenceId, certification.evidenceVersion ?? t("notSpecified")].filter(Boolean).join(" · "))}</dd></div>
               <div><dt>${languageIsZh ? "范围" : "Scope"}</dt><dd>${escapeHtml(certification.scope || "unknown")}</dd></div>
               <div><dt>${languageIsZh ? "验证状态" : "Verification status"}</dt><dd>${escapeHtml(certification.verificationStatus || "unverified")}</dd></div>
               <div><dt>${languageIsZh ? "可信度" : "Confidence"}</dt><dd>${escapeHtml(certification.confidenceLevel || "low")}</dd></div>
@@ -3220,7 +3315,7 @@ function renderRankedAlternatives(item) {
         .map(
           (entry, index) => `
             <button class="similar-card ranked-alternative" type="button" data-profile-id="${escapeAttribute(entry.material.id)}">
-              <span>#${index + 1} ${escapeHtml(entry.material.abbr)} · ${t("similarityScore")} ${entry.score}</span>
+              <span>#${index + 1} ${escapeHtml(entry.material.abbr)} · ${state.recommendationResult?.query ? t("matchScore") : t("similarityScore")} ${entry.score}</span>
               <strong>${escapeHtml(materialName(entry.material))}</strong>
               <small>${escapeHtml(materialCategory(entry.material))}</small>
             </button>
@@ -3232,225 +3327,203 @@ function renderRankedAlternatives(item) {
 }
 
 function getCopilotContext() {
-  if (state.selectedMaterialId && !state.activeMaterial) return { item: null, candidate: null };
-  const selectedItem = state.activeMaterial;
-  const recommendedItem = state.recommendations[0]?.material || null;
-  const item = selectedItem || recommendedItem;
-  if (!item) return { item: null, candidate: null };
-  return {
-    item,
-    candidate: getRecommendationForMaterial(item)
-  };
+  // Selecting a detail supersedes the first result, including while it is loading.
+  if (state.selectedMaterialId && state.activeMaterial?.id !== state.selectedMaterialId) {
+    return { item: null, candidate: null };
+  }
+  const item = state.activeMaterial || state.recommendations[0]?.material || null;
+  return { item, candidate: item ? getScoredRecommendationForMaterial(item) : null };
 }
 
+let copilotScope = {};
 function updateCopilotContext() {
-  if (!elements.copilotContext) return;
   const { item, candidate } = getCopilotContext();
+  const result = state.recommendationResult;
+  if (copilotScope.item !== item || copilotScope.result !== result || copilotScope.language !== state.language) {
+    copilotScope = { item, result, language: state.language };
+    state.copilotMessages = [];
+    renderCopilotMessages();
+  }
+  if (!elements.copilotContext) return;
+  const score = candidate?.bucket === "verified" && canSendToAi(item) ? ` · ${t("copilotScore")} ${candidate.score}` : "";
   elements.copilotContext.textContent = item
-    ? `${t("copilotContextPrefix")}: ${materialName(item)}${candidate ? ` · ${t("copilotScore")} ${candidate.score}` : ""}`
+    ? `${t("copilotContextPrefix")}: ${materialName(item)} [${item.id}]${score}`
     : t("copilotContextEmpty");
 }
 
 function renderCopilotRoute() {
   rerenderActiveAnalysis();
   updateCopilotContext();
-  renderCopilotMessages();
 }
 
 function detectCopilotIntent(prompt) {
-  const text = String(prompt || "").toLowerCase();
-  if (
-    /(?:\btg\b.*\btm\b|\btm\b.*\btg\b|glass transition|melting (?:point|temperature)|玻璃化温度|熔点|熔融温度)/i.test(text)
-  ) return "thermal_concepts";
-  if (
-    /source|citation|reference|literature|datasheet|test method|test standard|specimen|原始文献|来源|引用|数据表|测试方法|试验方法|测试标准|试样条件/i.test(text)
-  ) return "evidence";
-  if (/why|recommend|recommended|推荐|为什么|为何|原因/.test(text)) return "why";
-  if (/advantage|strength|benefit|优点|优势|好处|强项/.test(text)) return "advantages";
-  if (/limitation|weakness|risk|disadvantage|缺点|限制|风险|不足|弱点/.test(text)) return "limitations";
-  if (/alternative|similar|replace|substitute|替代|相似|备选|换/.test(text)) return "alternatives";
-  return "overview";
+  if (/source|citation|reference|literature|datasheet|test method|test standard|specimen|文献|来源|引用|出处|数据表|测试方法|试验方法|测试标准|试样条件/i.test(prompt)) return "evidence";
+  if (/alternative|similar|replace|substitute|替代|相似|备选|换/i.test(prompt)) return "alternatives";
+  if (/limitation|weakness|risk|disadvantage|缺点|限制|风险|不足|弱点/i.test(prompt)) return "limitations";
+  if (/why|recommend|推荐|为什么|为何|原因/i.test(prompt)) return "why";
+  if (/advantage|benefit|优点|优势|好处|强项/i.test(prompt)) return "advantages";
+  if (/典型用途|用途|应用|用在哪|用来做|做什么|适合做|applications?|\buses?\b|used for/i.test(prompt)) return "uses";
+  if (/overview|snapshot|profile|evaluate|概览|概况|简介|介绍|评估/i.test(prompt)) return "overview";
+  return "unknown";
 }
 
-function copilotSourceList(item) {
-  const sources = Array.isArray(item.sources) ? item.sources : [];
-  if (!sources.length) {
-    return state.language === "zh" ? "- 未附来源记录" : "- No source record is attached";
-  }
-  return sources
-    .map((source, index) => {
-      const title = source.source_title || (state.language === "zh" ? "未命名来源" : "Untitled source");
-      const type = source.source_type || (state.language === "zh" ? "类型未知" : "unknown type");
-      const url = source.source_url || (state.language === "zh" ? "无链接" : "no link");
-      return `- ${index + 1}. ${title} [${type}]: ${url}`;
-    })
-    .join("\n");
+function copilotPropertyKeys(text) {
+  const keys = [];
+  if (/\bhdt\b|heat deflection|heat distortion|热变形|载荷|负荷/i.test(text)) keys.push("hdt");
+  if (/\btg\b|glass transition|玻璃化/i.test(text)) keys.push("glass_transition_temperature");
+  if (/\btm\b|melting|熔点|熔融/i.test(text)) keys.push("melting_temperature");
+  if (/continuous[- ]use|service temperature|连续使用|长期使用/i.test(text) ||
+      (!keys.length && /temperature|\btemp\b|温度|耐温|耐热|耐多少度/i.test(text))) keys.push("continuous_use_temperature");
+  if (/tensile|拉伸强度/i.test(text)) keys.push("tensile_strength");
+  if (/density|密度/i.test(text)) keys.push("density");
+  return keys;
+}
+
+function copilotSourceLabel(source = {}) {
+  const title = source.sourceTitle || source.source_title;
+  const url = parseExternalSourceUrl(source.sourceUrl || source.source_url);
+  return [title, url, source.sourceDate || source.source_date, source.sourceVersion,
+    source.sourcePage != null ? keyedText(`p. ${source.sourcePage}`, `第 ${source.sourcePage} 页`) : null,
+    title && url ? null : keyedText("Source incomplete", "来源缺失或不完整")].filter(Boolean).join(" · ");
 }
 
 function copilotQualityIssues(item) {
-  const issues = Array.isArray(item.data_quality?.issues) ? item.data_quality.issues : [];
-  return issues.map((entry) => state.language === "zh" ? entry.zh : entry.en).filter(Boolean);
+  return (item.data_quality?.issues || []).map(entry => entry[state.language] || entry.code).filter(Boolean);
 }
 
 function buildCopilotEvidenceAnswer(item) {
-  const languageIsZh = state.language === "zh";
-  const quality = item.data_quality || {};
-  const issues = copilotQualityIssues(item);
-  const testStatus = quality.has_test_conditions
-    ? (languageIsZh ? "记录附有测试标准与条件，但仍需打开原文核对。" : "A test standard and conditions are attached, but the original still requires review.")
-    : (languageIsZh ? "记录没有附带测试标准、试样状态或测试温度。" : "The record does not attach a test standard, specimen condition, or test temperature.");
-  return [
-    languageIsZh ? `证据审查：${materialName(item)} (${item.abbr})` : `Evidence review: ${materialName(item)} (${item.abbr})`,
-    `${languageIsZh ? "证据等级" : "Evidence level"}: ${dataQualityMeta(item).label}`,
-    `${languageIsZh ? "测试条件" : "Test conditions"}: ${testStatus}`,
-    issues.length
-      ? `${languageIsZh ? "已发现的问题" : "Detected issues"}:\n${copilotLineList(issues)}`
-      : null,
-    `${languageIsZh ? "当前记录附带的来源" : "Sources attached to this record"}:\n${copilotSourceList(item)}`,
-    languageIsZh
-      ? "这些链接只是当前记录声称使用的来源；除非原页面明确给出相同牌号、数值、测试方法和条件，否则不能视为该数值的原始文献。"
-      : "These are only the sources claimed by the record. They are not original evidence for a value unless the page states the same grade, value, method, and conditions."
-  ].filter(Boolean).join("\n\n");
-}
-
-function buildCopilotThermalConceptAnswer(item) {
-  const languageIsZh = state.language === "zh";
-  const issueText = copilotQualityIssues(item);
-  if (languageIsZh) {
-    return [
-      "Tg 与 Tm 不是同一个概念：",
-      "- Tg（玻璃化温度）：非晶区域由硬脆玻璃态逐渐转为高弹态的温区，通常不是一个绝对单点，并受测试方法、升温速率、含水率和配方影响。",
-      "- Tm（熔融温度）：结晶区域晶体结构熔化的温区；无定形聚合物通常没有真正的 Tm。",
-      "- 两者都不等于“连续使用温度”。连续使用温度还取决于载荷、时间、氧化、介质、阻燃体系和允许变形。",
-      "",
-      `${materialName(item)} 记录中的数值结论：不能接受为事实。当前记录已被数据质量层阻断。`,
-      issueText.length ? copilotLineList(issueText) : "- 缺乏可验证证据。",
-      "",
-      "1000°C 对 GF-ABS 这类热塑性聚合物是明显异常值；在原始牌号数据表、测试标准和试样条件缺失时，正确做法是撤销该数值，而不是为它编理由。",
-      "",
-      "常见验证方法：Tg/Tm 可用 DSC 测量，Tg 也常用 DMA；报告时必须同时给出标准、仪器方法、升温频率、试样状态和取值规则。",
-      "",
-      buildCopilotEvidenceAnswer(item)
-    ].join("\n");
+  const sources = [...(item.sources || []), ...(item.evidence?.identity?.sources || [])];
+  for (const claims of Object.values(item.evidence?.properties || {})) {
+    if (Array.isArray(claims)) {
+      for (const claim of claims) if (claim?.source) sources.push(claim.source);
+    }
   }
-
+  const labels = [...new Set(sources.filter(Boolean).map(copilotSourceLabel))];
+  const issues = copilotQualityIssues(item);
   return [
-    "Tg and Tm are different concepts:",
-    "- Tg is the transition range where amorphous regions change from glassy to rubber-like behavior. It depends on method, rate, moisture, and formulation.",
-    "- Tm is the melting range of crystalline regions. Fully amorphous polymers do not have a true Tm.",
-    "- Neither value is the continuous-use temperature, which also depends on load, time, oxidation, media, formulation, and allowable deformation.",
-    "",
-    `The numeric claim in ${materialName(item)} is not acceptable as fact. This record has been blocked by the data-quality layer.`,
-    issueText.length ? copilotLineList(issueText) : "- Verifiable evidence is missing.",
-    "",
-    "A 1000°C continuous-use claim is plainly implausible for a GF-ABS thermoplastic. Without a grade datasheet, method, and specimen conditions, the value must be withdrawn rather than rationalized.",
-    "",
-    "DSC is commonly used for Tg/Tm and DMA is also common for Tg. A usable report must identify the standard, instrument method, rate or frequency, specimen condition, and interpretation rule.",
-    "",
-    buildCopilotEvidenceAnswer(item)
+    dataQualityMeta(item).label,
+    ...issues,
+    labels.length ? copilotLineList(labels) : keyedText("No sources attached.", "未附来源记录。"),
+    keyedText("Ask about a property for its specific test conditions.", "可指定物性查询对应的标准和测试条件。")
   ].join("\n");
 }
 
-function buildCopilotBlockedAnswer(item) {
-  const languageIsZh = state.language === "zh";
-  const issues = copilotQualityIssues(item);
-  return [
-    languageIsZh
-      ? `停止：${materialName(item)} (${item.abbr}) 的记录不可信，不能继续把其中数值当作事实解释。`
-      : `Stop: the ${materialName(item)} (${item.abbr}) record is not trustworthy enough to interpret as fact.`,
-    issues.length ? copilotLineList(issues) : `- ${languageIsZh ? "缺乏可验证来源。" : "Verifiable evidence is missing."}`,
-    "",
-    languageIsZh
-      ? "你仍可询问材料概念；涉及该记录的性能、优点或推荐时，必须先修复数据并核对具体牌号原始资料。"
-      : "You can still ask about material concepts. Record-specific properties, benefits, or recommendations require corrected data and an original grade-level source first.",
-    "",
-    buildCopilotEvidenceAnswer(item)
-  ].join("\n");
+function copilotHdtLoads(text) {
+  return Array.from(String(text).normalize("NFKC").matchAll(/(\d*\.?\d+)\s*MPa\b/gi), match => Number(match[1]));
+}
+
+function copilotPropertyAnswer(item, key, question) {
+  const [, en, zh] = propertyEvidenceDefinitions.find(([id]) => id === key);
+  const label = keyedText(en, zh);
+  const projection = item.propertyProjections?.[key];
+  const rows = item.evidence?.properties?.[key] || [];
+  let claims = rows.filter(claim => claim && (!claim.propertyKey || claim.propertyKey === key));
+  const loads = key === "hdt" ? copilotHdtLoads(question) : [];
+  if (loads.length > 1) return `${label} · ${keyedText("Specify one HDT load.", "请每次指定一个 HDT 载荷。")}`;
+  if (loads.length) {
+    claims = claims.filter(claim => {
+      const recorded = copilotHdtLoads(claim.testCondition);
+      return recorded.length === 1 && recorded[0] === loads[0];
+    });
+  }
+  if (projection?.projectionState === "conflicting" ||
+      claims.some(claim => claim.conflictStatus && claim.conflictStatus !== "none")) {
+    return `${label} · ${keyedText("Conflicting evidence. Check details.", "证据冲突，请核对详情。")}`;
+  }
+  const missing = keyedText("Insufficient evidence", "证据不足");
+  if (!claims.length || projection?.sourceState === "blocked") {
+    return [label, loads.length ? `${loads[0]} MPa` : null, missing].filter(Boolean).join(" · ");
+  }
+  const lines = claims.map(claim => {
+    const source = claim.source || {};
+    if (claim.verificationStatus === "quarantined" || claim.confidenceLevel === "quarantined" ||
+        source.sourceType === "generated" || !String(claim.value ?? "").trim() || !claim.unit) return missing;
+    const condition = claim.testCondition;
+    const loadUnknown = key === "hdt" && copilotHdtLoads(condition).length !== 1;
+    const gaps = [
+      !claim.testStandard && keyedText("Standard missing", "缺少测试标准"),
+      !condition && keyedText("Condition missing", "缺少测试条件"),
+      loadUnknown && keyedText("Load unconfirmed", "载荷待核")
+    ].filter(Boolean);
+    const reference = gaps.length || !window.MatFinderAI.claimIsVerifiable(claim, key) ||
+      !["high", "medium"].includes(claim.confidenceLevel) ||
+      !["typical", "minimum", "maximum"].includes(claim.valueType);
+    return [reference ? keyedText("Reference only", "仅供参考") : projectionVerificationLabel(claim.verificationStatus),
+      `${claim.value} ${claim.unit}`, claim.valueType, claim.testStandard, condition, ...gaps,
+      claim.evidenceVersion && `v${claim.evidenceVersion}`, copilotSourceLabel(source)].filter(Boolean).join(" · ");
+  });
+  return `${label}\n${copilotLineList(lines)}`;
 }
 
 function copilotLineList(items) {
-  return items.filter(Boolean).map((item) => `- ${item}`).join("\n");
+  return items.filter(Boolean).map(item => `- ${item}`).join("\n");
 }
 
 function formatCopilotAlternatives(item) {
-  const alternatives = rankSimilarMaterials(item, 4);
-  if (!alternatives.length) return `- ${t("noAlternativeMaterials")}`;
-  return alternatives
-    .map((entry, index) => {
-      const material = entry.material;
-      return `- #${index + 1} ${materialName(material)} (${material.abbr}) · ${t("similarityScore")} ${entry.score}: ${materialCategory(material)}, ${materialUses(material).slice(0, 2).join(state.language === "zh" ? "、" : ", ") || t("notSpecified")}`;
-    })
-    .join("\n");
+  const alternatives = rankSimilarMaterials(item);
+  if (!alternatives.length) return [t("noAlternativeMaterials")];
+  return alternatives.map(({ material, score }) =>
+    `${materialName(material)} [${material.id}] · ${state.recommendationResult?.query ? t("matchScore") : t("similarityScore")} ${score}`);
 }
 
 function buildCopilotAnswer(prompt) {
   const { item, candidate } = getCopilotContext();
-  if (!item) {
-    const parsed = window.MatFinderAI?.parseRequirement?.(prompt);
-    if (parsed?.requirements?.length) {
-      return `${t("reportDetectedRequirements")}:\n${copilotLineList(parsed.requirements.map(localizeTerm))}\n\n${state.language === "zh" ? "可以把这段需求放到首页推荐框中生成材料候选。" : "Use this requirement text on the Home recommendation panel to generate candidate materials."}`;
-    }
-    return t("copilotNoContext");
-  }
-
+  if (!item) return t("copilotNoContext");
+  const heading = `${materialName(item)} [${item.id}]\n`;
   const intent = detectCopilotIntent(prompt);
-  const recommendationNote = candidate ? "" : `\n\n${t("copilotNoRecommendation")}`;
-  const sourceNote = `\n\n${t("copilotSourceNote")}`;
-
-  if (intent === "thermal_concepts") {
-    return buildCopilotThermalConceptAnswer(item);
+  const props = copilotPropertyKeys(prompt);
+  const warnings = recommendationLimitations(candidate);
+  if (rejectedForCurrentRequest(item) || candidate?.bucket === "rejected") {
+    return heading + [keyedText("Rejected for this request.", "本次需求已排除此记录。"),
+      ...warnings, ...copilotQualityIssues(item)].join("\n");
   }
-
-  if (intent === "evidence") {
-    return buildCopilotEvidenceAnswer(item);
+  if (!canSendToAi(item)) {
+    return heading + keyedText("Reference only. Selection is unavailable.", "仅可查看证据，当前记录不可用于推荐。")
+      + "\n" + buildCopilotEvidenceAnswer(item);
   }
-
-  if (item.data_quality?.recommendation_eligible === false) {
-    return buildCopilotBlockedAnswer(item);
+  if (props.length) {
+    const lines = props.map(key => copilotPropertyAnswer(item, key, prompt));
+    if (props.includes("glass_transition_temperature") || props.includes("melting_temperature")) {
+      lines.push(keyedText("Tg describes glass transition and Tm describes melting. Neither determines continuous use temperature.",
+        "Tg 表示玻璃化转变温度，Tm 表示熔融温度。两者均不能替代连续使用温度。"));
+    }
+    return heading + lines.join("\n");
   }
-
+  if (intent === "evidence") return heading + buildCopilotEvidenceAnswer(item);
+  if (intent === "unknown") {
+    return heading + keyedText("No rule covers this question. Ask about a listed property or application.",
+      "现有规则无法判断此问题，请询问已列出的物性或用途。");
+  }
+  const uses = materialUses(item).join(state.language === "zh" ? "、" : ", ");
+  const applications = `${t("typicalUses")} · ${uses || t("notSpecified")}`;
+  const reasons = decisionReasons(candidate);
+  const pending = candidate?.bucket === "potential" ? keyedText("Pending review", "待核") : null;
+  let lines;
   if (intent === "why") {
-    const reasons = (candidate?.reasons || []).map(localizeRecommendationReason);
-    const warnings = meaningfulWarnings(candidate).map(localizeRecommendationReason);
-    const lines = [
-      `${t("copilotWhyTitle")}: ${materialName(item)} (${item.abbr})`,
-      candidate ? `${t("copilotScore")}: ${candidate.score}/100` : null,
-      candidate?.matchedCriteria?.length ? `${t("copilotMatchedRequirements")}: ${candidate.matchedCriteria.map(localizeTerm).join(state.language === "zh" ? "、" : ", ")}` : null,
-      reasons.length ? copilotLineList(reasons) : `- ${materialSummary(item)}`,
-      warnings.length ? `${t("unmatchedWarnings")}:\n${copilotLineList(warnings)}` : null
-    ].filter(Boolean);
-    return `${lines.join("\n")}${recommendationNote}${sourceNote}`;
+    lines = candidate ? [pending, ...reasons, ...warnings] : [t("copilotNoRecommendation")];
+  } else if (intent === "advantages") {
+    lines = [pending, ...reasons, ...(item.advantages || [])];
+  } else if (intent === "limitations") {
+    lines = [pending, ...warnings, ...(item.disadvantages || []), ...copilotQualityIssues(item)];
+  } else if (intent === "alternatives") {
+    lines = formatCopilotAlternatives(item);
+  } else if (intent === "uses") {
+    lines = [applications];
+  } else {
+    lines = [pending, applications, copilotPropertyAnswer(item, "continuous_use_temperature", prompt)];
   }
-
-  if (intent === "advantages") {
-    return `${t("copilotAdvantagesTitle")}: ${materialName(item)} (${item.abbr})\n${copilotLineList(materialAdvantageList(item))}${sourceNote}`;
-  }
-
-  if (intent === "limitations") {
-    const limitations = [...meaningfulWarnings(candidate).map(localizeRecommendationReason), ...materialDisadvantageList(item)];
-    return `${t("copilotLimitationsTitle")}: ${materialName(item)} (${item.abbr})\n${copilotLineList([...new Set(limitations)])}${recommendationNote}${sourceNote}`;
-  }
-
-  if (intent === "alternatives") {
-    return `${t("copilotAlternativesTitle")}: ${materialName(item)} (${item.abbr})\n${formatCopilotAlternatives(item)}${sourceNote}`;
-  }
-
-  const overview = [
-    `${t("copilotOverviewTitle")}: ${materialName(item)} (${item.abbr})`,
-    `${t("category")}: ${materialCategory(item)}`,
-    candidate ? `${t("copilotScore")}: ${candidate.score}/100` : null,
-    `${t("continuousUse")}: ${formatValue(item.maxTemp, " deg C")}`,
-    `${t("density")}: ${formatValue(item.density, " g/cm3")}`,
-    `${t("typicalUses")}: ${materialUses(item).slice(0, 4).join(state.language === "zh" ? "、" : ", ") || t("notSpecified")}`,
-    materialSummary(item)
-  ].filter(Boolean);
-  return `${overview.join("\n")}${recommendationNote}${sourceNote}`;
+  const title = { why: "copilotWhyTitle", advantages: "copilotAdvantagesTitle", limitations: "copilotLimitationsTitle",
+    alternatives: "copilotAlternativesTitle", overview: "copilotOverviewTitle" }[intent];
+  return [heading.trim(), title && t(title), copilotLineList([...new Set(lines)]) || t("notSpecified"),
+    t("copilotSourceNote")].filter(Boolean).join("\n");
 }
 
 function askCopilot(prompt) {
+  updateCopilotContext();
   const question = prompt || t("copilotDefaultQuestion");
   state.copilotMessages.push({ role: "user", text: question });
   state.copilotMessages.push({ role: "assistant", text: buildCopilotAnswer(question) });
+  state.copilotMessages = state.copilotMessages.slice(-8);
   renderCopilotMessages();
 }
 
@@ -3483,19 +3556,17 @@ function renderScoringList(items) {
 function renderRecommendationDetail(item) {
   const candidate = getScoredRecommendationForMaterial(item);
   const hasRecommendationContext = Boolean(candidate);
-  const scoringReasons = (candidate?.reasons || []).map(localizeRecommendationReason);
-  const warningsAndLimitations = [
-    ...meaningfulWarnings(candidate).map(localizeRecommendationReason),
-    ...materialDisadvantageList(item)
-  ].filter(Boolean);
+  const scoringReasons = decisionReasons(candidate);
+  const warningsAndLimitations = recommendationLimitations(candidate);
   const summaryFor = (language) => hasRecommendationContext
-    ? buildRecommendationSummary(item, candidate, language)
+    ? buildRecommendationSummary(candidate.material, candidate, language)
     : buildMaterialSummary(item, language);
   const scoreCard = hasRecommendationContext
     ? `
       <div class="detail-score-card">
         <span>${state.language === "zh" ? "证据评分" : "Evidence score"}</span>
         <strong>${escapeHtml(candidate.score)}</strong>
+        <small>${escapeHtml(decisionLabel(candidate))}</small>
       </div>
     `
     : `
@@ -3538,7 +3609,7 @@ function renderRecommendationDetail(item) {
         <span class="quality-badge is-${dataQualityMeta(item).tone}">${escapeHtml(dataQualityMeta(item).label)}</span>
         <p class="result-label">${hasRecommendationContext ? t("recommendationExplanation") : t("materialProfile")}</p>
         <h2>${escapeHtml(materialName(item))} (${escapeHtml(item.abbr)})</h2>
-        <p class="summary">${escapeHtml(materialSummary(item))}</p>
+        <p class="summary">${hasRecommendationContext ? escapeHtml(item.id) : escapeHtml(materialSummary(item))}</p>
       </div>
       ${scoreCard}
     </div>
@@ -3571,6 +3642,7 @@ function renderRecommendationDetail(item) {
     ${hasRecommendationContext ? `
       <section class="profile-section">
         <h3>${state.language === "zh" ? "逐项要求验证" : "Requirement-by-requirement verification"}</h3>
+        ${decisionContext(state.recommendationResult)}
         ${renderRequirementEvidenceTable(candidate.requirementResults || [])}
       </section>
     ` : ""}
@@ -3587,10 +3659,10 @@ function renderRecommendationDetail(item) {
       ${renderPropertyEvidence(item)}
     </section>
 
-    <section class="profile-section">
+    ${rejectedForCurrentRequest(item) ? "" : `<section class="profile-section">
       <h3>${hasRecommendationContext ? t("alternativeMaterials") : t("similarMaterials")}</h3>
-      ${renderRankedAlternatives(item)}
-    </section>
+      ${renderRankedAlternatives(candidate?.material || item)}
+    </section>`}
 
     <section class="profile-section">
       <h3>${state.language === "zh" ? "材料身份来源" : "Material identity sources"}</h3>
@@ -3751,24 +3823,67 @@ function reconcileCatalogStats() {
   }
   const fields = ["polymerFamilies", "verifiedCommercialGrades", "verifiedPropertyDataPoints",
     "materialsAwaitingVerification"];
-  if (!catalogLayerStats || !sameCatalogGeneration(catalogPageGeneration, catalogLayerStats.generation) ||
-      !fields.every((key) => Number.isSafeInteger(catalogLayerStats[key]) && catalogLayerStats[key] >= 0))
+  if (!catalogLayerStats) return;
+  if (!sameCatalogGeneration(catalogPageGeneration, catalogLayerStats.generation) ||
+      !fields.every((key) => Number.isSafeInteger(catalogLayerStats[key]) && catalogLayerStats[key] >= 0) ||
+      !Number.isSafeInteger(catalogLayerStats.verifiedCommercialGrades + catalogLayerStats.materialsAwaitingVerification)) {
     catalogLayerStats = null;
+    optionalLoads.stats.status = "error";
+  }
+}
+
+function catalogMatchCount() {
+  if (catalogLoadError) return t("unavailable");
+  return catalogInitializing || catalogQueryResetPending ? t("catalogLoading") : materialCatalogTotal;
 }
 
 function renderCatalogStats() {
-  const display = (key) => catalogLayerStats ? catalogLayerStats[key] : t("unavailable");
+  // The v1 artifact partitions the full catalog. The filtered total comes only from /api/materials.
+  const display = (key) => {
+    if (key === "matches") return catalogMatchCount();
+    if (!catalogLayerStats) return t("unavailable");
+    if (key === "catalogTotal") return catalogLayerStats.verifiedCommercialGrades + catalogLayerStats.materialsAwaitingVerification;
+    return catalogLayerStats[key];
+  };
   for (const [element, key] of [
-    ["totalCount", "verifiedCommercialGrades"], ["homeFamilyCount", "polymerFamilies"],
+    ["totalCount", "catalogTotal"], ["homeFamilyCount", "polymerFamilies"],
     ["homeVerifiedGradeCount", "verifiedCommercialGrades"], ["homeVerifiedPropertyCount", "verifiedPropertyDataPoints"],
-    ["homeAwaitingCount", "materialsAwaitingVerification"], ["aboutMaterialCount", "verifiedCommercialGrades"],
+    ["homeAwaitingCount", "materialsAwaitingVerification"], ["aboutMaterialCount", "catalogTotal"],
     ["aboutCategoryCount", "polymerFamilies"]
   ]) if (elements[element]) elements[element].textContent = display(key);
   if (!elements.catalogStats) return;
   elements.catalogStats.innerHTML = [
-    ["statPolymerFamilies", "polymerFamilies"], ["statVerifiedGrades", "verifiedCommercialGrades"],
-    ["statVerifiedProperties", "verifiedPropertyDataPoints"], ["statAwaitingVerification", "materialsAwaitingVerification"]
-  ].map(([label, key]) => `<div class="catalog-stat"><span>${t(label)}</span><strong>${display(key)}</strong></div>`).join("");
+    ["catalogTotalMaterials", "catalogTotal"], ["statVerifiedGrades", "verifiedCommercialGrades"],
+    ["statAwaitingVerification", "materialsAwaitingVerification"], ["statPolymerFamilies", "polymerFamilies"],
+    ["statVerifiedProperties", "verifiedPropertyDataPoints"], ["catalogMatches", "matches"]
+  ].map(([label, key]) => `<div class="catalog-stat" data-stat="${key}"><span>${t(label)}</span><strong>${display(key)}</strong></div>`).join("");
+}
+
+function isVerifiedCatalogGrade(item) {
+  const quality = item.data_quality;
+  return quality?.recommendation_eligible === true && !quality.reference_only &&
+    ["high", "medium"].includes(quality.level);
+}
+
+function renderCatalogHeading() {
+  const loading = (catalogInitializing || catalogQueryResetPending) && !catalogLoadError;
+  const pageReady = !loading && !catalogLoadError && materials.length > 0;
+  elements.resultTitle.textContent = `${t("catalogMatches")} · ${catalogMatchCount()}`;
+  const verified = materials.filter(isVerifiedCatalogGrade).length;
+  const partial = materials.some(item => item.data_quality?.level === "medium" && isVerifiedCatalogGrade(item));
+  const quarantined = materials.some(item => item.data_quality?.level === "quarantined");
+  elements.catalogPageSummary.hidden = !pageReady;
+  elements.catalogPageSummary.textContent = pageReady ? [
+    `${t("catalogPage")} ${materials.length}`,
+    `${t(partial ? "catalogWithPartial" : "catalogVerified")} ${verified}`,
+    `${t(quarantined ? "catalogWithQuarantine" : "catalogPending")} ${materials.length - verified}`
+  ].join(" · ") : "";
+  elements.activeFilters.hidden = loading;
+  elements.materialsGrid.hidden = loading;
+  elements.emptyState.hidden = loading || pageReady;
+  const hasFilters = state.query || state.category !== "all" || state.property !== "all" || state.domain !== "all" ||
+    state.minTemp !== DEFAULT_MIN_TEMP || state.minStrength !== DEFAULT_MIN_STRENGTH || state.recyclableOnly;
+  elements.emptyState.textContent = catalogLoadError ? t("unavailable") : hasFilters ? t("noMatches") : t("noCatalogGrades");
 }
 
 function render() {
@@ -3788,12 +3903,7 @@ function render() {
   if (needsMaterialGrid) {
     const totalPages = Math.max(1, Math.ceil(materialCatalogTotal / state.materialsPageSize));
 
-    elements.resultTitle.textContent = catalogInitializing || catalogLoadError
-      ? t("verifiedGradesTitle") : `${t("verifiedGradesTitle")} · ${materialCatalogTotal}`;
-    elements.emptyState.hidden = materialCatalogTotal !== 0 && !catalogLoadError;
-    elements.emptyState.textContent = catalogInitializing ? t("generating") : catalogLoadError
-      ? t("unavailable") : state.query ? t("noMatches") : t("noVerifiedGrades");
-
+    renderCatalogHeading();
     renderChips();
     renderCards(materials);
     renderMaterialsPagination(materialCatalogTotal, totalPages);
@@ -4133,7 +4243,7 @@ function renderRecommendationCard(candidate, index, bucket = candidate.bucket ||
     rejected: state.language === "zh" ? "已拒绝" : "Rejected"
   }[bucket];
   return `
-    <article class="recommendation-card is-${bucket}">
+    <article class="recommendation-card is-${bucket}" data-grade-id="${escapeAttribute(item.id)}">
       <span class="rank">${escapeHtml(bucketLabel)} ${index + 1}</span>
       <div>
         <div class="recommendation-card-labels">
@@ -4141,7 +4251,7 @@ function renderRecommendationCard(candidate, index, bucket = candidate.bucket ||
           <span class="quality-badge is-${quality.tone}">${escapeHtml(quality.label)}</span>
         </div>
         <h3>${escapeHtml(materialName(item))} (${escapeHtml(item.abbr)})</h3>
-        <p class="summary">${escapeHtml(materialSummary(item))}</p>
+        <p class="summary">${escapeHtml(item.id)} · ${escapeHtml(materialCategory(item))}</p>
         ${renderRequirementEvidenceTable(candidate.requirementResults || [])}
       </div>
       <div class="score-box">
@@ -4159,9 +4269,9 @@ function renderRecommendationCard(candidate, index, bucket = candidate.bucket ||
   `;
 }
 
-function requirementExplanation(row) {
+function requirementExplanation(row, language = state.language) {
   const text = row.explanation || "Property data unavailable.";
-  if (state.language !== "zh") return text;
+  if (language !== "zh") return text;
   if (row.bound?.issue) return "请核对属性、量纲、比较方向、工作温区和试验条件。";
   if (row.comparisonValue != null && ["satisfied", "not_satisfied"].includes(row.status)) {
     const comparison = row.comparisonValue + " " + (row.comparisonUnit === "degC" ? "°C" : row.comparisonUnit);
@@ -4173,6 +4283,15 @@ function requirementExplanation(row) {
   if (/^No evidence matches/.test(text)) return "未找到符合指定标准、载荷和试验条件的数据。";
   if (/^Check the value/.test(text)) return "数值或单位无法安全换算，请核对物性和量纲。";
   if (/^Property data unavailable/.test(text)) return "缺少对应物性数据，请补充独立的试验记录。";
+  if (/^Source not verified/.test(text)) return "缺少可核实的来源标题或链接。";
+  if (/^Test standard unavailable/.test(text)) return "缺少试验标准。";
+  if (/^Test condition unavailable/.test(text)) return "缺少试验条件。";
+  if (/^Independent certification evidence/.test(text)) return "缺少独立认证证据。";
+  if (/^Verified certification evidence/.test(text)) return "独立认证证据支持此要求。";
+  if (/^The verified certification/.test(text)) return "认证记录显示未通过或已过期。";
+  if (/^Confirm the certificate/.test(text)) return "请核实证书来源、牌号、适用范围及版次。";
+  if (/^Certification is pending/.test(text)) return "认证待定或结论不明。";
+  if (/^Property evidence is/.test(text)) return "物性证据尚未核实。";
   if (/^Specify and match|exposure test/.test(text)) return "请核对介质、温度、接触时长及对应试验结果。";
   if (/^The requested material family/.test(text)) return "所属材料类别符合要求。";
   if (/^The required material family/.test(text)) return "所属材料类别不符合要求。";
@@ -4205,12 +4324,30 @@ function renderRequirementEvidenceTable(requirementResults) {
           const title = source?.sourceTitle && url
             ? `<a href="${escapeAttribute(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.sourceTitle)}</a>`
             : `<span class="property-missing">${languageIsZh ? "无独立来源链接" : "No independent source link"}</span>`;
-          const kind = languageIsZh ? ({ typical: "典型值", maximum: "最大值", minimum: "最小值" })[entry.valueType] : entry.valueType;
-          const context = [entry.value, kind, entry.standard, entry.condition].filter(Boolean).join(" · ");
-          return title + (context ? "<small>" + escapeHtml(context) + "</small>" : "");
+          const kind = languageIsZh ? ({ typical: "典型值", maximum: "最大值", minimum: "最小值",
+            measured: "实测值", unknown: "取值类型未提供" })[entry.valueType] || entry.valueType : entry.valueType;
+          const normalized = entry.comparisonValue == null ? "" :
+            entry.comparisonValue + " " + (entry.comparisonUnit === "degC" ? "°C" : entry.comparisonUnit);
+          const context = [entry.value, normalized && normalized !== entry.value ? "→ " + normalized : null,
+            kind, entry.standard, entry.condition, entry.specimen, entry.state].filter(Boolean);
+          const page = source?.sourcePage ?? url?.match(/#page=(\d+)(?:&|$)/i)?.[1];
+          const missing = languageIsZh ? "未提供" : "not supplied";
+          const refs = [
+            entry.evidenceId,
+            (languageIsZh ? "证据版本 " : "Evidence version ") + (entry.evidenceVersion ?? missing),
+            source?.sourceDate,
+            (languageIsZh ? "文档版次 " : "Document revision ") + (source?.sourceVersion || missing),
+            (languageIsZh ? "页码 " : "Page ") + (page ?? missing)
+          ].filter(Boolean);
+          if (result.propertyKey === "material_family") {
+            return escapeHtml(languageIsZh ? "材料身份字段" : "Grade identity fields");
+          }
+          return `<div class="evidence-reference" data-evidence-id="${escapeAttribute(entry.evidenceId || "")}">
+            ${title}${context.length ? "<small>" + escapeHtml(context.join(" · ")) + "</small>" : ""}
+            ${source || entry.evidenceId ? "<small>" + escapeHtml(refs.join(" · ")) + "</small>" : ""}
+          </div>`;
         }).join("");
-        const requirement = languageIsZh && result.propertyKey === "material_family"
-          ? result.requirement.replace("Exclude ", "禁用 ").replace("Require ", "指定 ") : localizeTerm(result.requirement);
+        const requirement = requirementLabel(result);
         const detected = result.bound ? window.MatFinderAI.describeNumeric(result.bound) : result.detectedConstraint;
         return `
           <article class="requirement-evidence-row is-${escapeAttribute(result.status)}">
@@ -4220,7 +4357,7 @@ function renderRequirementEvidenceTable(requirementResults) {
             </div>
             <div><span>${languageIsZh ? "材料值" : "Material value"}</span><strong>${escapeHtml(result.materialValue || (languageIsZh ? "缺少物性证据" : "Property data unavailable"))}</strong></div>
             <div><span>${languageIsZh ? "状态" : "Status"}</span><strong>${escapeHtml(statusLabels[result.status] || result.status || "unknown")}</strong></div>
-            <div><span>${languageIsZh ? "证据来源" : "Evidence source"}</span>${sourceMarkup}</div>
+            <div class="requirement-evidence-sources"><span>${languageIsZh ? "证据来源" : "Evidence source"}</span>${sourceMarkup}</div>
             <p>${escapeHtml(requirementExplanation(result))}</p>
           </article>
         `;
@@ -4229,50 +4366,59 @@ function renderRequirementEvidenceTable(requirementResults) {
   `;
 }
 
-function exportMaterialSelectionReport(event) {
-  if (!(state.recommendationResult?.groups?.verifiedMatches || []).length) return;
-  const button = event?.currentTarget;
-  if (button) {
-    button.disabled = true;
-    button.textContent = t("generating");
-  }
-
-  window.setTimeout(() => {
-    const reportWindow = window.open("", "_blank");
-    if (!reportWindow) {
-      if (button) {
-        button.disabled = false;
-        button.textContent = t("exportReport");
-      }
-      return;
+function exportMaterialSelectionReport() {
+  const result = state.recommendationResult;
+  if (!result?.groups?.verifiedMatches?.length) return;
+  // Open synchronously during the user gesture. Reuse the exact document on retry,
+  // even when the workspace or language subsequently changes.
+  const html = buildMaterialSelectionReportHtml(result);
+  const preview = document.querySelector("#reportPreview");
+  const frame = document.querySelector("#reportFrame");
+  const showPreview = () => {
+    document.querySelector("#reportBlocked").textContent = keyedText(
+      "Printing was blocked. This preview contains the same report. Allow pop-ups and retry.",
+      "无法打开打印窗口。下方保留了同一份报告，允许弹窗后可重试。");
+    const retry = document.querySelector("#retryReport");
+    retry.textContent = keyedText("Retry printing", "重试打印");
+    retry.onclick = printSnapshot;
+    const close = document.querySelector("#closeReport");
+    close.textContent = keyedText("Close", "关闭");
+    close.onclick = () => preview.close();
+    frame.title = t("reportTitle");
+    frame.srcdoc = html;
+    if (!preview.open) preview.showModal();
+    preview.onclose = () => {
+      retry.onclick = null;
+      frame.removeAttribute("srcdoc");
+    };
+  };
+  function printSnapshot() {
+    try {
+      const popup = window.open("", "_blank");
+      if (!popup || popup.closed) return showPreview();
+      popup.opener = null;
+      popup.document.open();
+      popup.document.write(html);
+      popup.document.close();
+      popup.focus();
+      popup.print();
+      if (preview.open) preview.close();
+    } catch {
+      showPreview();
     }
-
-    const reportHtml = buildMaterialSelectionReportHtml();
-    reportWindow.document.open();
-    reportWindow.document.write(reportHtml);
-    reportWindow.document.close();
-    reportWindow.focus();
-    reportWindow.setTimeout(() => {
-      reportWindow.print();
-      if (button) {
-        button.disabled = false;
-        button.textContent = t("exportReport");
-      }
-    }, 250);
-  }, 0);
+  }
+  printSnapshot();
 }
 
-function buildMaterialSelectionReportHtml() {
-  const reportDate = new Date().toLocaleDateString(state.language === "zh" ? "zh-CN" : "en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric"
+function buildMaterialSelectionReportHtml(result = state.recommendationResult) {
+  const reportDate = new Date(result?.capturedAt || Date.now()).toLocaleDateString(state.language === "zh" ? "zh-CN" : "en-US", {
+    year: "numeric", month: "short", day: "numeric"
   });
-  const parsed = requirementSummary(state.recommendationResult?.parsedRequirement);
-  const detectedRequirements = parsed.length ? parsed.join(state.language === "zh" ? "、" : ", ") : state.recommendationCriteria.length
-    ? state.recommendationCriteria.map(localizeTerm).join(state.language === "zh" ? "、" : ", ")
-    : t("localDatasetMatch");
-
+  const parsed = requirementSummary(result?.parsedRequirement);
+  const detectedRequirements = parsed.length ? parsed : (result?.criteria || []).map(localizeTerm);
+  const verified = result?.groups?.verifiedMatches || [];
+  const pending = result?.groups?.potentialMatches || [];
+  const countLabel = (entries, bucket) => entries.length + " / " + (result?.totals?.[bucket] ?? entries.length);
   return `<!doctype html>
     <html lang="${state.language === "zh" ? "zh-CN" : "en"}">
       <head>
@@ -4292,7 +4438,16 @@ function buildMaterialSelectionReportHtml() {
           .requirement { padding: 12px; border: 1px solid #d8dee4; background: #f8fbfb; }
           .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
           .chip { padding: 4px 7px; border-radius: 999px; background: #e8f3f1; color: #115e59; font-weight: 700; }
-          .material { break-inside: avoid; margin: 12px 0; padding: 12px; border: 1px solid #d8dee4; border-radius: 6px; }
+          body { overflow-wrap: anywhere; }
+          .decision-context small, .requirement-evidence-row small { display: block; color: #465967; }
+          .requirement-evidence-row { break-inside: avoid; margin-top: 12px; padding: 8px 0; border-top: 1px solid #d8dee4; }
+          .requirement-evidence-row > div > span { display: inline-block; min-width: 96px; color: #4a6375; }
+          .requirement-evidence-row p { margin: 4px 0; }
+          .requirement-evidence-row.is-satisfied p { color: #115e59; }
+          .evidence-reference { padding: 4px 0; }
+          .evidence-reference a::after { display: block; content: attr(href); font-size: 10px; }
+          .material-head, h2, h3 { break-after: avoid; }
+          .material { margin: 12px 0; padding: 12px; border: 1px solid #d8dee4; border-radius: 6px; }
           .material-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
           .score { min-width: 72px; padding: 8px; background: #e8f3f1; color: #115e59; text-align: center; font-weight: 800; }
           .score strong { display: block; font-size: 22px; }
@@ -4301,6 +4456,7 @@ function buildMaterialSelectionReportHtml() {
           li { margin-bottom: 4px; }
           .muted { color: #64707d; }
           .alternatives { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #d8dee4; }
+          @media (max-width: 540px) { .grid { grid-template-columns: 1fr; } .cover, .material-head { display: block; } }
           @media print { button { display: none; } }
         </style>
       </head>
@@ -4319,39 +4475,40 @@ function buildMaterialSelectionReportHtml() {
         <section>
           <h2>${escapeHtml(t("reportRequirementText"))}</h2>
           <div class="requirement">
-            <p>${escapeHtml(state.recommendationQuery || elements.requirementInput.value || t("notSpecified"))}</p>
+            ${decisionContext(result) || escapeHtml(state.recommendationQuery || t("notSpecified"))}
             <strong>${escapeHtml(t("reportDetectedRequirements"))}</strong>
             <div class="chips">${detectedRequirements
-              .split(state.language === "zh" ? "、" : ", ")
-              .filter(Boolean)
               .map((requirement) => `<span class="chip">${escapeHtml(requirement)}</span>`)
               .join("")}</div>
           </div>
         </section>
 
         <section>
-          <h2>${escapeHtml(t("reportTopMaterials"))}</h2>
-          ${(state.recommendationResult?.groups?.verifiedMatches || []).slice(0, 5).map((candidate, index) => renderReportMaterial(candidate, index)).join("")}
+          <h2>${keyedText("Verified matches", "已验证匹配")} · ${escapeHtml(countLabel(verified, "verified"))}</h2>
+          ${verified.map((candidate, index) => renderReportMaterial(candidate, index, verified)).join("")}
         </section>
+        ${pending.length ? `<section class="pending">
+          <h2>${keyedText("Review required · excluded from recommendations", "待核实 · 未列入推荐")} · ${escapeHtml(countLabel(pending, "potential"))}</h2>
+          ${pending.map((candidate, index) => renderReportMaterial(candidate, index, [])).join("")}
+        </section>` : ""}
       </body>
     </html>`;
 }
 
-function renderReportMaterial(candidate, index) {
+function renderReportMaterial(candidate, index, verified = []) {
+  if (candidate.bucket === "rejected") return "";
   const item = candidate.material;
-  const reasons = candidate.reasons?.length ? candidate.reasons.map(localizeRecommendationReason) : [t("notSpecified")];
-  const warnings = meaningfulWarnings(candidate)
-    .filter((warning) => warning !== "no major unmatched requirement warnings")
-    .map(localizeRecommendationReason);
-  const limitations = [...new Set([...(warnings.length ? warnings : [t("reportNoWarnings")]), ...materialDisadvantageList(item).slice(0, 3)])];
-  const alternatives = rankSimilarMaterials(item, 3);
+  const reasons = decisionReasons(candidate);
+  if (!reasons.length) reasons.push(t("notSpecified"));
+  const limitations = recommendationLimitations(candidate);
+  const alternatives = verified.filter(entry => entry.bucket === "verified" && entry.material.id !== item.id);
 
   return `
-    <article class="material">
+    <article class="material" data-grade-id="${escapeAttribute(item.id)}">
       <div class="material-head">
         <div>
           <h3>#${index + 1} ${escapeHtml(materialName(item))} (${escapeHtml(item.abbr)})</h3>
-          <p class="muted">${escapeHtml(materialCategory(item))} · ${escapeHtml(materialSummary(item))}</p>
+          <p class="muted">${escapeHtml(item.id)} · ${escapeHtml(materialCategory(item))} · ${escapeHtml(decisionLabel(candidate))}</p>
         </div>
         <div class="score">${escapeHtml(t("matchScore"))}<strong>${escapeHtml(candidate.score)}</strong></div>
       </div>
@@ -4366,16 +4523,10 @@ function renderReportMaterial(candidate, index) {
         </div>
       </div>
       ${renderRequirementEvidenceTable(candidate.requirementResults || [])}
-      <div class="alternatives">
+      ${alternatives.length ? `<div class="alternatives">
         <h3>${escapeHtml(t("reportAlternatives"))}</h3>
-        <ul>${
-          alternatives.length
-            ? alternatives
-                .map((entry) => `<li>${escapeHtml(materialName(entry.material))} (${escapeHtml(entry.material.abbr)}) · ${escapeHtml(t("similarityScore"))} ${escapeHtml(entry.score)}</li>`)
-                .join("")
-            : `<li>${escapeHtml(t("noAlternativeMaterials"))}</li>`
-        }</ul>
-      </div>
+        <ul>${alternatives.map(entry => `<li>${escapeHtml(materialName(entry.material))} · ${escapeHtml(entry.material.id)} · ${escapeHtml(t("matchScore"))} ${escapeHtml(entry.score)}</li>`).join("")}</ul>
+      </div>` : ""}
     </article>
   `;
 }
@@ -4403,23 +4554,25 @@ function renderChips() {
 function renderCards(items) {
   const recommendedIds = new Set(state.recommendations.map((candidate) => candidate.material.id));
   const fragment = document.createDocumentFragment();
-  const groupTitle = (item) => ["high", "medium"].includes(item.data_quality?.level)
-    ? t("verifiedGradesTitle") : t("potentialGradesTitle");
+  const groupTitle = (item) => {
+    if (item.data_quality?.level === "quarantined") return dataQualityMeta(item).label;
+    if (!isVerifiedCatalogGrade(item)) return t("pendingGradesTitle");
+    return item.data_quality.level === "medium" ? t("partialGradesTitle") : t("verifiedGradesTitle");
+  };
   let previousTitle = null;
 
-  items.forEach((item, index) => {
+  items.forEach((item) => {
     const title = groupTitle(item);
     if (title !== previousTitle) {
-      let runEnd = index + 1;
-      while (runEnd < items.length && groupTitle(items[runEnd]) === title) runEnd += 1;
       const heading = document.createElement("h3");
       heading.className = "catalog-entity-group-title";
-      heading.textContent = `${title} · ${runEnd - index}`;
+      heading.textContent = title;
       fragment.append(heading);
       previousTitle = title;
     }
     const recommendation = state.recommendations.find((candidate) => candidate.material.id === item.id);
-    const isQuarantined = item.data_quality?.level === "quarantined";
+    const comparisonBlocked = item.data_quality?.level === "quarantined" ||
+      (rejectedForCurrentRequest(item) && !state.selected.has(item.id));
     const card = document.createElement("article");
     card.className = `material-card${recommendedIds.has(item.id) ? " is-recommended" : ""}`;
     card.innerHTML = `
@@ -4447,7 +4600,7 @@ function renderCards(items) {
       </div>
       <div class="card-actions">
         <button class="primary-button detail-button" type="button" data-id="${escapeAttribute(item.id)}">${t("detailsAi")}</button>
-        ${isQuarantined
+        ${comparisonBlocked
           ? `<span class="recommendation-action-blocked">${state.language === "zh" ? "已禁止比较" : "Comparison blocked"}</span>`
           : `<button class="compare-button" type="button" data-id="${escapeAttribute(item.id)}" aria-pressed="${state.selected.has(item.id)}">
               ${state.selected.has(item.id) ? t("added") : t("compare")}
@@ -4471,6 +4624,8 @@ function resetMaterialsPage(invalidateCatalogRequest = false) {
     catalogRequestId += 1;
     catalogQueryResetPending = true;
     elements.materialsPagination?.replaceChildren();
+    renderCatalogStats();
+    renderCatalogHeading();
   }
 }
 
@@ -4523,7 +4678,30 @@ function renderMaterialsPagination(totalItems, totalPages) {
   elements.materialsPagination.replaceChildren(label, previous, select, next);
 }
 
-async function toggleCompare(id) {
+function chooseComparisonReplacement(id) {
+  const dialog = document.querySelector("#compareReplacement");
+  const items = getSelectedMaterials();
+  const next = state.recommendations.find(entry => entry.material.id === id)?.material ||
+    materials.find(item => item.id === id);
+  dialog.innerHTML = `
+    <h2 id="replaceTitle">${keyedText("Three grades selected", "已选择 3 个牌号")}</h2>
+    <p>${keyedText("Which grade should be replaced by", "请选择要替换的牌号，准备加入")} ${escapeHtml(next ? materialName(next) : id)}</p>
+    <div class="dialog-actions">
+      <button type="button" data-keep-comparison autofocus>${keyedText("Cancel", "取消")}</button>
+      ${items.map((item, index) => `<button type="button" data-replace-index="${index}">
+        ${escapeHtml(materialName(item))} · ${escapeHtml(item.id)}</button>`).join("")}
+    </div>`;
+  dialog.querySelector("[data-keep-comparison]").addEventListener("click", () => dialog.close());
+  dialog.querySelectorAll("[data-replace-index]").forEach((button, index) => {
+    button.addEventListener("click", () => {
+      dialog.close();
+      return toggleCompare(id, items[index].id);
+    });
+  });
+  dialog.showModal();
+}
+
+async function toggleCompare(id, replaceId = null) {
   state.compareErrors.delete(id);
   if (state.selected.has(id) || compareSelectionIntents.has(id)) {
     state.selected.delete(id);
@@ -4534,24 +4712,46 @@ async function toggleCompare(id) {
     renderRecommendations();
     return;
   }
+  if (rejectedForCurrentRequest({ id })) return;
+  const replacedIntent = replaceId == null ? null : compareSelectionIntents.get(replaceId);
+  if (replaceId != null && (!state.selected.has(replaceId) || !replacedIntent)) return;
+  if (compareSelectionIntents.size >= 3 && (replaceId == null || compareSelectionIntents.size > 3)) {
+    if (state.selected.size === 3 && compareSelectionIntents.size === 3) {
+      chooseComparisonReplacement(id);
+    } else {
+      setBoundedCache(state.compareErrors, id, keyedText(
+        "Three slots are reserved. Wait for the pending selection and retry.",
+        "三个位置已占用，正在载入材料，请稍后重试。"), 3);
+      render();
+      renderRecommendations();
+    }
+    return;
+  }
   const intent = ++compareIntentId;
   compareSelectionIntents.set(id, intent);
   try {
     const item = await resolveMaterialById(id);
     if (compareSelectionIntents.get(id) !== intent) return;
+    if (rejectedForCurrentRequest(item)) throw new Error(keyedText(
+      "Rejected for these requirements. Comparison blocked.", "本次需求已拒绝该材料，无法加入对比。"));
     if (item.data_quality.level === "quarantined") throw new Error(state.language === "zh"
       ? "该材料已隔离，禁止比较。" : "This material is quarantined; comparison is blocked.");
+    // Keep the original three until a valid replacement has loaded. A later
+    // removal or re-selection invalidates the permission to remove that slot.
+    if (replaceId != null) {
+      if (compareSelectionIntents.get(replaceId) !== replacedIntent) {
+        compareSelectionIntents.delete(id);
+        return;
+      }
+      state.selected.delete(replaceId);
+      selectedMaterialEntities.delete(replaceId);
+      compareSelectionIntents.delete(replaceId);
+    }
     selectedMaterialEntities.set(id, item);
     state.selected.add(id);
     // Response completion order must not replace the user's selection order.
     state.selected = new Set([...state.selected].sort((a, b) =>
       compareSelectionIntents.get(a) - compareSelectionIntents.get(b)));
-    while (state.selected.size > 3) {
-      const first = state.selected.values().next().value;
-      state.selected.delete(first);
-      selectedMaterialEntities.delete(first);
-      compareSelectionIntents.delete(first);
-    }
   } catch (error) {
     if (compareSelectionIntents.get(id) !== intent) return;
     compareSelectionIntents.delete(id);
@@ -4594,7 +4794,8 @@ function renderCompareSelection(selectedItems) {
               <div>
                 <span class="category">${escapeHtml(materialCategory(item))}</span>
                 <h3>${escapeHtml(materialName(item))}</h3>
-                <p>${escapeHtml(materialSummary(item))}</p>
+                <p>${escapeHtml(getScoredRecommendationForMaterial(item)
+                  ? decisionLabel(getScoredRecommendationForMaterial(item)) : materialSummary(item))}</p>
               </div>
               <div class="compare-selected-actions">
                 <button type="button" data-detail-id="${escapeAttribute(item.id)}">${t("detailsAi")}</button>
@@ -4633,13 +4834,13 @@ function renderCompare() {
   const rows = [
     [t("category"), (item) => materialCategory(item)],
     [t("density"), (item) => renderCanonicalCompareCell(item, "density", "density", " g/cm3")],
-    [t("glassTransition"), (item) => formatValue(item.tg, " deg C")],
-    [t("meltingPoint"), (item) => formatValue(item.tm, " deg C")],
+    [t("glassTransition"), (item) => renderCanonicalCompareCell(item, "glass_transition_temperature", "tg", " deg C")],
+    [t("meltingPoint"), (item) => renderCanonicalCompareCell(item, "melting_temperature", "tm", " deg C")],
     [t("continuousUse"), (item) => renderCanonicalCompareCell(item, "continuous_use_temperature", "maxTemp", " deg C")],
     [t("tensileStrength"), (item) => renderCanonicalCompareCell(item, "tensile_strength", "tensile", " MPa")],
     ...(selectedItems.some(item => item.propertyProjections) ? [["HDT", (item) => renderCanonicalCompareCell(item, "hdt", "hdt", " deg C")]] : []),
-    [t("elongation"), (item) => formatValue(item.elongation, "%")],
-    [t("dielectricConstant"), (item) => formatValue(item.dielectric)],
+    [t("elongation"), (item) => renderCanonicalCompareCell(item, "elongation", "elongation", "%")],
+    [t("dielectricConstant"), (item) => renderCanonicalCompareCell(item, "dielectric_constant", "dielectric")],
     [t("recyclable"), (item) => (item.recyclable ? t("yes") : t("specialtyStream"))],
     [t("typicalUses"), (item) => materialUses(item).join(state.language === "zh" ? "、" : ", ")]
   ];
@@ -4667,6 +4868,28 @@ function renderCompare() {
     });
     body.append(row);
   });
+  if (selectedItems.some(getScoredRecommendationForMaterial)) {
+    const row = document.createElement("tr");
+    const heading = renderTextElement("th", keyedText("Recommendation evidence", "本次推荐证据"));
+    const context = document.createElement("div");
+    context.innerHTML = decisionContext(state.recommendationResult);
+    heading.append(context);
+    row.append(heading);
+    selectedItems.forEach(item => {
+      const candidate = getScoredRecommendationForMaterial(item);
+      const cell = document.createElement("td");
+      cell.className = "comparison-evidence";
+      if (candidate) {
+        cell.innerHTML = `<strong>${escapeHtml(item.id)} · ${escapeHtml(decisionLabel(candidate))}</strong>
+          ${renderRequirementEvidenceTable(candidate.requirementResults || [])}`;
+      } else {
+        cell.textContent = rejectedForCurrentRequest(item) ? keyedText("Rejected", "已拒绝")
+          : keyedText("Outside the displayed results", "不在本次展示结果内");
+      }
+      row.append(cell);
+    });
+    body.append(row);
+  }
   table.append(head, body);
 
   elements.compareTableWrap.replaceChildren(table);
@@ -5051,7 +5274,7 @@ async function runAiAnalysis() {
   const cacheKey = getLanguageCacheKey(item.id);
   if (state.analysisCache.has(cacheKey)) return rerenderActiveAnalysis();
   if (pendingAnalyses.has(cacheKey) || Date.now() < aiCooldownUntil) return;
-  const current = () => state.activeMaterial?.id === item.id && getLanguageCacheKey(item.id) === cacheKey &&
+  const current = () => state.activeMaterial === item && getLanguageCacheKey(item.id) === cacheKey &&
     canSendToAi(state.activeMaterial);
   pendingAnalyses.add(cacheKey);
   rerenderActiveAnalysis();

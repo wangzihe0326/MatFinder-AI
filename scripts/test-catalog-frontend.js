@@ -826,8 +826,9 @@ async function entityFrontendChecks() {
     return pending;
   };
   const complete = (pending, id, item) => pending.get(`/api/materials/${encodeURIComponent(id)}`).resolve(ok(item));
-  const recommendB = async () => {
+  const recommendB = async (includePotential = false) => {
     const A = recommendationGrade("A", 40), B = recommendationGrade("B", 80);
+    if (includePotential) A.evidence.properties.tensile_strength = [];
     await page([A]);
     state.route = "home";
     node("#requirementInput").value = "tensile strength at least 50 MPa";
@@ -857,7 +858,7 @@ async function entityFrontendChecks() {
   });
 
   await check("recommendation compare and cross-page A/B pair follow selection order", async () => {
-    await recommendB();
+    await recommendB(true);
     respondDetails(new Map([["A", full("A")], ["B", full("B")]]));
     await recommendationAction("compare-id", "B"); await read('toggleCompare("A")');
     read('setRoute("compare")');
@@ -1007,8 +1008,16 @@ async function entityFrontendChecks() {
     const entries = new Map(["A", "B", "C", "D"].map((id) => [id, full(id)]));
     const pending = deferredDetails();
     const adds = [...entries.keys()].map((id) => read(`toggleCompare(${JSON.stringify(id)})`));
-    for (const id of ["D", "C", "B", "A"]) { complete(pending, id, entries.get(id)); await Promise.resolve(); }
+    assert.equal(pending.has("/api/materials/D"), false);
+    assert.ok(state.compareErrors.get("D"), "Pending selections reserve all three places");
+    for (const id of ["C", "B", "A"]) { complete(pending, id, entries.get(id)); await Promise.resolve(); }
     await Promise.all(adds);
+    assert.deepEqual([...state.selected], ["A", "B", "C"]);
+    assert.deepEqual(selectedIds(), ["A", "B", "C"]);
+    await read('toggleCompare("D")');
+    const choice = node("#compareReplacement").querySelectorAll("[data-replace-index]")[0].emit("click");
+    complete(pending, "D", entries.get("D"));
+    await choice;
     assert.deepEqual([...state.selected], ["B", "C", "D"]); assert.deepEqual(selectedIds(), ["B", "C", "D"]);
     assert.equal(read("selectedMaterialEntities.size"), 3); assert.equal(read("compareSelectionIntents.size"), 3);
   });
@@ -1136,6 +1145,9 @@ async function entityFrontendChecks() {
   await check("ten details including rejected grades send zero AI calls, even past the displayed five", async () => {
     const entries = new Map(Array.from({ length: 10 }, (_, i) => [`R${i}`, full(`R${i}`, i < 7 ? 40 : 80)]));
     state.analysisCache.clear();
+    respondDetails(entries);
+    await read('toggleCompare("R0")'); // A selection made before the new query must stay removable.
+    read("materialDetailCache.clear()");
     node("#requirementInput").value = "tensile strength at least 50 MPa";
     fixedResponse({ items: [...entries.values()], total: 10, eligibleTotal: 10, referenceTotal: 0, complete: true, bounded: false });
     await read("runRecommendation()");
@@ -1154,7 +1166,9 @@ async function entityFrontendChecks() {
       }
     }
     assert.deepEqual(paths, [...entries.keys()].map((id) => `/api/materials/${id}`));
-    await read('toggleCompare("R0");'); await read('toggleCompare("R9")'); read('setRoute("compare")');
+    await read('toggleCompare("R6")');
+    assert.deepEqual(selectedIds(), ["R0"], "A newly rejected grade must not be added, even outside the first five");
+    await read('toggleCompare("R9")'); read('setRoute("compare")');
     assert.equal(node("#runAiCompareButton").disabled, true);
     await node("#runAiCompareButton").emit("click");
     assert.equal(paths.length, 10);
@@ -1493,8 +1507,10 @@ async function comparisonFrontendChecks() {
     assert.equal(state.aiCompareCache.get(key(["A", "B"])).selectionAdvice, "STILL-CURRENT-AB");
   });
 
-  await check("L max-three eviction actually changes AB to BC and invalidates AB", async () => {
+  await check("L confirmed replacement changes AB to BC and invalidates AB", async () => {
     const old = invoke(); await select("C"); await select("D");
+    assert.deepEqual(selected(), ["A", "B", "C"]);
+    await node("#compareReplacement").querySelectorAll("[data-replace-index]")[0].emit("click");
     assert.deepEqual(selected(), ["B", "C", "D"]);
     const current = invoke(); assert.deepEqual(posts[1].body.materialIds, ["B", "C"]);
     reply(posts[1], "CURRENT-BC"); await current;
@@ -1546,7 +1562,9 @@ function assertReportCompatibility(detailed, compact) {
   const priorMaterials = read("materials");
   context.reportMaterials = detailed;
   read("materials = reportMaterials");
-  const output = {};
+  const output = {}, profiles = {};
+  const engine = context.window.MatFinderAI;
+  const parsed = engine.parseRequirement("tensile strength at least 50 MPa");
   try {
     assert.equal(compact.length, detailed.length);
     for (const language of ["en", "zh"]) {
@@ -1557,15 +1575,17 @@ function assertReportCompatibility(detailed, compact) {
         const disadvantages = read("JSON.stringify(materialDisadvantageList(reportDetailed))");
         assert.equal(read("JSON.stringify(materialDisadvantageList(reportCompact))"), disadvantages,
           language + ": disadvantage fallbacks must match for " + detailed[index].id);
-        context.reportCandidate = { material: detailed[index], score: 90, reasons: [], warnings: [] };
+        profiles[language + ":" + detailed[index].id] = read("renderProfileList(materialDisadvantageList(reportDetailed))");
+        context.reportCandidate = engine.evaluateEvidenceRecommendation(detailed[index], parsed);
+        assert.equal(context.reportCandidate.bucket, "verified");
         const fullHtml = read("renderReportMaterial(reportCandidate, 0)");
-        context.reportCandidate = { material: compact[index], score: 90, reasons: [], warnings: [] };
+        context.reportCandidate = engine.evaluateEvidenceRecommendation(compact[index], parsed);
         const compactHtml = read("renderReportMaterial(reportCandidate, 0)");
         assert.equal(compactHtml, fullHtml, language + ": exact existing report HTML for " + detailed[index].id);
         output[language + ":" + detailed[index].id] = compactHtml;
       }
     }
-    return output;
+    return { reports: output, profiles };
   } finally {
     state.language = priorLanguage;
     context.reportMaterials = priorMaterials;
