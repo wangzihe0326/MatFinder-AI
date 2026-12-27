@@ -5,7 +5,9 @@ import sqlite3
 import subprocess
 import tempfile
 from contextlib import closing
+from itertools import permutations
 from pathlib import Path
+from unittest.mock import patch
 
 from real_material_importer import (
     ImportValidationError,
@@ -738,15 +740,350 @@ for (const key of ["yield_strength", "tensile_strength"]) {
         assert db.execute("""
             SELECT value_numeric FROM material_property_evidence WHERE property_key='tensile_strength'
         """).fetchall() == [(65,)] * 3
-    # Verify a complete last-in-first-out rollback. Recomputing earlier
-    # conflict flags after a partial rollback is a separate importer concern.
+    # A partial rollback must restore both the MPa and GPa readings.
     assert rollback_import(database, conflict["importBatchId"])["status"] == "rolled_back"
     assert counts(database)["material_property_evidence"] == expected_properties
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT DISTINCT conflict_status FROM material_property_evidence").fetchall() == [("none",)]
     receipt = rollback_import(database, result["importBatchId"])
     assert receipt["unitConversions"] == conversions
     assert receipt["standardNormalizations"] == standards
     assert all(n == 0 for name, n in counts(database).items() if name != "import_batches")
     print("Independent yield evidence, MPa/GPa, conversions, recommendation, conflict and rollback PASS")
+
+
+def rollback_snapshot(database):
+    with closing(sqlite3.connect(database)) as db:
+        return {table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+                for table in COUNTED_TABLES}
+
+
+def check_source_ownership(database):
+    with closing(sqlite3.connect(database)) as db:
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        expected = set()
+        for kind, table in (("identity_evidence", "material_evidence"),
+                            ("property_evidence", "material_property_evidence"),
+                            ("certification", "material_certifications")):
+            expected.update(db.execute(f"""
+                SELECT l.import_batch_id, e.source_id FROM import_entity_links l
+                JOIN {table} e ON e.id=l.entity_id WHERE l.entity_type=?
+            """, (kind,)))
+        actual = db.execute("""
+            SELECT import_batch_id, CAST(entity_id AS INTEGER), created_by_batch
+            FROM import_entity_links WHERE entity_type='source'
+        """).fetchall()
+        assert {(batch, sid) for batch, sid, _ in actual} == expected
+        registered = set(db.execute("""
+            SELECT created_by_batch_id, source_id FROM evidence_sources WHERE created_by_batch_id IS NOT NULL
+        """))
+        assert {(batch, sid) for batch, sid, created in actual if created} == registered
+        assert not db.execute("""
+            SELECT 1 FROM import_entity_links l LEFT JOIN import_batches b USING(import_batch_id)
+            WHERE b.status IS NOT 'committed'
+        """).fetchall()
+
+
+def check_rollback_atomicity(database, batch):
+    # Fail at the final batch-status update, after evidence and links have
+    # changed. A partially applied rollback must never reach other readers.
+    before = rollback_snapshot(database)
+    connect = sqlite3.connect
+    denied = []
+
+    def authorize(action, table, column, *args):
+        if action == sqlite3.SQLITE_UPDATE and table == "import_batches" and column == "status":
+            denied.append(table)
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def guarded_connect(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_authorizer(authorize)
+        return db
+
+    with patch.object(sqlite3, "connect", guarded_connect):
+        try:
+            rollback_import(database, batch)
+            raise AssertionError("A failed status update must abort the rollback.")
+        except sqlite3.DatabaseError:
+            assert denied
+    assert rollback_snapshot(database) == before
+
+
+for order in ("AB", "BA"):
+    with tempfile.TemporaryDirectory() as directory:
+        database = Path(directory) / "reuse.db"
+        database.touch()
+        prepare_database(database)
+        source = Path(directory) / "reuse.json"
+        # A different grade uses the same document URLs. A separately maintained
+        # source with no owner or references must also survive all rollbacks.
+        write_fixture(source, fixture("TEST-ONLY-UNAFFECTED"))
+        execute_import(database, source, allow_test_fixtures=True)
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("""
+                INSERT INTO evidence_sources(source_fingerprint, source_type, created_at)
+                VALUES ('TEST-ONLY-unowned', 'unknown', '2026-07-29')
+            """)
+            db.commit()
+        baseline = rollback_snapshot(database)
+        payload = fixture("TEST-ONLY-REUSE")
+        tensile = payload["materials"][0]["properties"][1]["measurements"]
+        batches = {}
+        for name in "AB":
+            if name == "B":
+                tensile.append({**tensile[0], "value": 110, "sourceUrl": "https://example.invalid/other"})
+            write_fixture(source, payload)
+            batches[name] = execute_import(database, source, allow_test_fixtures=True)["importBatchId"]
+        check_source_ownership(database)
+        first, last = (batches[name] for name in order)
+        check_rollback_atomicity(database, first)
+        assert rollback_import(database, first)["status"] == "rolled_back"
+        check_source_ownership(database)
+        with closing(sqlite3.connect(database)) as db:
+            actual = db.execute("""
+                SELECT value_numeric, conflict_status FROM material_property_evidence
+                WHERE import_batch_id=? AND property_key='tensile_strength' ORDER BY value_numeric
+            """, (last,)).fetchall()
+            expected = [(65, "conflicting"), (110, "conflicting")] if order == "AB" else [(65, "none")]
+            assert actual == expected, (order, actual)
+            assert db.execute("SELECT COUNT(*) FROM evidence_sources WHERE created_by_batch_id=?",
+                              (last,)).fetchone()[0] == (7 if order == "AB" else 6)
+        state = rollback_snapshot(database)
+        try:
+            rollback_import(database, first)
+            raise AssertionError("The same batch must not be rolled back twice.")
+        except ValueError as error:
+            assert "Committed import batch not found" in str(error)
+        assert rollback_snapshot(database) == state
+        assert rollback_import(database, last)["status"] == "rolled_back"
+        after = rollback_snapshot(database)
+        for table in COUNTED_TABLES:
+            if table != "import_batches":
+                assert after[table] == baseline[table], (order, table)
+        assert after["import_batches"][0] == baseline["import_batches"][0]
+
+
+# Which pairs conflict is fixed by these synthetic measurements. In particular,
+# the middle tensile reading agrees with both extremes, which disagree with one another.
+triples = {
+    "tensile_strength": ((65, 110, 80), "MPa", ("AB",)),
+    "yield_strength": ((0.04, 0.10, 0.07), "GPa", ("AB", "AC")),
+    "electrical_insulation": (("insulating", "not insulating", "insulating"), "1", ("AB", "BC")),
+}
+for order in permutations("ABC"):
+    with tempfile.TemporaryDirectory() as directory:
+        database = Path(directory) / "three-batches.db"
+        database.touch()
+        prepare_database(database)
+        source = Path(directory) / "three-batches.json"
+        active = {}
+        for index, name in enumerate("ABC"):
+            payload = fixture("TEST-ONLY-THREE")
+            groups = payload["materials"][0]["properties"]
+            claim = groups[1]["measurements"][0]
+            groups[1]["measurements"] = [{**claim, "testCondition": "conditioned", "value": 30}]
+            for key, (values, unit, _) in triples.items():
+                groups.append({"propertyKey": key, "measurements": [{
+                    **claim, "value": values[index], "unit": unit,
+                    "sourceUrl": f"https://example.invalid/{key}-{name}",
+                }]})
+            write_fixture(source, payload)
+            active[name] = execute_import(database, source, allow_test_fixtures=True)["importBatchId"]
+        for removed in (None, *order):
+            if removed:
+                assert rollback_import(database, active.pop(removed))["status"] == "rolled_back"
+            check_source_ownership(database)
+            with closing(sqlite3.connect(database)) as db:
+                rows = db.execute("""
+                    SELECT property_key, import_batch_id, conflict_status FROM material_property_evidence
+                    WHERE test_standard='ASTM D638' AND test_condition='23 degC; dry'
+                """).fetchall()
+                expected = []
+                for key, (_, _, pairs) in triples.items():
+                    for name, batch in active.items():
+                        conflicts = any(name in pair and set(pair) <= active.keys() for pair in pairs)
+                        expected.append((key, batch, "conflicting" if conflicts else "none"))
+                assert sorted(rows) == sorted(expected), (order, removed, rows)
+                assert db.execute("""
+                    SELECT value_numeric, conflict_status FROM material_property_evidence
+                    WHERE test_condition='conditioned'
+                """).fetchall() == ([(30, "none")] if active else [])
+        assert all(n == 0 for table, n in counts(database).items() if table != "import_batches")
+
+print("Shared sources, both rollback orders, atomicity and all six three-batch conflict orders PASS")
+
+
+def rollback_pair(directory, manual=None):
+    database = Path(directory) / "rollback-pair.db"
+    database.touch()
+    prepare_database(database)
+    source = Path(directory) / "pair.json"
+    payload = fixture("TEST-ONLY-PAIR")
+    claims = payload["materials"][0]["properties"][1]["measurements"]
+    write_fixture(source, payload)
+    first = execute_import(database, source, allow_test_fixtures=True)["importBatchId"]
+    if manual:
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("""
+                UPDATE material_property_evidence
+                   SET conflict_status=?, conflict_group_id=COALESCE(?, conflict_group_id)
+                 WHERE property_key='tensile_strength'
+            """, manual)
+            db.commit()
+    other = {**claims[0], "value": 110, "sourceUrl": "https://example.invalid/other"}
+    if manual:
+        claims[:] = [other]  # Each batch owns a different tensile measurement.
+    else:
+        claims.append(other)
+    write_fixture(source, payload)
+    second = execute_import(database, source, allow_test_fixtures=True)["importBatchId"]
+    return database, first, second
+
+
+# Model the old writer, including the intermediate state where the original
+# batch was already withdrawn without transferring its six source links.
+for stage in ("withdraw-owner", "withdraw-reuser", "owner-already-gone"):
+    with tempfile.TemporaryDirectory() as directory:
+        database, first, second = rollback_pair(directory)
+        if stage == "owner-already-gone":
+            rollback_import(database, first)
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("""
+                UPDATE material_property_evidence SET conflict_group_id=substr(conflict_group_id,9)
+                WHERE conflict_group_id LIKE 'auto:v1:%'
+            """)
+            if stage == "owner-already-gone":
+                db.execute("""
+                    UPDATE evidence_sources SET created_by_batch_id=?
+                     WHERE source_url != 'https://example.invalid/other'
+                """, (first,))
+            assert db.execute("""
+                DELETE FROM import_entity_links WHERE import_batch_id=? AND entity_type='source'
+                   AND entity_id IN (SELECT CAST(source_id AS TEXT) FROM evidence_sources
+                                      WHERE created_by_batch_id=?)
+            """, (second, first)).rowcount == 6
+            db.commit()
+        if stage == "withdraw-owner":
+            rollback_import(database, first)
+            check_source_ownership(database)
+            rollback_import(database, second)
+        else:
+            receipt = rollback_import(database, second)
+            if stage == "withdraw-reuser":
+                assert receipt["clearedPropertyConflicts"] == 1
+                with closing(sqlite3.connect(database)) as db:
+                    assert db.execute("""
+                        SELECT value_numeric,conflict_status FROM material_property_evidence
+                         WHERE property_key='tensile_strength'
+                    """).fetchall() == [(65, "none")]
+                rollback_import(database, first)
+        assert all(n == 0 for table, n in counts(database).items() if table != "import_batches")
+
+
+# A and C agree, B disagrees with both. Dropping A cannot destroy the
+# provenance needed to release C (or B) when its last opponent is removed.
+for legacy_only in (True, False):
+    with tempfile.TemporaryDirectory() as directory:
+        database = Path(directory) / "legacy-chain.db"
+        database.touch()
+        prepare_database(database)
+        source = Path(directory) / "chain.json"
+        chain = []
+        for index, value in enumerate([65, 110, 75]):
+            payload = fixture("TEST-ONLY-LEGACY-CHAIN")
+            payload["materials"][0]["properties"][1]["measurements"][0].update(
+                value=value, sourceUrl=f"https://example.invalid/chain-{index}"
+            )
+            write_fixture(source, payload)
+            chain.append(execute_import(database, source, allow_test_fixtures=True)["importBatchId"])
+            if index == (2 if legacy_only else 1):
+                with closing(sqlite3.connect(database)) as db:
+                    db.execute("""
+                        UPDATE material_property_evidence SET conflict_group_id=substr(conflict_group_id,9)
+                        WHERE conflict_group_id LIKE 'auto:v1:%'
+                    """)
+                    db.commit()
+        assert rollback_import(database, chain[0])["clearedPropertyConflicts"] == 0
+        assert rollback_import(database, chain[1 if legacy_only else 2])["clearedPropertyConflicts"] == 1
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("""
+                SELECT conflict_status FROM material_property_evidence WHERE property_key='tensile_strength'
+            """).fetchall() == [("none",)]
+
+
+for manual in [("conflicting", "reviewer"), ("conflicting", None), ("none", "reviewer")]:
+    with tempfile.TemporaryDirectory() as directory:
+        database, first, second = rollback_pair(directory, manual)
+        if manual[0] == "none":
+            # Removing an unflagged, manually grouped row still affects its peer.
+            assert rollback_import(database, first)["clearedPropertyConflicts"] == 1
+            expected = (110, "none")
+        else:
+            assert rollback_import(database, second)["clearedPropertyConflicts"] == 0
+            expected = (65, "conflicting")
+        with closing(sqlite3.connect(database)) as db:
+            row = db.execute("""
+                SELECT value_numeric,conflict_status,conflict_group_id FROM material_property_evidence
+                 WHERE property_key='tensile_strength'
+            """).fetchone()
+            assert row[:2] == expected
+            if expected[0] == 65:
+                if manual[1]:
+                    assert row[2] == "reviewer"
+                else:
+                    assert len(row[2]) == 64
+
+
+with tempfile.TemporaryDirectory() as directory:
+    database, first, second = rollback_pair(directory)
+    # A and C retain the same claims when withdrawing B. A remains the owner.
+    third_file = Path(directory) / "third.json"
+    write_fixture(third_file, {**fixture("TEST-ONLY-PAIR"), "templateVersion": "TEST-ONLY-3"})
+    third = execute_import(database, third_file, allow_test_fixtures=True)["importBatchId"]
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("""
+            DELETE FROM import_entity_links WHERE entity_type='source' AND created_by_batch=0
+        """).rowcount == 12
+        db.commit()
+    rollback_import(database, second)
+    check_source_ownership(database)
+    rollback_import(database, first)
+    check_source_ownership(database)
+    rollback_import(database, third)
+    assert counts(database)["evidence_sources"] == 0
+
+
+with tempfile.TemporaryDirectory() as directory:
+    database, first, second = rollback_pair(directory)
+    rollback_import(database, second)
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("UPDATE real_material_identities SET created_by_batch_id=?", (second,))
+        db.commit()
+    before = rollback_snapshot(database)
+    try:
+        rollback_import(database, first)
+        raise AssertionError("Mismatched identity ownership must prevent deletion.")
+    except ValueError as error:
+        assert "Material owner" in str(error)
+    assert rollback_snapshot(database) == before
+
+
+with tempfile.TemporaryDirectory() as directory:
+    database, first, second = rollback_pair(directory)
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("UPDATE material_evidence SET import_batch_id=?", (second,))
+        db.commit()
+    before = rollback_snapshot(database)
+    try:
+        rollback_import(database, first)
+        raise AssertionError("Disagreement about shared ownership must abort.")
+    except ValueError as error:
+        assert "Claim owner" in str(error)
+    assert rollback_snapshot(database) == before
+
+print("Legacy source links, legacy conflict pairs, manual flags and mismatched owners PASS")
 
 # A single source document may describe two distinct grades. A certificate
 # scoped to the first must not qualify the second through a shared URL.

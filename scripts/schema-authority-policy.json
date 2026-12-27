@@ -145,7 +145,7 @@
     "scripts/optimize-database-indexes.py": "14dcd101d4731bc8a2fe935d0d70f34b6ae256cdef6c16ebb0741187a8bdfec5",
     "scripts/read-materials-sqlite.js": "9b3b73ed3a98c485d28daf5989133174415e2ea4673348f3cff35c8b27e32dcb",
     "scripts/read-materials-sqlite.py": "99b0aa19c33e1351dab5a7eb601a056847a6375ccfe4287678a9733160f248f6",
-    "scripts/real_material_importer.py": "feaad3358b423bdf0dd7679db762231bb2e81228231a60ca2b108496498fc8b7",
+    "scripts/real_material_importer.py": "32a36eb417319a5857555d520b2688927a39b318793782ee2f488c0e8b4f8707",
     "scripts/report-pilot-status.js": "ea6b23b76e1a71183a54be359b57a5ce579b316fd27485b4763190875ac5f69f",
     "scripts/smoke-openai-analysis.js": "1ff133cde2e594f6cdae85dd33c17f22e3292db6fd51800b517878f41007f2cc",
     "scripts/start-production.js": "36232734ad8fa786968cb535b721cab1ca0c03f87575ea6092bcbf659f2a407e",
@@ -2039,7 +2039,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "insert_certification",
-      "bodySHA256": "620d3b783be72bf72482d3bdabb8e52bf4d048b5a7b1d1eefffa19a621f25715",
+      "bodySHA256": "e6e3560828aed599f615f60abcecd83e038e9a0c4b24176032e8fb85df841ffa",
       "sites": [
         {
           "api": "execute",
@@ -2060,7 +2060,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "insert_identity_evidence",
-      "bodySHA256": "84dcadb7a23145db3e11ac40dee07067716a64b5155dc93814c41bf08c549dd7",
+      "bodySHA256": "abce0df34f3badf27d5f066202e2ad55a4b6a30016fa4fbfdb6adf39775ce41a",
       "sites": [
         {
           "api": "execute",
@@ -2081,19 +2081,15 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "insert_property_evidence",
-      "bodySHA256": "7a7836a3d510af9be4e09ec1c8d1ce448a3f0d25e2c73f7a46accf2fa37c033f",
+      "bodySHA256": "9ba3b6834a4a4f996dd2afce4452094c394a8dcfabbcb58d7a2743afbb699087",
       "sites": [
         {
           "api": "execute",
           "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
         },
         {
-          "api": "execute",
-          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
-        },
-        {
-          "api": "execute",
-          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
+          "api": "executemany",
+          "expressionSHA256": "e42b263170728edacbf4127060e434e80150671410772f78e35e17cc2452929b"
         },
         {
           "api": "execute",
@@ -2135,40 +2131,67 @@
     },
     {
       "file": "scripts/real_material_importer.py",
+      "owner": "property_context",
+      "bodySHA256": "9092008dd045acf12d9c3a710dcaa522407f46e797d1a025f8d0c660b0f137cc",
+      "sites": [
+        {
+          "api": "execute",
+          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
+        }
+      ],
+      "classification": "read-only",
+      "purpose": "Select peer measurements in a single material, property, standard, condition, unit and value type."
+    },
+    {
+      "file": "scripts/real_material_importer.py",
+      "owner": "reconcile_conflicts",
+      "bodySHA256": "249b65e4913bee89dca8a6e751a5f32a0effebb3894d3b28e8c7d6ab413e853f",
+      "sites": [
+        {
+          "api": "execute",
+          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
+        }
+      ],
+      "classification": "business-DML",
+      "purpose": "Reconcile importer conflict flags on surviving measurements in contexts touched by withdrawal."
+    },
+    {
+      "file": "scripts/real_material_importer.py",
+      "owner": "reconcile_sources",
+      "bodySHA256": "678336c7f19f29d576057e639c57707d43a51990650fddd6a6d23d7e24ae1914",
+      "sites": [
+        {
+          "api": "execute",
+          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
+        },
+        {
+          "api": "execute",
+          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
+        },
+        {
+          "api": "execute",
+          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
+        },
+        {
+          "api": "execute",
+          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
+        },
+        {
+          "api": "execute",
+          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
+        }
+      ],
+      "classification": "business-DML",
+      "purpose": "Resolve live references, transfer importer source ownership and remove unreferenced batch sources during withdrawal."
+    },
+    {
+      "file": "scripts/real_material_importer.py",
       "owner": "rollback_import",
-      "bodySHA256": "4b885c7ee00e7beac3d20ef57d1b3cc659b0c1b0f3b11b15a0052dba89b9a506",
+      "bodySHA256": "40c96ff9ad16dd98ccec79498161e747ebc842e7beff16dfe1adf7f02d6a9ba0",
       "sites": [
         {
           "api": "connect",
           "expressionSHA256": "48c4f62b3f4e6b72397530729336bda80231cb606fb23099ecf3b525e07ae46e"
-        },
-        {
-          "api": "execute",
-          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
-        },
-        {
-          "api": "execute",
-          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
-        },
-        {
-          "api": "execute",
-          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
-        },
-        {
-          "api": "execute",
-          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
-        },
-        {
-          "api": "execute",
-          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
-        },
-        {
-          "api": "execute",
-          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
-        },
-        {
-          "api": "execute",
-          "expressionSHA256": "a5bbe6d2d97dfc150777214d1c90c152a98706acd43baec9c9fb6421b14540b6"
         },
         {
           "api": "execute",
@@ -2221,7 +2244,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "rollback_import/transfer_ownership",
-      "bodySHA256": "0f8f1495f04c263c04be76008f0ff7e76c65883afe52637abf273ce1ed5b8779",
+      "bodySHA256": "464998594af6f28289a45817ad0139d584b47c194c7e4d5aadcfe6adf27093a6",
       "sites": [
         {
           "api": "execute",

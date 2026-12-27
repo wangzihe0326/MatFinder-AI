@@ -104,6 +104,35 @@ error rolls back the complete batch. Re-importing the same file hash returns the
 existing batch without adding rows. If evidence is shared by another committed
 batch, rollback transfers ownership to that batch and retains the evidence.
 
+### Withdrawing a shared import
+
+Rollback checks the committed batch under the same SQLite writer lock as the
+changes to claims, sources and the batch receipt. A repeated withdrawal fails.
+An ownership mismatch on a claim being transferred or deleted aborts the
+transaction. Public snapshots remain read-only.
+
+Every reuse of an identity, measurement or certificate links its stored
+`source_id` to the new batch. Withdrawal checks sources reached through both
+the batch links and its actual claims. This lets a surviving committed batch
+inherit a source even if an older importer omitted its reuse link. An imported
+source is removed only when its final reference is gone. A manual reference
+keeps the source alive. Unowned registry rows and unrelated records are
+preserved. Rollback does not sweep unrelated historical orphans.
+
+When a measurement is deleted, the importer compares the remaining readings
+in that exact context using the import tolerance. Each reading stays blocked
+while it disagrees with any remaining peer. The reserved `auto:v1:` prefix on
+the context hash identifies an automatic conflict. Resolving it restores the
+bare hash and `none`. A custom group or manual flag stays intact. Old imports
+had no provenance marker. A bare hash is eligible for reconciliation only
+when an equally flagged imported peer with the same hash was actually deleted
+and their measurements disagree. Ambiguous flags stay in review.
+
+The rollback receipt includes `clearedPropertyConflicts` alongside the
+deleted and retained counts. Source-unit and standard-normalization receipts
+survive withdrawal. Run `npm run test:real-material-importer` to exercise both
+two-batch orders, all six three-batch orders and a late transaction failure.
+
 ## Canonical property projection (FA-003)
 
 `property-projection-policy.js` owns `property-projection-v1` for density,

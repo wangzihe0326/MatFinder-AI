@@ -1047,6 +1047,14 @@ def link_entity(connection, batch_id, entity_type, entity_id, created):
     )
 
 
+def link_reused_claim(connection, batch_id, entity_type, row):
+    link_entity(connection, batch_id, entity_type, row["id"], False)
+    # The existing claim determines the exact registered source. A matching
+    # document URL alone is insufficient to establish its grade context.
+    if row["source_id"] is not None:
+        link_entity(connection, batch_id, "source", row["source_id"], False)
+
+
 def registry_fingerprint(connection, source):
     # A single URL can describe many grades. Preserve historical document and
     # claim fingerprints but scope newly registered rows to their exact identity.
@@ -1209,11 +1217,11 @@ def insert_identity_evidence(
 ):
     fingerprint = identity_evidence_fingerprint(material_id, source)
     row = connection.execute(
-        "SELECT id FROM material_evidence WHERE evidence_fingerprint = ?",
+        "SELECT id, source_id FROM material_evidence WHERE evidence_fingerprint = ?",
         (fingerprint,),
     ).fetchone()
     if row:
-        link_entity(connection, batch_id, "identity_evidence", row[0], False)
+        link_reused_claim(connection, batch_id, "identity_evidence", row)
         return False
     source_id = get_or_create_source(
         connection, batch_id, source, imported_at
@@ -1289,71 +1297,68 @@ def values_conflict(left_numeric, left_text, right_value, *, scale=1):
     )
 
 
+# Only this prefix denotes a flag set by the automated comparison. A bare
+# context hash by itself has never established who set a conflict flag.
+AUTO_CONFLICT = "auto:v1:"
+
+
+def property_context(connection, material_id, measurement):
+    return connection.execute(
+        """
+        SELECT id, value_numeric, value_text, conflict_group_id, conflict_status,
+               evidence_fingerprint, import_batch_id
+          FROM material_property_evidence
+         WHERE material_id = ? AND property_key = ?
+           AND test_standard IS ? AND test_condition IS ?
+           AND unit IS ? AND value_type = ?
+        """,
+        (material_id, measurement["propertyKey"], measurement["testStandard"],
+         measurement["testCondition"], measurement["unit"], measurement["valueType"]),
+    ).fetchall()
+
+
+def property_conflict(existing, value, context):
+    # Use the same absolute comparison floor for import and rollback.
+    yield_gpa = context["propertyKey"] == "yield_strength" and context["unit"] == "GPa"
+    return values_conflict(existing["value_numeric"], existing["value_text"],
+                           value, scale=1000 if yield_gpa else 1)
+
+
 def insert_property_evidence(
     connection, batch_id, material_id, record, measurement, imported_at
 ):
     fingerprint = property_evidence_fingerprint(material_id, measurement)
     row = connection.execute(
         """
-        SELECT id
+        SELECT id, source_id
           FROM material_property_evidence
          WHERE evidence_fingerprint = ?
         """,
         (fingerprint,),
     ).fetchone()
     if row:
-        link_entity(connection, batch_id, "property_evidence", row[0], False)
+        link_reused_claim(connection, batch_id, "property_evidence", row)
         return False
 
     source_id = get_or_create_source(
         connection, batch_id, measurement["source"], imported_at
     )
     group_id = context_group_id(material_id, measurement)
-    context_rows = connection.execute(
-        """
-        SELECT id, value_numeric, value_text
-          FROM material_property_evidence
-         WHERE material_id = ?
-           AND property_key = ?
-           AND test_standard IS ?
-           AND test_condition IS ?
-           AND unit IS ?
-           AND value_type = ?
-        """,
-        (
-            material_id,
-            measurement["propertyKey"],
-            measurement["testStandard"],
-            measurement["testCondition"],
-            measurement["unit"],
-            measurement["valueType"],
-        ),
-    ).fetchall()
-    # Keep the original context and fingerprint, but apply the absolute
-    # comparison floor in MPa. Otherwise even 0.04 vs 0.10 GPa looks close.
-    yield_gpa = (
-        measurement["propertyKey"] == "yield_strength"
-        and measurement["unit"] == "GPa"
-    )
+    context_rows = property_context(connection, material_id, measurement)
     conflicting_ids = [
         existing["id"]
         for existing in context_rows
-        if values_conflict(
-            existing["value_numeric"],
-            existing["value_text"],
-            measurement["value"],
-            scale=1000 if yield_gpa else 1,
-        )
+        if property_conflict(existing, measurement["value"], measurement)
     ]
     if conflicting_ids:
-        placeholders = ",".join("?" for _ in conflicting_ids)
-        connection.execute(
-            f"""
+        connection.executemany(
+            """
             UPDATE material_property_evidence
                SET conflict_group_id = ?, conflict_status = 'conflicting'
-             WHERE id IN ({placeholders})
+             WHERE id = ? AND conflict_status = 'none' AND conflict_group_id = ?
+               AND import_batch_id IS NOT NULL AND evidence_fingerprint IS NOT NULL
             """,
-            (group_id, *conflicting_ids),
+            ((AUTO_CONFLICT + group_id, row_id, group_id) for row_id in conflicting_ids),
         )
     try:
         value_numeric = float(measurement["value"])
@@ -1408,7 +1413,7 @@ def insert_property_evidence(
             batch_id,
             imported_at,
             version,
-            group_id,
+            AUTO_CONFLICT + group_id if conflicting_ids else group_id,
             "conflicting" if conflicting_ids else "none",
         ),
     )
@@ -1423,11 +1428,11 @@ def insert_certification(
 ):
     fingerprint = certification_fingerprint(material_id, certification)
     row = connection.execute(
-        "SELECT id FROM material_certifications WHERE evidence_fingerprint = ?",
+        "SELECT id, source_id FROM material_certifications WHERE evidence_fingerprint = ?",
         (fingerprint,),
     ).fetchone()
     if row:
-        link_entity(connection, batch_id, "certification", row[0], False)
+        link_reused_claim(connection, batch_id, "certification", row)
         return False
     source_id = get_or_create_source(
         connection, batch_id, certification["source"], imported_at
@@ -1650,6 +1655,138 @@ def execute_import(
         connection.close()
 
 
+CLAIM_TABLES = {
+    "identity_evidence": "material_evidence",
+    "property_evidence": "material_property_evidence",
+    "certification": "material_certifications",
+}
+
+
+def reconcile_sources(connection, batch_id, source_ids, deleted, retained):
+    # Old reuse batches can lack source links entirely. Only inspect sources
+    # reached from the withdrawn batch, including its actual claim references.
+    ordered = sorted(source_ids)
+    for offset in range(0, len(ordered), 400):
+        ids = ordered[offset:offset + 400]
+        marks = ",".join("?" for _ in ids)
+        users = {}
+        for kind, table in CLAIM_TABLES.items():
+            rows = connection.execute(
+                f"""
+                SELECT DISTINCT e.source_id, b.import_batch_id
+                  FROM {table} e
+                  LEFT JOIN import_entity_links l
+                    ON l.entity_type = ? AND l.entity_id = CAST(e.id AS TEXT)
+                  LEFT JOIN import_batches b
+                    ON b.import_batch_id = l.import_batch_id AND b.status = 'committed'
+                 WHERE e.source_id IN ({marks})
+                """,
+                (kind, *ids),
+            )
+            for source_id, user in rows:
+                # An unlinked/manual claim still prevents deletion.
+                users.setdefault(source_id, set())
+                if user is not None:
+                    users[source_id].add(user)
+
+        sources = connection.execute(
+            f"""
+            SELECT s.source_id, s.created_by_batch_id, b.status
+              FROM evidence_sources s LEFT JOIN import_batches b
+                ON b.import_batch_id = s.created_by_batch_id
+             WHERE s.source_id IN ({marks})
+            """,
+            ids,
+        ).fetchall()
+        for source_id, owner, status in sources:
+            # Repair every surviving reference, even if the original owner
+            # is still active and another reuse batch is being withdrawn.
+            batches = users.get(source_id, set())
+            for user in batches:
+                link_entity(connection, user, "source", source_id, user == owner)
+            if owner != batch_id and status != "rolled_back":
+                # Includes pre-existing registry entries without an importer owner.
+                retained["source"] += 1
+                continue
+            if source_id not in users:
+                connection.execute(
+                    "DELETE FROM evidence_sources WHERE source_id = ?", (source_id,)
+                )
+                deleted["source"] += 1
+                continue
+            # With only manual references left, detach the source from the importer.
+            replacement = min(batches, default=None)
+            connection.execute(
+                """
+                UPDATE import_entity_links
+                   SET created_by_batch = CASE WHEN import_batch_id = ? THEN 1 ELSE 0 END
+                 WHERE entity_type = 'source' AND entity_id = ?
+                """,
+                (replacement, str(source_id)),
+            )
+            connection.execute(
+                "UPDATE evidence_sources SET created_by_batch_id = ? WHERE source_id = ?",
+                (replacement, source_id),
+            )
+            retained["source"] += 1
+
+
+def reconcile_conflicts(connection, removed):
+    # Recompute only pairs in contexts that actually lost measurements. Never
+    # infer a conflict across conditions or clear a whole group at once.
+    contexts = {}
+    for row in removed:
+        group = context_group_id(row["material_id"], row)
+        contexts.setdefault(group, []).append(row)
+
+    cleared = 0
+    for group, dropped in contexts.items():
+        context = dropped[0]
+        remaining = property_context(connection, context["material_id"], context)
+        for row in remaining:
+            if (row["conflict_status"] != "conflicting" or
+                    not row["import_batch_id"] or not row["evidence_fingerprint"]):
+                continue
+
+            def disagrees(other):
+                value = other["value_numeric"]
+                return property_conflict(row, other["value_text"] if value is None else value, context)
+
+            def legacy_peer(other):
+                return (other["conflict_group_id"] == group
+                        and other["conflict_status"] == "conflicting"
+                        and other["evidence_fingerprint"] and disagrees(other))
+
+            # Prior imports stored a bare context hash on every measurement.
+            # Require a matching, equally flagged imported counterpart and
+            # a demonstrable disagreement before adopting an old flag.
+            marker = row["conflict_group_id"]
+            if marker == group:
+                if not any(legacy_peer(other) for other in dropped):
+                    continue
+                # Do not relabel just one end of a surviving legacy pair.
+                # The next withdrawal still needs both original markers.
+                if any(legacy_peer(other) for other in remaining):
+                    continue
+            elif marker != AUTO_CONFLICT + group:
+                continue
+            still_conflicting = any(disagrees(other) for other in remaining if other["id"] != row["id"])
+            if still_conflicting and marker == AUTO_CONFLICT + group:
+                continue
+            connection.execute(
+                """
+                UPDATE material_property_evidence
+                   SET conflict_status = ?, conflict_group_id = ?
+                 WHERE id = ? AND conflict_status = 'conflicting' AND conflict_group_id = ?
+                """,
+                ("conflicting" if still_conflicting else "none",
+                 AUTO_CONFLICT + group if still_conflicting else group, row["id"], marker),
+            )
+            if not still_conflicting:
+                cleared += 1
+    return cleared
+
+
 def rollback_import(database_path, batch_id, operator=None):
     from material_import_schema import preflight_database
     preflight_database(database_path)
@@ -1658,6 +1795,10 @@ def rollback_import(database_path, batch_id, operator=None):
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         require_schema(connection)
+        # Validate status and ownership under the same writer lock as deletion.
+        connection.execute("BEGIN IMMEDIATE")
+        require_schema(connection)
+        require_editable_catalog(connection)
         batch = connection.execute(
             """
             SELECT * FROM import_batches
@@ -1669,14 +1810,19 @@ def rollback_import(database_path, batch_id, operator=None):
             raise ValueError(
                 f"Committed import batch not found: {batch_id}"
             )
-        connection.execute("BEGIN IMMEDIATE")
-        require_schema(connection)
-        require_editable_catalog(connection)
         links = connection.execute(
             """
-            SELECT entity_type, entity_id, created_by_batch
-              FROM import_entity_links
-             WHERE import_batch_id = ?
+            SELECT l.entity_type, l.entity_id, l.created_by_batch,
+                   COALESCE(p.source_id, i.source_id, c.source_id) AS source_id,
+                   p.material_id, p.property_key AS propertyKey,
+                   p.test_standard AS testStandard, p.test_condition AS testCondition,
+                   p.unit, p.value_type AS valueType, p.value_numeric, p.value_text,
+                   p.conflict_group_id, p.conflict_status, p.evidence_fingerprint
+              FROM import_entity_links l
+              LEFT JOIN material_property_evidence p ON l.entity_type = 'property_evidence' AND p.id = l.entity_id
+              LEFT JOIN material_evidence i ON l.entity_type = 'identity_evidence' AND i.id = l.entity_id
+              LEFT JOIN material_certifications c ON l.entity_type = 'certification' AND c.id = l.entity_id
+             WHERE l.import_batch_id = ?
             """,
             (batch_id,),
         ).fetchall()
@@ -1686,21 +1832,16 @@ def rollback_import(database_path, batch_id, operator=None):
         )
         deleted = CounterLike()
         retained = CounterLike()
-        table_by_type = {
-            "identity_evidence": ("material_evidence", "id"),
-            "property_evidence": (
-                "material_property_evidence",
-                "id",
-            ),
-            "certification": ("material_certifications", "id"),
-        }
+        source_ids = {item["source_id"] for item in links if item["source_id"] is not None}
+        source_ids.update(int(item["entity_id"]) for item in links if item["entity_type"] == "source")
+        removed = []
 
-        def transfer_ownership(entity_type, entity_id, table=None, key=None):
+        def transfer_ownership(entity_type, entity_id, table=None):
             replacement = connection.execute(
                 """
                 SELECT import_batch_id
-                  FROM import_entity_links
-                 WHERE entity_type = ? AND entity_id = ?
+                  FROM import_entity_links JOIN import_batches USING (import_batch_id)
+                 WHERE entity_type = ? AND entity_id = ? AND status = 'committed'
                  ORDER BY import_batch_id
                  LIMIT 1
                 """,
@@ -1718,90 +1859,39 @@ def rollback_import(database_path, batch_id, operator=None):
                 """,
                 (replacement_batch, entity_type, str(entity_id)),
             )
-            if table and key:
-                connection.execute(
-                    f"UPDATE {table} SET import_batch_id = ? WHERE {key} = ?",
-                    (replacement_batch, entity_id),
+            if table:
+                change = connection.execute(
+                    f"UPDATE {table} SET import_batch_id = ? WHERE id = ? AND import_batch_id = ?",
+                    (replacement_batch, entity_id, batch_id),
                 )
-            return True
+                if change.rowcount != 1:
+                    raise ValueError("Claim owner does not match the batch being withdrawn.")
+            return replacement_batch
 
-        for entity_type in (
-            "identity_evidence",
-            "property_evidence",
-            "certification",
-        ):
+        for entity_type, table in CLAIM_TABLES.items():
             for link in [
                 item for item in links if item["entity_type"] == entity_type
             ]:
                 if not link["created_by_batch"]:
                     retained[entity_type] += 1
                     continue
-                shared = connection.execute(
-                    """
-                    SELECT 1 FROM import_entity_links
-                     WHERE entity_type = ? AND entity_id = ?
-                    """,
-                    (entity_type, link["entity_id"]),
-                ).fetchone()
-                if shared:
-                    table, key = table_by_type[entity_type]
-                    transfer_ownership(
-                        entity_type, link["entity_id"], table, key
-                    )
+                if transfer_ownership(entity_type, link["entity_id"], table):
                     retained[entity_type] += 1
                     continue
-                table, key = table_by_type[entity_type]
-                connection.execute(
-                    f"DELETE FROM {table} WHERE {key} = ?",
-                    (link["entity_id"],),
+                change = connection.execute(
+                    f"DELETE FROM {table} WHERE id = ? AND import_batch_id = ?",
+                    (link["entity_id"], batch_id),
                 )
+                if change.rowcount != 1:
+                    raise ValueError("Claim owner does not match the batch being withdrawn.")
+                # Even a manually classified row can be the only reason a
+                # different, automatically classified reading was blocked.
+                if entity_type == "property_evidence":
+                    removed.append(link)
                 deleted[entity_type] += 1
 
-        for link in [
-            item for item in links if item["entity_type"] == "source"
-        ]:
-            if not link["created_by_batch"]:
-                retained["source"] += 1
-                continue
-            source_id = int(link["entity_id"])
-            in_use = any(
-                connection.execute(
-                    f"SELECT 1 FROM {table} WHERE source_id = ? LIMIT 1",
-                    (source_id,),
-                ).fetchone()
-                for table in (
-                    "material_evidence",
-                    "material_property_evidence",
-                    "material_certifications",
-                )
-            )
-            if in_use:
-                transfer_ownership("source", source_id)
-                replacement = connection.execute(
-                    """
-                    SELECT import_batch_id
-                      FROM import_entity_links
-                     WHERE entity_type = 'source' AND entity_id = ?
-                       AND created_by_batch = 1
-                    """,
-                    (str(source_id),),
-                ).fetchone()
-                if replacement:
-                    connection.execute(
-                        """
-                        UPDATE evidence_sources
-                           SET created_by_batch_id = ?
-                         WHERE source_id = ?
-                        """,
-                        (replacement[0], source_id),
-                    )
-                retained["source"] += 1
-            else:
-                connection.execute(
-                    "DELETE FROM evidence_sources WHERE source_id = ?",
-                    (source_id,),
-                )
-                deleted["source"] += 1
+        cleared = reconcile_conflicts(connection, removed)
+        reconcile_sources(connection, batch_id, source_ids, deleted, retained)
 
         material_links = [
             item
@@ -1811,13 +1901,21 @@ def rollback_import(database_path, batch_id, operator=None):
         ]
         for link in material_links:
             material_id = link["entity_id"]
-            shared = connection.execute(
-                """
-                SELECT 1 FROM import_entity_links
-                 WHERE entity_type = 'material' AND entity_id = ?
-                """,
-                (material_id,),
-            ).fetchone()
+            replacement = transfer_ownership("material", material_id)
+            if replacement:
+                if transfer_ownership("material_identity", material_id) != replacement:
+                    raise ValueError("Material and identity batch ownership disagree.")
+                change = connection.execute(
+                    """
+                    UPDATE real_material_identities SET created_by_batch_id = ?
+                     WHERE material_id = ? AND created_by_batch_id = ?
+                    """,
+                    (replacement, material_id, batch_id),
+                )
+                if change.rowcount != 1:
+                    raise ValueError("Material owner does not match the batch being withdrawn.")
+                retained["material"] += 1
+                continue
             has_evidence = any(
                 connection.execute(
                     f"SELECT 1 FROM {table} WHERE material_id = ? LIMIT 1",
@@ -1829,37 +1927,15 @@ def rollback_import(database_path, batch_id, operator=None):
                     "material_certifications",
                 )
             )
-            if shared or has_evidence:
-                if shared:
-                    transfer_ownership("material", material_id)
-                    transfer_ownership(
-                        "material_identity", material_id
-                    )
-                    replacement = connection.execute(
-                        """
-                        SELECT import_batch_id
-                          FROM import_entity_links
-                         WHERE entity_type = 'material'
-                           AND entity_id = ?
-                           AND created_by_batch = 1
-                        """,
-                        (material_id,),
-                    ).fetchone()
-                    if replacement:
-                        connection.execute(
-                            """
-                            UPDATE real_material_identities
-                               SET created_by_batch_id = ?
-                             WHERE material_id = ?
-                            """,
-                            (replacement[0], material_id),
-                        )
+            if has_evidence:
                 retained["material"] += 1
             else:
-                connection.execute(
-                    "DELETE FROM real_material_identities WHERE material_id = ?",
-                    (material_id,),
+                change = connection.execute(
+                    "DELETE FROM real_material_identities WHERE material_id = ? AND created_by_batch_id = ?",
+                    (material_id, batch_id),
                 )
+                if change.rowcount != 1:
+                    raise ValueError("Material owner does not match the batch being withdrawn.")
                 connection.execute(
                     "DELETE FROM materials WHERE material_id = ?",
                     (material_id,),
@@ -1873,6 +1949,7 @@ def rollback_import(database_path, batch_id, operator=None):
             "rolledBackAt": rolled_back_at,
             "operator": clean_text(operator),
             "deleted": dict(deleted),
+            "clearedPropertyConflicts": cleared,
             "retainedBecauseSharedOrPreexisting": dict(retained),
         }
         # Missing or non-JSON legacy metadata must not prevent a rollback.
