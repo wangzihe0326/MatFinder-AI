@@ -130,6 +130,12 @@ for (const [specimen, expected] of [["1.50 mm", "satisfied"], ["0.8 mm", "unveri
   ["1.5–3 mm", "unverifiable"], ["", "unverifiable"]]) {
   decision(evaluate("阻燃 V-0 1.5 mm", property("flame_rating", "V-0", { specimen })), "flame_rating", expected);
 }
+for (const [testCondition, expected] of [
+  ["width 4 mm", "unverifiable"], ["4 mm/min", "unverifiable"], ["80 × 10 × 4 mm", "unverifiable"],
+  ["thickness 4 mm, width 10 mm", "satisfied"], ["宽度4毫米，厚度1毫米", "unverifiable"]
+]) {
+  decision(evaluate("阻燃 V-0 厚度4 mm", property("flame_rating", "V-0", { testCondition })), "flame_rating", expected);
+}
 decision(evaluate("阻燃 V-0", property("flame_rating", "V-0", { testCondition: "1.5 mm; fail" })),
   "flame_rating", "not_satisfied");
 decision(evaluate("阻燃 V-0", property("flame_rating", "not tested", { testCondition: "V-0" })),
@@ -186,5 +192,101 @@ for (const query of [
   }
   const missing = evaluate(query, { ...chemistry, ...property("flexibility", "flexible") });
   assert.notEqual(missing.bucket, "verified");
+}
+// F07. Check the separate constraints, not just rejection of a single grade.
+function families(query, excluded, required = []) {
+  const parsed = engine.parseRequirement(query);
+  assert.deepEqual(Array.from(parsed.exclusions).sort(), [...excluded].sort(), query);
+  assert.deepEqual(Array.from(parsed.requiredFamilies).sort(), [...required].sort(), query);
+  assert.equal(parsed.unsupportedConstraints.length, 0, query);
+  return parsed;
+}
+function familyResult(query, family, expected, measurements = tensile) {
+  const result = evaluate(query, measurements, [], { family });
+  assert.equal(result.bucket, expected, query + " / " + family + " / " + JSON.stringify(result.requirementResults));
+  checks++;
+}
+for (const prefix of [
+  "优先 PC 并禁止使用 PA66", "优先使用 PC 且不接受尼龙66", "优先 PC 和 PA66 不可用",
+  "prefer ABS and PA66 is banned", "PC preferred and nylon 6,6 is prohibited",
+  "prefer PC and PA66 must not be used", "PA66 is banned and PC preferred",
+  "prefer PC and do not use PA66", "prefer PC but PA66 should be avoided",
+  "prefer PC and do not allow PA66", "prefer PC and no PA66", "优先 PC 不接受 PA66",
+  "优先聚碳酸酯并不使用尼龙66", "优先PC并不含PA66", "优先PC且不能含有聚酰胺66",
+  "prioritize PC and PA66 is banned", "prefer PC and not PA66", "优先PC不要PA66",
+  "prefer PC without PA66", "prefer PC and PA66-free", "prefer PC free of PA66",
+  "prefer PC and ban PA66", "prefer PC and prohibit nylon 6/6", "优先PC且拒绝PA66", "优先PC并不采用PA66"
+]) {
+  const query = prefix + ", tensile strength ≥50 MPa";
+  const parsed = families(query, ["PA66"]);
+  assert.equal(parsed.preferences.length, 1, query);
+  assert.doesNotMatch(parsed.preferences[0], /PA66|nylon|尼龙/i);
+  for (const f of ["PA66", "PA66+GF30", "PC/PA66", "PA66GF30", "Nylon 6,6"]) familyResult(query, f, "rejected");
+  for (const f of ["PC", "ABS", "PA6", "PP"]) familyResult(query, f, "verified");
+}
+for (const prefix of [
+  "avoid PC, PA66 and ABS resins", "禁用 PC，PA66 或 ABS 材料", "禁用 PC，尼龙66 以及 ABS 树脂",
+  "exclude PC grades, PA66, and ABS plastics", "PC, PA66 and ABS materials are not allowed",
+  "禁止 PC、PA66 和 ABS", "聚碳酸酯，PA66 与 ABS 均不可用", "禁用 PC，PA66/ABS混合料"
+]) {
+  const query = prefix + "，拉伸强度≥50 MPa";
+  families(query, ["PC", "PA66", "ABS"]);
+  for (const f of ["PC", "PA66", "ABS", "PC/ABS", "PA66-GF30"]) familyResult(query, f, "rejected");
+  familyResult(query, "PP", "verified");
+}
+for (const query of [
+  "推荐拉伸强度≥50 MPa的PC材料", "PC tensile strength ≥50 MPa", "聚碳酸酯拉伸强度至少50 MPa",
+  "PC resin with tensile strength ≥50 MPa", "tensile strength ≥50 MPa for PC grades",
+  "只接受 PC，拉伸强度≥50 MPa", "PC required, tensile strength ≥50 MPa",
+  "推荐符合拉伸强度≥50 MPa 的聚碳酸酯材料", "请找 PC，拉伸强度≥50 MPa",
+  "require PC, tensile strength ≥50 MPa", "使用 PC，拉伸强度≥50 MPa", "只要PC，拉伸强度≥50 MPa",
+  "只采用PC，拉伸强度≥50 MPa", "仅使用 PC，拉伸强度≥50 MPa", "必须选PC，拉伸强度≥50 MPa"
+]) {
+  families(query, [], ["PC"]);
+  familyResult(query, "PC", "verified");
+  familyResult(query, "PA66", "rejected");
+  familyResult(query, "PC/ABS", "potential");
+  familyResult(query, "", "potential");
+}
+for (const prefix of ["PC is not required and PA66 is banned", "不要求 PC 并且禁用 PA66",
+  "不要求透明并禁止使用 PA66", "PC not prohibited but PA66 is disallowed"]) {
+  const query = prefix + "，拉伸强度≥50 MPa";
+  const parsed = families(query, ["PA66"]);
+  assert.equal(parsed.waived.length, 1, query);
+  familyResult(query, "PC", "verified");
+  familyResult(query, "PA66", "rejected");
+}
+for (const prefix of ["prefer not to use PC", "尽量不用 PC", "PC is optional", "PC is not required",
+  "PC is permitted", "PC not prohibited", "不要求 PC", "优先 PC", "prefer PC or ABS", "do not ban PC", "不排除 PC"]) {
+  const query = prefix + "，拉伸强度≥50 MPa";
+  families(query, []);
+  familyResult(query, "PC", "verified");
+  familyResult(query, "PA66", "verified");
+}
+for (const q of ["PC or ABS, tensile strength ≥50 MPa", "禁用 PA66 和 XYZ，拉伸强度≥50 MPa"]) {
+  familyResult(q, "PP", "potential");
+}
+for (const q of ["优先 PC 并禁止 PA66 且拉伸强度 ≥50 MPa",
+  "prefer PC and PA66 is prohibited and tensile strength ≥50 MPa",
+  "PA66 banned and PC permitted, tensile strength ≥50 MPa"]) {
+  families(q, ["PA66"]);
+  familyResult(q, "PC", "verified");
+  familyResult(q, "PA66", "rejected");
+}
+familyResult("禁用PA66，拉伸强度≥50 MPa", "PA", "potential");
+familyResult("ban PA66, tensile strength ≥50 MPa", "PA66", "rejected");
+familyResult("禁用尼龙6/6，拉伸强度≥50 MPa", "PA6", "verified");
+familyResult("PA66 restricted, tensile strength ≥50 MPa", "PA66", "potential");
+familyResult("禁用PA66，拉伸强度≥50 MPa", "PA6", "verified");
+familyResult("禁用PA66，拉伸强度≥50 MPa", "Polyamide 66", "rejected");
+familyResult("禁用PC，拉伸强度≥50 MPa", "PCTG", "potential");
+familyResult("禁用PC，拉伸强度≥50 MPa", "PEEK", "verified");
+familyResult("avoid PC, PA66 and XYZ resins, tensile strength ≥50 MPa", "PA66", "rejected");
+familyResult("avoid PC, PA66 and XYZ resins, tensile strength ≥50 MPa", "PP", "potential");
+for (const q of ["禁用PA66，PC及ABS塑料且拉伸强度≥50 MPa", "avoid PA66, PC and ABS resins and tensile strength ≥50 MPa"]) {
+  families(q, ["PA66", "PC", "ABS"]);
+  familyResult(q, "PC", "rejected");
+  familyResult(q, "PP", "verified");
+  familyResult(q, "PP", "rejected", property("tensile_strength", 30, { unit: "MPa", valueType: "typical" }));
 }
 console.log("Engineering certifications and qualitative evidence PASS (" + checks + " condition checks)");

@@ -251,6 +251,44 @@ for (const [testCondition, specimen, expected] of [
   ["1.8 MPa, 14 mm", "4 mm", "potential"], ["1.8 MPa, 1.5 mm", undefined, "potential"],
   ["1.8 MPa, 0.45 MPa", "4 mm", "potential"]
 ]) assert.equal(evaluate(hdt, "hdt", 160, "degC", { testCondition, specimen }).bucket, expected);
+// F06: a matching number and unit do not identify the requested dimension.
+const thickness = hdt.replace("4 mm", "specimen thickness 4 mm");
+for (const [label, key, example] of [
+  ["width", "widthMm", "宽度4毫米"], ["length", "lengthMm", "4 mm long"],
+  ["diameter", "diameterMm", "直径4mm"], ["radius", "radiusMm", "半径4 mm"],
+  ["gauge length", "gaugeLengthMm", "标距4mm"], ["span", "spanMm", "跨距4 mm"],
+  ["height", "heightMm", "高度4 mm"], ["depth", "depthMm", "4 mm deep"]
+]) {
+  const query = hdt.replace("4 mm", label + " 4 mm");
+  const [bound] = numbers(query);
+  assert.equal(bound[key], 4, query);
+  assert.equal(bound.thicknessMm, undefined, query);
+  assert.ok(engine.describeNumeric(bound, "en").includes(label + " 4 mm"), query);
+  for (const q of [thickness, query]) {
+    for (const specimen of [example, "4 mm thick"]) {
+      const expected = (q === query) === (specimen === example) ? "verified" : "potential";
+      assert.equal(evaluate(q, "hdt", 160, "degC", { specimen }).bucket, expected, q + " " + specimen);
+      checks++;
+    }
+  }
+}
+for (const specimen of ["4 mm wide", "4 mm/min", "4 mm in width", "80 × 10 × 4 mm", "80x10x4mm",
+  "4 mm (width)", "4 mm plate width", "4 mm（宽度）", "4 mm (W)", "宽度（4 mm）",
+  "4 mm·s^-1", "4 mm per minute", "4 mm s⁻¹",
+  "80 mm x 10 mm x 4 mm", "4 mm ± 0.1 mm", "thickness ≥ 4 mm", "not thickness 4 mm", "W=4 mm"]) {
+  assert.equal(evaluate(thickness, "hdt", 160, "degC", { specimen }).bucket, "potential", specimen);
+  checks++;
+}
+const twoDimensions = thickness + ", width 10 mm";
+for (const specimen of ["4 mm thick, 10 mm wide", "宽度10毫米，厚度4毫米", "thickness 4 mm width 10 mm",
+  "4 mm (thickness), 10 mm (width)"]) {
+  assert.equal(evaluate(twoDimensions, "hdt", 160, "degC", { specimen }).bucket, "verified", specimen);
+  assert.equal(evaluate(twoDimensions, "hdt", 140, "degC", { specimen }).bucket, "rejected", specimen);
+  checks += 2;
+}
+assert.equal(evaluateProperties(twoDimensions, { hdt: ["width 10 mm", "thickness 4 mm"].map(specimen =>
+  reading("hdt", 160, "degC", { specimen })) }).bucket, "potential");
+checks++;
 const wet = "拉伸强度 ≥ 50 MPa，湿态，试验条件：23°C 4 mm";
 for (const q of ["拉伸强度≥50 MPa，状态为湿态", "拉伸强度≥50 MPa，湿润态", "tensile strength≥50 MPa, measured wet"]) {
   for (const testCondition of ["23°C dry", "23°C non-wet", "23°C 未在湿态测试"]) {

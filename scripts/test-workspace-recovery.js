@@ -223,6 +223,22 @@ async function main() {
     const { round3Cases, checkOutcome, checksOf, conflictingSpecimen } = require("./test-engineering-audit");
     assert.equal(round3Cases.length, 32);
     const outstanding = [];
+    async function inspectPreview(prompt, verify) {
+      const expected = await page.evaluate(() => buildMaterialSelectionReportHtml());
+      await page.evaluate(() => { window.originalOpen = window.open; window.open = () => null; });
+      try {
+        await exportButton.click();
+        const frame = page.frameLocator("#reportFrame");
+        await frame.locator("article.material").first().waitFor();
+        assert.equal(await page.locator("#reportFrame").getAttribute("srcdoc"), expected, prompt);
+        assert.ok((await frame.locator(".requirement").innerText()).includes(prompt), prompt);
+        await verify(frame);
+      } finally {
+        if (await page.locator("#reportPreview").isVisible()) await page.click("#closeReport");
+        await page.evaluate(() => { window.open = window.originalOpen; delete window.originalOpen; });
+      }
+    }
+    const gradeIds = locator => locator.evaluateAll(nodes => nodes.map(n => n.dataset.gradeId).sort());
     for (const test of round3Cases) {
       const { id, item, query } = test;
       const data = envelope([null]);
@@ -253,22 +269,30 @@ async function main() {
       assert.equal(await exportButton.count(), Number(bucket === "verified"), id);
       assert.deepEqual(actual.verified, bucket === "verified" ? [item.id] : [], id);
       assert.deepEqual(actual.pending, bucket === "potential" ? [item.id] : [], id);
-      // Reproduce the reported PA66 export and keep a valid HDT positive control.
-      if ((id === "F07-11" || id === "F06-27") && bucket === "verified") {
-        await page.evaluate(() => { window.originalOpen = window.open; window.open = () => null; });
-        await exportButton.click();
-        const preview = page.frameLocator("#reportFrame");
-        await preview.locator("article.material").first().waitFor();
-        assert.deepEqual(await preview.locator("article.material").evaluateAll(
-          nodes => nodes.map(n => n.dataset.gradeId)), [item.id], id);
-        assert.ok((await preview.locator(".requirement").innerText()).includes(query), id);
-        await page.click("#closeReport");
-        await page.evaluate(() => { window.open = window.originalOpen; delete window.originalOpen; });
+      if (id === "F07-11") {
+        assert.equal(bucket, "rejected", id);
+        assert.equal(await exportButton.count(), 0, id);
+        assert.equal(await card.locator("[data-compare-id]").count(), 0, id);
+      }
+      if (id === "F06-27") {
+        await inspectPreview(query, async frame => {
+          assert.deepEqual(await gradeIds(frame.locator("article.material")), [item.id], id);
+        });
       }
       if (!checkOutcome(test, bucket, checksOf(entry))) outstanding.push(id);
     }
     console.log("Round 3 browser + report: 32 executed, " + (32 - outstanding.length) + " passed, " +
       outstanding.length + " unresolved false positives. XFAIL: " + outstanding.join(", "));
+    async function checkConflict(container) {
+      const refs = container.locator("[data-evidence-id]");
+      assert.deepEqual(await refs.evaluateAll(nodes => nodes.map(n => n.dataset.evidenceId).filter(Boolean).sort()),
+        ["test-high", "test-low"]);
+      for (const [key, value, url] of [["test-high", 55, "fixture"], ["test-low", 45, "second"]]) {
+        const ref = container.locator('[data-evidence-id="' + key + '"]');
+        assert.match(await ref.innerText(), new RegExp(value + "\\s*MPa"));
+        assert.equal(await ref.locator("a").getAttribute("href"), "https://example.invalid/" + url);
+      }
+    }
     // Additional two-source reproduction, separate from the 32 single-specimen cases.
     for (const reverse of [false, true]) {
       const data = envelope([null]);
@@ -277,22 +301,72 @@ async function main() {
       await runFixture(data, "拉伸强度≥50 MPa");
       const observation = await page.evaluate(() => {
         const r = state.recommendationResult;
-        const entry = r.groups.verifiedMatches[0] || r.groups.potentialMatches[0];
-        return { totals: r.totals, score: entry?.score,
+        const entry = r.groups.potentialMatches[0];
+        return { totals: r.totals,
           evidence: entry?.requirementResults[0].evidenceDetails.map(d => d.evidenceId).sort() };
       });
       const label = reverse ? "F19 45/55 MPa" : "F19 55/45 MPa";
-      if (observation.totals.verified) {
-        assert.deepEqual(observation, { totals: { verified: 1, potential: 0, rejected: 0 },
-          score: 100, evidence: ["test-high"] }, label);
-        outstanding.push(label);
-        console.log("XFAIL " + label + " expected review, only test-high used");
-      } else {
-        assert.deepEqual(observation.totals, { verified: 0, potential: 1, rejected: 0 }, label);
-        assert.deepEqual(observation.evidence, ["test-high", "test-low"], label);
-        assert.equal(await exportButton.count(), 0, label);
-      }
+      assert.deepEqual(observation.totals, { verified: 0, potential: 1, rejected: 0 }, label);
+      assert.deepEqual(observation.evidence, ["test-high", "test-low"], label);
+      assert.equal(await exportButton.count(), 0, label);
+      await checkConflict(result.locator(".recommendation-card.is-potential"));
     }
+    console.log("F19 both evidence orders retain 55/45 MPa and both source IDs, review only PASS");
+
+    // A verified pair enables a real export. A review-only grade must travel
+    // with its evidence but must never become an alternative for either match.
+    const auditCase = id => round3Cases.find(test => test.id === id);
+    for (const [id, lang] of [["F07-11", "zh"], ["F07-12", "en"], ["F06-09", "zh"], ["F06-10", "en"]]) {
+      const { query, item } = auditCase(id);
+      const hdt = id.startsWith("F06");
+      const data = envelope([70, 65, null, null]);
+      const [first, second, pending, blocked] = data.items;
+      if (hdt) {
+        for (const grade of [first, second, blocked]) Object.assign(grade, structuredClone(auditCase("F06-27").item));
+        blocked.evidence.properties.hdt[0].value = 125;
+        Object.assign(pending, item); // width alone cannot prove the required thickness
+      } else {
+        first.family = "PC";
+        Object.assign(second, { abbr: "PP", family: "PP" }); // preference is not a hard filter
+        Object.assign(pending, conflictingSpecimen(lang === "en"));
+        Object.assign(blocked, item);
+      }
+      const verified = ["PASS-A", "PASS-B"];
+      const ids = [...verified, "REVIEW", "BLOCKED"];
+      data.items.forEach((grade, i) => { grade.id = ids[i]; });
+      await language(lang);
+      await runFixture(data, query);
+      assert.deepEqual(await gradeIds(result.locator(".recommendation-card.is-verified")), verified, id);
+      assert.deepEqual(await gradeIds(result.locator(".recommendation-card.is-potential")), ["REVIEW"], id);
+      assert.deepEqual(await gradeIds(result.locator(".recommendation-card.is-rejected")), ["BLOCKED"], id);
+      assert.equal(await result.locator(".is-rejected [data-compare-id]").count(), 0, id);
+      const selection = await page.evaluate(() => {
+        const { groups, rejectedMaterialIds } = state.recommendationResult;
+        const alternatives = Object.fromEntries(groups.verifiedMatches.map(({ material }) => {
+          const doc = new DOMParser().parseFromString(renderRankedAlternatives(material), "text/html");
+          return [material.id, Array.from(doc.querySelectorAll("[data-profile-id]"), node => node.dataset.profileId)];
+        }));
+        return { alternatives, rejectedMaterialIds, ids: state.recommendations.map(c => c.material.id).sort() };
+      });
+      assert.deepEqual(selection.ids, [...verified, "REVIEW"], id);
+      assert.deepEqual(selection.rejectedMaterialIds, ["BLOCKED"], id);
+      assert.deepEqual(selection.alternatives, { "PASS-A": ["PASS-B"], "PASS-B": ["PASS-A"] }, id);
+      await inspectPreview(query, async frame => {
+        assert.deepEqual(await gradeIds(frame.locator("section:not(.pending) article.material")), verified, id);
+        assert.deepEqual(await gradeIds(frame.locator(".pending article.material")), ["REVIEW"], id);
+        assert.equal(await frame.locator(".pending .alternatives").count(), 0, id);
+        assert.doesNotMatch(await frame.locator("body").innerText(), /BLOCKED/, id);
+        for (const grade of verified) {
+          const other = verified.find(value => value !== grade);
+          const list = frame.locator('[data-grade-id="' + grade + '"] .alternatives li');
+          assert.equal(await list.count(), 1, id);
+          assert.ok((await list.innerText()).includes(other), id);
+        }
+        if (!hdt) await checkConflict(frame.locator(".pending article.material"));
+      });
+    }
+    await language("zh");
+    console.log("F06/F07/F19 bilingual mixed candidates, alternatives and print preview evidence PASS");
     if (process.argv.includes("--strict")) assert.deepEqual(outstanding, [], "Unexpected verified exports");
     const oil = "mineral oil; 23°C; 24 h";
     const examples = [

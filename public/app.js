@@ -4754,7 +4754,8 @@ function requirementExplanation(row, language = state.language) {
     return comparison + (row.status === "satisfied" ? " 满足 " : " 不满足 ") + window.MatFinderAI.describeNumeric(row.bound, language);
   }
   if (/conflict/i.test(text)) return "证据冲突，请逐项核对数值、条件和来源。";
-  if (/^Specify the test standard/.test(text)) return "有多组试验数据，请指定标准、温度、试样状态和取值类型。";
+  if (/^Incomplete or ambiguous test conditions/.test(text)) return "试验条件缺失或含义不清，请核对试样尺寸、取向及试验条件。";
+  if (/^Specify the test standard/.test(text)) return "有多组试验数据，请指定标准、温度、试样尺寸、取向、状态和取值类型。";
   if (/^The value type/.test(text)) return "此取值类型无法证明要求的界限，请核对典型值和保证值。";
   if (/^No evidence matches/.test(text)) return "未找到符合指定标准、载荷和试验条件的数据。";
   if (/^Check the value/.test(text)) return "数值或单位无法安全换算，请核对物性和量纲。";
@@ -4812,7 +4813,7 @@ function renderRequirementEvidenceTable(requirementResults) {
           const normalized = entry.comparisonValue == null ? "" :
             entry.comparisonValue + " " + (entry.comparisonUnit === "degC" ? "°C" : entry.comparisonUnit);
           const context = [entry.value, normalized && normalized !== entry.value ? "→ " + normalized : null,
-            kind, entry.standard, entry.condition, entry.specimen, entry.state].filter(Boolean);
+            kind, entry.standard, entry.condition, entry.specimen, entry.orientation, entry.state].filter(Boolean);
           const page = source?.sourcePage ?? url?.match(/#page=(\d+)(?:&|$)/i)?.[1];
           const missing = languageIsZh ? "未提供" : "not supplied";
           const refs = [

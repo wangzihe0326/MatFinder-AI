@@ -152,7 +152,29 @@
 
   // A specimen dimension is not a property threshold. Extract it before
   // tokenizing measurements, and require the same dimension on the evidence.
-  const specimenMeasurement = /(?<![\d.])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*-?\s*(?:mm(?![a-z0-9^])|毫米)(\s*\/\s*(?:min(?![a-z0-9])|分钟))?(?!\s*\/)/gi;
+  const dimensions = [
+    ["thicknessMm", "thickness", "厚度", /thickness|thick|厚度?/],
+    ["widthMm", "width", "宽度", /width|wide|宽度?/],
+    ["gaugeLengthMm", "gauge length", "标距", /(?:gauge|gage)[- ]?length|标距|标线间距/],
+    ["lengthMm", "length", "长度", /length|long|长度?/],
+    ["spanMm", "span", "跨距", /(?:support[- ]?)?span|跨距|支点间距/],
+    ["diameterMm", "diameter", "直径", /diameter|diam?\.?|直径|[øφ]/],
+    ["radiusMm", "radius", "半径", /radius|半径/],
+    ["depthMm", "depth", "深度", /depth|deep|深度?/],
+    ["heightMm", "height", "高度", /height|tall|高度/]
+  ];
+  const specimenKeys = [...dimensions.map(d => d[0]), "speedMmPerMin", "state", "orientation", "humidityPercent", "loadMpa"];
+  const dimensionName = "(?<![a-z])(?:" + dimensions.map(d => d[3].source).join("|") + ")(?![a-z])";
+  const specimenMeasurement = new RegExp(
+    "(?:(" + dimensionName + ")\\s*(?:(?:of|is|为|是|[:=])\\s*)?)?" +
+    "(?<![\\d.])(" + numberToken + ")\\s*-?\\s*(?:mm(?![a-z0-9^])|毫米)" +
+    "(\\s*\\/\\s*(?:min(?![a-z0-9])|分钟))?(?!\\s*\\/)" +
+    "(?:[ -]*(?:in\\s+)?(?:plate\\s+|specimen\\s+|\\(\\s*)?(" + dimensionName + ")(?!\\s*(?:[:=]|of|is|为|是|[\\d.]+\\s*(?:mm|毫米)))(?:\\s*\\))?)?", "gi");
+  const flowDirection = "(?:注塑|熔体|熔融)?流(?:动方向|向)";
+  const specimenDirection = new RegExp("横向|纵向|(?:与|沿)?" + flowDirection + "(?:垂直|平行)|" +
+    "(?:垂直于?|平行于?|沿|顺)" + flowDirection +
+    "|\\b(?:transverse|longitudinal|TD|MD|(?:perpendicular to|normal to|across|parallel to|along) (?:the )?(?:melt )?flow(?: direction)?)\\b", "gi");
+  const directionCue = /取向|取样方向|(?:试样|试件|样条|样品)方向|流动方向|流向|\b(?:orientation|(?:specimen|sample|flow) direction)\b/i;
   const sampleState = /调湿(?:态|后)?|湿态|湿润状?态|干态|干燥(?:状态|态|后)?|\b(?:dry|wet|conditioned)(?:[- ](?:state|condition))?\b/gi;
   function canonicalState(token) {
     if (/^dry|^干/i.test(token)) return "dry";
@@ -161,8 +183,31 @@
   }
 
   function specimenContext(text, assign) {
-    return text.replace(specimenMeasurement, (_, mm, perMinute) => {
-      assign(perMinute ? "speedMmPerMin" : "thicknessMm", Number(mm));
+    if (directionCue.test(text) && !text.match(specimenDirection)) assign("specimenIssue", true);
+    return text.replace(specimenMeasurement, (match, before, mm, perMinute, after, offset, source) => {
+      const keyFor = name => name && dimensions.find(d => d[3].test(name.toLowerCase()))[0];
+      const left = keyFor(before), right = keyFor(after);
+      // Preserve the legacy single unlabelled thickness (e.g. "1.8 MPa, 4 mm").
+      // Neither a measurement rate nor an unlabelled dimension tuple proves it.
+      const prefix = source.slice(0, offset);
+      const suffix = source.slice(offset + match.length);
+      if ((left && right && left !== right) || (perMinute && (left || right)) ||
+          !(Number(mm) > 0 && Number.isFinite(Number(mm))) || inexactLoadPrefix.test(prefix) ||
+          /(?:不小于|不大于|不是|非|大于|小于|超过|最[大小]|最多|最少|\b(?:not|non|min(?:imum)?|max(?:imum)?))\s*$/i.test(prefix) ||
+          /(?:\d|mm|毫米)\s*(?:[×x*]|\bby)\s*$/i.test(prefix) ||
+          /^\s*(?:[×x*]|\bby)\s*[\d.]/i.test(suffix) ||
+          /^\s*(?:[·⋅•∕⁄]|per\b|每|(?:s|sec|min|h|hr|秒|分钟)\s*\^?\s*[-−]1)/i.test(suffix) ||
+          (!left && !right && !perMinute && (/^\s*\(\s*(?:[wltd]\b|宽|长|厚|直径)/i.test(suffix) ||
+            /(?:width|length|diameter|宽度?|长度?|直径)\s*[:=]?\s*\(\s*$/i.test(prefix))) ||
+          (!left && !right && !perMinute && /(?:[a-z]|[\u4e00-\u9fff])\s*[:=]?\s*$/i.test(prefix) &&
+            !/(?:\b(?:at|sample|specimen|condition|conditions|dry|wet|conditioned|thk)|试样|样品|样条|试片|试件|条件|湿态|干态|调湿态|[°º]c|degc|[mk]?pa)\s*:?\s*$/i.test(prefix))) {
+        assign("specimenIssue", true);
+      }
+      assign(perMinute ? "speedMmPerMin" : left || right || "thicknessMm", Number(mm));
+      return " ";
+    }).replace(specimenDirection, (token, offset, source) => {
+      if (/\b(?:not|no|non|except|without)(?: (?:in|the|a|along|oriented|cut))*[- ]*$|(?:不|非|不是|不得|禁止)(?:沿|按|为|是|在)?\s*$/i.test(source.slice(0, offset))) assign("specimenIssue", true);
+      assign("orientation", /横向|垂直|transverse|perpendicular|normal to|across|^TD$/i.test(token) ? "transverse" : "longitudinal");
       return " ";
     }).replace(sampleState, token => {
       assign("state", canonicalState(token));
@@ -184,7 +229,7 @@
   }
 
   function ambiguousSpecimen(text) {
-    return /(?:[<>≤≥=≠~±]|不超过|不低于|至少|至多|非|不是|约|\b(?:not|above|below|approximately|about|at least|at most)|\d\s*(?:[-–—~至到]|to))\s*[\d.]+\s*-?\s*(?:mm\b|毫米)/i.test(text) ||
+    return /(?:[<>≤≥≠~±]=?|不超过|不低于|至少|至多|非|不是|约|\b(?:not|above|below|approximately|about|at least|at most)|\d\s*(?:[-–—~至到]|to))\s*[\d.]+\s*-?\s*(?:mm\b|毫米)/i.test(text) ||
       /[\d.]+\s*(?:mm\b|毫米)\s*(?:以上|以下|以内|[±~]|\b(?:min|max|or more|or less)\b)/i.test(text) ||
       /\b(?:not|non)[- ]+(?:dry|wet|conditioned)\b|(?:非|未在|不在|不是|并非)\s*(?:湿态|湿润|干态|干燥|调湿)/i.test(text);
   }
@@ -236,7 +281,7 @@
         continue;
       }
       const specimenClause = !/阻燃|耐燃|\b(?:flame|ul[- ]?94|v[- ]?[012])\b/i.test(fragment) &&
-        (fragment.match(sampleState) || fragment.normalize("NFKC").match(specimenMeasurement) ||
+        (fragment.match(sampleState) || fragment.match(specimenDirection) || directionCue.test(fragment) || fragment.normalize("NFKC").match(specimenMeasurement) ||
           /保证|保底|担保|\bguarantee(?:d|s)?\b/i.test(fragment));
       if (contextOnly.test(fragment) || specimenClause || fragment.match(standardPattern) ||
           (current?.property[0] === "yieldStrength" && /^(?:[+-]?[\d.]+\s*(?:°\s*C|degC|℃|%\s*RH\b))/i.test(fragment)) ||
@@ -302,10 +347,13 @@
         text = yieldHumidityContext(text, assign);
         if (Number.isNaN(context.humidityPercent)) context.issue = clarify;
       }
-      if (context.speedMmPerMin != null && !(context.speedMmPerMin > 0 && Number.isFinite(context.speedMmPerMin))) context.issue = clarify;
-      if (context.thicknessMm != null) {
-        if (!(context.thicknessMm > 0 && Number.isFinite(context.thicknessMm))) context.issue = clarify;
-        text = text.replace(/(?:试样|样条|样品)?厚度|试样|样条|样品|\b(?:sample|specimen|thickness|thick)\b/gi, " ");
+      if (context.specimenIssue) context.issue = clarify;
+      const hasSpecimen = dimensions.some(([key]) => context[key] != null) || context.orientation;
+      if (hasSpecimen) {
+        text = text.replace(/试样|样条|样品|试片|试件|\b(?:sample|specimen)\b/gi, " ");
+        if (context.orientation) {
+          text = text.replace(/(?:必须|须)?(?:沿|取样|取向|方向)|(?:必须|须)\s*(?=$|[,;])|\b(?:orientation|direction|must be)\b/gi, " ");
+        }
       }
       if (!propertyKey || /\d(?:[eE][+-]?\d|\.\d*\.|,\d{1,2}(?!\d))|0x[\da-f]|[±≠]|!=|不等于|(?:不得|不能|不可|不要|禁止|not)\s*[<>≤≥=]|(?:[<>]=?|[≥≤=])\s*[<>≤≥]|约为?|大约|\b(?:about|roughly|approximately)\b/i.test(text)) {
         context.issue = clarify;
@@ -340,7 +388,7 @@
         const after = text.slice(explicitTest.index + explicitTest[0].length);
         const [test] = after.split(/[,;]|(?=[<>≤≥=]|不低于|不超过|至少|at least)/i);
         if (test.trim()) assign("testCondition", test.trim());
-        else if (!context.loadMpa && !context.thicknessMm && !context.speedMmPerMin && !context.state &&
+        else if (!context.loadMpa && !hasSpecimen && !context.speedMmPerMin && !context.state &&
           context.humidityPercent == null) context.issue = clarify;
         text = before + " " + after.slice(test.length);
       }
@@ -429,11 +477,15 @@
     const normalized = evidenceText(text).replace(/\bul[\s-]*94/g, " ");
     const grades = [...new Set(Array.from(normalized.matchAll(flameClassPattern),
       (match) => match[0].replace(/[ -]/g, "").replace(/^(v(?:tm)?|hf)(\d)$/, "$1-$2").toUpperCase()))];
-    const thicknesses = [...new Set(Array.from(normalized.matchAll(thicknessPattern),
-      (match) => Number(match[1])))];
+    const specimen = {};
+    let ambiguous = ambiguousSpecimen(normalized);
+    specimenContext(normalized, (key, value) => {
+      if (key === "specimenIssue" || (Object.hasOwn(specimen, key) && specimen[key] !== value)) ambiguous = true;
+      specimen[key] = value;
+    });
     return {
-      grade: grades[0], thickness: thicknesses[0],
-      ambiguous: grades.length > 1 || thicknesses.length > 1 || thicknesses.includes(0) ||
+      grade: grades[0], thickness: specimen.thicknessMm, specimen,
+      ambiguous: grades.length > 1 || ambiguous ||
         /\bv(?:tm)?[- ]?(?:[3-9]|\d{2,})\b|\d\s*(?:in(?:ch(?:es)?)?\b|英寸|mil\b|厘米|cm\b)/.test(normalized) ||
         /(?:[<>≤≥~/]|[-\d.]+\s*-\s*)\s*\d*\.?\d+\s*(?:mm\b|毫米)/.test(normalized)
     };
@@ -480,7 +532,7 @@
     const evidence = text + " " + evidenceText(condition);
     const actual = flameConditions(evidence);
     if (requested.ambiguous || actual.ambiguous ||
-        (requested.thickness !== undefined && requested.thickness !== actual.thickness)) {
+        Object.entries(requested.specimen).some(([key, value]) => actual.specimen[key] !== value)) {
       return qualitativeDecision("unverifiable", "Confirm the flame class and specimen thickness under matching conditions.");
     }
     if (/\b(?:fail(?:ed|s|ure)?|not (?:rated|flame[- ]retardant|met|achieved|meet|pass)|combustible|unrated|non[- ]?compliant)\b|未(?:达到?|通过|满足|符合|合格)|不(?:阻燃|符合|合格|满足|达标|通过)|非阻燃|易燃|失败/.test(evidence)) {
@@ -763,24 +815,39 @@
 
   const familyAliases = {
     PC: /聚碳酸酯|\bpolycarbonate\b/gi, ABS: /丙烯腈[- ]丁二烯[- ]苯乙烯/gi,
-    PA66: /(?:尼龙|\bnylon|\bPA)[- ]?6[,.]?6(?![a-z0-9])/gi, PA6: /(?:尼龙|\bnylon|\bPA)[- ]?6(?![a-z0-9])/gi,
+    PA66: /(?:尼龙|聚酰胺|\bpolyamide|\bnylon|\bPA)[- ]?6[,./]?6(?![a-z0-9])/gi, PA6: /(?:尼龙|聚酰胺|\bpolyamide|\bnylon|\bPA)[- ]?6(?![a-z0-9])/gi,
     PA: /聚酰胺|尼龙|\b(?:nylon|polyamide)\b/gi, PP: /聚丙烯|\bpolypropylene\b/gi,
     PE: /聚乙烯|\bpolyethylene\b/gi, PVC: /聚氯乙烯|\bpolyvinyl chloride\b/gi,
     PTFE: /聚四氟乙烯|\bpolytetrafluoroethylene\b/gi
   };
   const familyCode = /(?<![A-Z0-9])(?:PA(?:6(?:6|10|12)?|11|12|46|9T|6T)?|ABS|PC|PP|PE|PETG?|PBT|PS|PPS|PPO|PPE|PMMA|PVC|PU|TPU|TPE|PEEK|PTFE|POM|HDPE|LDPE|LLDPE|MDPE|UHMWPE|HMWPE|PEX|PVDF|PFA|FEP|EPDM|FKM|NBR|SILICONE)(?![A-Z0-9])/g;
   function familyText(value) {
-    let text = String(value || "").normalize("NFKC").toUpperCase();
+    let text = String(value || "").normalize("NFKC").toUpperCase()
+      .replace(/(?<=[A-Z0-9])(?=(?:GF|CF)\d{1,2}(?![A-Z0-9]))/g, " ");
     for (const [token, alias] of Object.entries(familyAliases)) text = text.replace(alias, " " + token + " ");
     return text;
   }
   function familyTokens(value) {
     return [...new Set(familyText(value).match(familyCode) || [])];
   }
+  // Collapse family names plus non-restrictive type suffixes into one marker.
+  // Do not strip arbitrary trailing words: they may introduce a new constraint.
+  function familyScope(part) {
+    return familyText(part).replace(familyCode, "@")
+      .replace(/@\s*(?:材料|树脂|塑料|材质|混合料|共混物|类|\b(?:MATERIALS?|GRADES?|RESINS?|PLASTICS?|BLENDS?)\b)/g, "@").trim();
+  }
   function familyListOnly(part) {
-    const text = familyText(part);
-    return !!text.match(familyCode) && !text.replace(familyCode, "")
-      .replace(/[\s、/+&和或与及]|\b(?:AND|OR)\b/g, "");
+    const scope = familyScope(part);
+    return scope.includes("@") && !scope.replace(/以及|[@\s、/+&和或与及]|\b(?:AND|OR)\b/g, "").replace(/[.。]$/, "");
+  }
+  function familySubject(scope) {
+    // "PC tensile strength ...", "HDT for PC" and "推荐...的PC材料" bind
+    // the material separately from the requested property and its threshold.
+    const leading = scope.match(/^(?:请\s*)?(?:(?:初筛|筛选|推荐|寻找|找|使用|采用|选用|只在(?:两款)?|(?:SCREEN|SELECT|RECOMMEND|USE|REQUIRE)\b)\s*)?@\s*(?:中|的)?\s*[:：]?\s*(.*)$/);
+    const trailing = scope.match(/^(.+?)(?:的|\bFOR\b)\s*@\s*[.?？]?$/);
+    const property = leading?.[1] ?? trailing?.[1];
+    return property !== undefined && (!property || engineeringProperties.some(([, , , , pattern]) => pattern.test(property)) ||
+      propertyTerms.some(term => term.pattern.test(property)) || extractCertificationRequirements(property).length > 0);
   }
 
   const quantitativeTail = new RegExp(
@@ -792,20 +859,47 @@
   function requirementIntent(query) {
     const required = [], preferences = [], waived = [], exclusions = [], requiredFamilies = [], unresolved = [];
     const waive = /无需|不需要|不要求|不作要求|无要求|无须|不必|不用考虑|\b(?:no need (?:for|to)|not (?:required|needed|necessary)|optional|does not (?:require|need))\b/i;
-    const prefer = /优先|偏好|尽量|最好|\b(?:prefer(?:red|ably)?|ideally|nice to have)\b/i;
-    const banZh = /禁(?:用|止)|严禁|排除|避免|不(?:允许|准|许|使用|选|含|用|接受|透明|柔性|耐化学|阻燃|绝缘)|非绝缘|(?:不要|不得)(?!\s*(?:超过|高于|低于|小于|大于))|不(?:能|可|应)(?:以)?\s*(?:使用|选用|采用|包含|含|用|选|加入|掺入|为|是)/;
-    const banEn = /\b(?:banned|prohibited|forbidden|disallowed|not (?:allowed|permitted|acceptable|to be used)|must exclude|avoid|excluding|exclude|without|no(?!\s+(?:more|less|greater|lower|higher|need|above|below|over|under)\b)|not (?=flexible|transparent|flammable|insulating))\b/i;
+    const prefer = /优先|偏好|尽量|最好|\b(?:prefer(?:red|ably)?|prioriti[sz]e|ideally|nice to have)\b/i;
+    const banZh = /禁(?:用|止)|严禁|排除|避免|拒绝|不(?:允许|准|许|使用|采用|选|含|用|考虑|接受|透明|柔性|耐化学|阻燃|绝缘)|非绝缘|(?:不要|不得)(?!\s*(?:超过|高于|低于|小于|大于))|不(?:能|可|应)(?:以)?\s*(?:使用|选用|采用|包含|含|用|选|加入|掺入|为|是)/;
+    const banEn = /\b(?:ban(?:ned)?|prohibit(?:ed)?|forbid(?:den)?|disallow(?:ed)?|not (?:allowed|permitted|acceptable|to be used)|must exclude|avoid(?:ed)?|excluding|exclude|without|no(?!\s+(?:more|less|greater|lower|higher|need|above|below|over|under)\b)|not (?=flexible|transparent|flammable|insulating))\b/i;
     // "Must not be above 50 MPa" sets an upper bound, not a prohibition.
-    const negativeVerb = /\b(?:cannot|(?:ca|do|must|should)n['’]t|never|(?:do|must|should|shall|may|can) not) (?:use|contain|include|be(?!\s*(?:(?:greater|higher|less|lower|above|over|under|below|more|equal|at|in|outside|between)\b|[<>=≤≥]))|select)\b/i;
-    const passiveBan = /(?:\b(?:banned|prohibited|forbidden|disallowed|not (?:allowed|permitted|acceptable|be used))|禁用|禁止使用|不可用|不得使用)\s*$/i;
-    const banException = /不(?:禁用|禁止|限制)|\bnot (?:banned|prohibited|forbidden|disallowed)\b/i;
+    const negativeVerb = /\b(?:cannot|(?:ca|do|must|should)n['’]t|never|(?:do|must|should|shall|may|can) not) (?:use|contain|include|allow|accept|be(?!\s*(?:(?:greater|higher|less|lower|above|over|under|below|more|equal|at|in|outside|between)\b|[<>=≤≥]))|select)\b/i;
+    const passiveBan = /(?:\b(?:banned|prohibited|forbidden|disallowed|avoided|not (?:allowed|permitted|acceptable|be used))|禁用|禁止使用|不可用|不得使用|不允许使用)\s*[.]?$/i;
+    const banException = /不(?:禁用|禁止|限制|排除|拒绝)|\bnot (?:ban(?:ned)?|prohibit(?:ed)?|forbid(?:den)?|disallow(?:ed)?|exclude)\b/i;
+    const permission = /(?:\b(?:allowed|permitted|acceptable)|可用|可接受)\s*$/i;
+    const insist = /必须(?:选|采用|使用|为|是)|(?:只|仅)(?:能|限|允许|可|接受|要|采用|使用|选|用)|指定(?:为|使用)|\b(?:only|must (?:use|be)|restricted to|requires?|required)\b/i;
+    const namedBan = /@\s*[- ]FREE\b|\b(?:NOT|FREE OF|EXCEPT(?: FOR)?|OTHER THAN)\s+@|除(?:了)?\s*@.{0,60}以外/;
+    // An explicit predicate starts a new scope. Keep coordinated objects
+    // together in "PC and PA66 are banned", but separate them in
+    // "prefer PC and PA66 is banned" or "PA66 is banned and PC preferred".
+    function separateDirectives(part) {
+      if (!familyTokens(part).length) return [part];
+      const parts = [];
+      let start = 0;
+      for (const join of part.matchAll(/并且|以及|同时|[并且和或与、&]|\b(?:and|or)\b|(?=不要|不得|不含|不接受|不允许|禁止|禁用|严禁|排除|\b(?:avoid|without|free of)\b)/gi)) {
+        const left = part.slice(start, join.index);
+        const right = part.slice(join.index + join[0].length).trimStart();
+        const independent = prefer.test(left) || waive.test(left) || passiveBan.test(left) || insist.test(left);
+        if (!independent || !familyTokens(right).length) continue;
+        if (!join[0] && !familyTokens(left).length) continue;
+        const tail = right.match(quantitativeTail);
+        const subject = tail?.index > 0 ? right.slice(0, tail.index).trim() : right;
+        if (!banZh.test(subject) && !banEn.test(subject) && !negativeVerb.test(subject) && !namedBan.test(familyScope(subject)) &&
+            !prefer.test(subject) && !waive.test(subject) && !insist.test(subject) && !permission.test(subject)) continue;
+        parts.push(left, ";");
+        start = join.index + join[0].length;
+      }
+      parts.push(part.slice(start));
+      return parts;
+    }
     let previous = "";
     // A trailing ordering instruction is not a second temperature requirement.
     const sort = query.match(/[,，;；]\s*(?:按\s*|(?:sort|order) by\s+)(超出下限的幅度|余量|margin|HDT\s*[-/]?\s*[ABC]?)\s*(升序|降序|ascending|descending)\s*[。.]?$/i);
     const clauses = (sort ? query.slice(0, sort.index) : query)
       .replace(/(?:但是?|然而|\bbut\b)/gi, ";")
-      .replace(/([，,、;；。]|并且|且|同时|以及|\band\b|和|或)\s*(?=(?:不要求|不需要|无需|禁|排除|不要|不能|不可|不得|不准|必须|需要|要求|优先|avoid|no need|exclude|must|cannot|prefer|without))/gi, ";")
-      .split(/([，;；。\n]|,(?!\d)|(?<=\S)\s+(?:but|with)\s+(?=(?:tensile|yield|TS|density|hdt|thermal|must)\b))/i);
+      .replace(/([，,、;；。]|并且|并|且|同时|以及|\band\b|和|或|&)\s*(?=(?:不要求|不需要|无需|严禁|禁|避免|排除|不要|不能|不可|不得|不准|不接受|不允许|必须|需要|要求|优先|偏好|avoid|no need|exclude|must|cannot|(?:do|should|shall|may) not|prefer|without))/gi, ";")
+      .split(/([，;；。\n]|,(?!\d)|(?<=\S)\s+(?:but|with)\s+(?=(?:tensile|yield|TS|density|hdt|thermal|must)\b))/i)
+      .flatMap((part, i) => i % 2 ? [part] : separateDirectives(part));
     for (let i = 0; i < clauses.length; i += 2) {
       let part = clauses[i].trim();
       if (!part) continue;
@@ -830,18 +924,23 @@
       const terms = propertyIntent(part);
       const noRequirement = waive.test(part) || banException.test(part);
       const optional = prefer.test(part) && !/必须|严禁|\bmust\b/i.test(part);
+      let tail = part.match(quantitativeTail);
+      const listPart = tail?.index > 0 ? part.slice(0, tail.index) : part;
+      // A partly recognized continuation must not silently release a named
+      // exclusion. Keep unknown material codes pending for clarification.
+      const continuedList = previous === "ban" && (familyListOnly(listPart) ||
+        (fam.length && /[、/+和或与及]|\b(?:and|or)\b/i.test(listPart) &&
+          !insist.test(listPart) && !permission.test(listPart) &&
+          !propertyTerms.some(t => t.pattern.test(listPart)) && !extractCertificationRequirements(listPart).length));
       const isBan = !noRequirement && !optional && (banZh.test(terms) || banEn.test(terms) || negativeVerb.test(terms) ||
-        (fam.length && /@[- ]FREE\b|\b(?:NOT|EXCEPT(?: FOR)?|OTHER THAN)\s+@|除(?:了)?\s*@.{0,60}以外/.test(familyText(terms).replace(familyCode, "@"))) ||
-        (previous === "ban" && familyListOnly(part)));
+        (fam.length && namedBan.test(familyScope(terms))) ||
+        continuedList);
       if (!noRequirement && !isBan && !optional) {
-        const scope = familyText(familyPart).replace(familyCode, "@").trim();
-        const familySubject = /^(?:请\s*)?(?:初筛|筛选|推荐|只在(?:两款)?|(?:screen|select|recommend)\s+)?\s*@\s*(?:材料|grades?|resins?)?\s*(?:中|的)?\s*[:：]?\s*(?=HDT|热变形|HEAT (?:DEFLECTION|DISTORTION)|$)/i.test(scope)
-          || /(?:HDT|热变形|HEAT (?:DEFLECTION|DISTORTION)).*(?:的|for\s+)\s*@\s*(?:材料|grades?|resins?)?\s*[.?？]?$/i.test(scope);
-        if (fam.length && (familySubject || /必须(?:选用|使用|为|是)|只(?:能|限|允许|可)|仅限|指定(?:为|使用)|\b(?:only|must (?:use|be)|restricted to)\b/i.test(part))) {
+        if (fam.length && (familySubject(familyScope(familyPart)) || insist.test(part))) {
           if (fam.length === 1) {
             if (!requiredFamilies.includes(fam[0])) requiredFamilies.push(fam[0]);
           } else unresolved.push(part);
-        } else if (fam.length && hdtPattern.test(query)) {
+        } else if (fam.length && !permission.test(part) && (fam.length > 1 || hdtPattern.test(query) || /受限|限制使用|\brestricted\b/i.test(part))) {
           // Ambiguous blends and material references need confirmation.
           unresolved.push(part);
         }
@@ -855,10 +954,10 @@
       if (isBan && prefix && !familyTokens(prefix[1]).length && familyTokens(prefix[2]).length) {
         required.push(prefix[1]);
         part = prefix[2];
+        tail = part.match(quantitativeTail);
       }
       // A separately named quantitative requirement stays required even if
       // there was no punctuation between it and a rejected material.
-      const tail = part.match(quantitativeTail);
       if (tail?.index > 0 && (fam.length || propertyTerms.some(t => t.pattern.test(part.slice(0, tail.index))))) {
         required.push(part.slice(tail.index));
         part = part.slice(0, tail.index).trim();
@@ -868,7 +967,8 @@
       else if (optional) preferences.push(part);
       else if (fam.length) {
         for (const family of fam) if (!exclusions.includes(family)) exclusions.push(family);
-        const other = part.split(/[、/和或与]|\b(?:and|or)\b/i).filter(t => t.trim() && !familyTokens(t).length);
+        // Resolve aliases such as "nylon 6/6" before splitting a blend on "/".
+        const other = familyText(part).split(/以及|[、/+和或与及]|\b(?:and|or)\b/i).filter(t => t.trim() && !familyTokens(t).length);
         if (other.length || /含氟|含卤|重金属|含铅/.test(part)) unresolved.push(part);
       } else unresolved.push(part);
     }
@@ -910,7 +1010,9 @@
       bound.testStandard, bound.testCondition,
       bound.humidityPercent != null ? bound.humidityPercent + "% RH" : null,
       bound.speedMmPerMin != null ? bound.speedMmPerMin + " mm/min" : null,
-      bound.thicknessMm != null ? bound.thicknessMm + " mm" : null,
+      ...dimensions.filter(([key]) => bound[key] != null).map(([key, en, zh]) =>
+        (language === "zh" ? zh : en) + " " + bound[key] + " mm"),
+      language === "zh" ? ({ transverse: "横向", longitudinal: "纵向" })[bound.orientation] : bound.orientation,
       language === "zh" ? ({ dry: "干态", wet: "湿态", conditioned: "调湿态" })[bound.state] : bound.state,
       bound.guaranteed ? (language === "zh" ? "保证值" : "guaranteed") : null].filter(Boolean).join(" · ");
   }
@@ -962,11 +1064,13 @@
     const identity = [item.family, item.material_family, item.evidence?.identity?.materialFamily, item.abbr,
       item.name, item.name_en, item.name_zh, item.commercialGrade, item.evidence?.identity?.commercialGrade].filter(Boolean);
     const tokens = familyTokens(identity.join(" "));
-    const matches = tokens.some(t => t === family ||
-      (family === "PA" && t.startsWith("PA")) ||
-      (family === "PE" && ["HDPE", "LDPE", "LLDPE", "MDPE", "UHMWPE", "HMWPE", "PEX"].includes(t)));
+    const under = (token, parent) => (parent === "PA" && token.startsWith("PA") && token !== "PA") ||
+      (parent === "PE" && ["HDPE", "LDPE", "LLDPE", "MDPE", "UHMWPE", "HMWPE", "PEX"].includes(token));
+    const matches = tokens.some(t => t === family || under(t, family));
     const label = (prohibited ? "Exclude " : "Require ") + family;
-    const unconfirmed = !tokens.length || (!prohibited && tokens.length > 1);
+    // A family name alone ("PA") proves neither presence nor absence of PA66.
+    const coarse = !matches && tokens.some(t => under(family, t) && !tokens.some(child => under(child, t)));
+    const unconfirmed = !tokens.length || coarse || (!prohibited && tokens.length > 1);
     const fails = prohibited ? matches : !matches;
     return {
       requirement: label, detectedConstraint: label,
@@ -1026,30 +1130,26 @@
       .replace(/[,;，；]+/g, " ").replace(/\s+/g, " ").trim();
   }
 
-  function matchingCondition(claim, bound) {
-    if (!bound) return true;
-    if (bound.testStandard && standardKey(bound.testStandard) !== standardKey(claim.testStandard)) return false;
-    if (bound.hdtMethod && !matchesHdtMethod(claim, bound.hdtMethod)) return false;
-    // Keep all requested qualifiers on a single reading. A missing or
-    // contradictory qualifier cannot be supplied by a different specimen.
-    const supplied = [claim.testCondition, claim.specimen, claim.state].filter(Boolean).join(" ").normalize("NFKC");
+  // Only a definite mismatch can remove a reading. Incomplete or conflicting
+  // metadata must not hide a lower value behind a better documented one.
+  function conditionMatch(claim, bound) {
+    if (!bound) return "match";
+    if (bound.testStandard && claim.testStandard && standardKey(bound.testStandard) !== standardKey(claim.testStandard)) return "other";
+    if (bound.hdtMethod && claim.testStandard && !isoHdtStandard(claim.testStandard)) return "other";
+    const supplied = [claim.testCondition, claim.specimen, claim.state, claim.orientation]
+      .filter(Boolean).join("; ").normalize("NFKC");
     const readings = {};
-    let ambiguous = false;
+    let uncertain = false;
     const collect = (key, value) => {
-      if (Object.hasOwn(readings, key) && readings[key] !== value) ambiguous = true;
+      if (Object.hasOwn(readings, key) && readings[key] !== value) uncertain = true;
       readings[key] = value;
     };
     let actual = specimenContext(supplied, collect);
     if (bound.propertyKey === "yield_strength") {
       actual = yieldHumidityContext(actual, collect);
-      if (Number.isNaN(readings.humidityPercent) ||
-          (bound.humidityPercent != null && bound.humidityPercent !== readings.humidityPercent)) return false;
+      if (Number.isNaN(readings.humidityPercent)) uncertain = true;
     }
-    if (bound.thicknessMm != null && bound.thicknessMm !== readings.thicknessMm) return false;
-    if (bound.speedMmPerMin != null && bound.speedMmPerMin !== readings.speedMmPerMin) return false;
-    if (bound.state && bound.state !== readings.state) return false;
-    if (ambiguous || ambiguousSpecimen(supplied)) return false;
-    if (bound.loadMpa != null) {
+    if (bound.propertyKey === "hdt") {
       const loads = [];
       actual = actual.replace(measurementPattern, (match, num, unit, end, endUnit, suffix, offset, source) => {
         const load = convertEngineeringValue(num, unit || endUnit, "MPa");
@@ -1057,13 +1157,26 @@
         loads.push(end || suffix || inexactLoadPrefix.test(source.slice(0, offset)) ? null : load);
         return " ";
       });
-      if (loads.length !== 1 || loads[0] !== bound.loadMpa) return false;
+      if (loads.length > 1 || loads.includes(null)) uncertain = true;
+      else if (loads.length) readings.loadMpa = loads[0];
     }
+    const recorded = conditionKey(actual);
+    const temperatures = new Set(recorded.match(/(?<![\d.])[+-]?[\d.]+c\b/g) || []);
+    if (uncertain || readings.specimenIssue || ambiguousSpecimen(supplied) || temperatures.size > 1) return "uncertain";
+    for (const key of specimenKeys) {
+      if (bound[key] == null) continue;
+      if (readings[key] == null) uncertain = true;
+      else if (bound[key] !== readings[key]) return "other";
+    }
+    if (bound.hdtMethod && !matchesHdtMethod(claim, bound.hdtMethod)) uncertain = true;
     if (bound.testCondition) {
       const requested = conditionKey(bound.testCondition);
-      if (!requested || !(" " + conditionKey(actual) + " ").includes(" " + requested + " ")) return false;
+      if (!requested || !(" " + recorded + " ").includes(" " + requested + " ")) {
+        if (temperatures.size && /^[+-]?[\d.]+c$/.test(requested)) return "other";
+        uncertain = true;
+      }
     }
-    return true;
+    return uncertain ? "uncertain" : "match";
   }
 
   function validYieldMeasurement(claim) {
@@ -1112,8 +1225,13 @@
     }
     const claims = item.evidence?.properties?.[propertyKey];
     if (!Array.isArray(claims) || !claims.length) return gap("Property data unavailable.", "unknown");
-    const applicable = claims.filter(c => c && (!c.propertyKey || c.propertyKey === propertyKey) &&
-      matchingCondition(c, bound)).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    let uncertain = false;
+    const applicable = claims.filter(c => {
+      if (!c || (c.propertyKey && c.propertyKey !== propertyKey)) return false;
+      const match = conditionMatch(c, bound);
+      if (match === "uncertain") uncertain = true;
+      return match !== "other";
+    }).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     if (!applicable.length) return gap("No evidence matches the requested standard, load and test conditions.");
     base.evidenceSources = applicable.map(evidenceSourceFor).filter(Boolean);
     base.materialValue = applicable.map(formatClaimValue).filter(Boolean).join(" / ") || null;
@@ -1121,10 +1239,11 @@
       value: formatClaimValue(c), standard: c.testStandard, condition: c.testCondition,
       valueType: c.valueType, source: evidenceSourceFor(c),
       evidenceId: c.evidenceId, evidenceVersion: c.evidenceVersion,
-      specimen: c.specimen, state: c.state
+      specimen: c.specimen, state: c.state, orientation: c.orientation
     }));
     if (applicable.length === 1) base.evidenceSource = evidenceSourceFor(applicable[0]);
     if (applicable.some(c => c.conflictStatus && c.conflictStatus !== "none")) return gap("Source evidence is marked conflicting.");
+    if (uncertain) return gap("Incomplete or ambiguous test conditions. Check the specimen dimensions, orientation and test conditions.");
     if (applicable.some(c => c.value == null || String(c.value).trim() === "")) return gap("Property data unavailable.", "unknown");
     const incomplete = applicable.find(c => !claimIsVerifiable(c, propertyKey) ||
       ["low", "quarantined"].includes(c.confidenceLevel) || (bound && !(standardKey(c.testStandard) && conditionKey(c.testCondition))));
@@ -1133,7 +1252,7 @@
     // specimens or states. Normalise units before comparing like-for-like data.
     const contexts = new Set(applicable.map(c => JSON.stringify([
       standardKey(c.testStandard), conditionKey(c.testCondition), conditionKey(c.specimen),
-      conditionKey(c.state), bound ? null : conditionKey(c.valueType)
+      conditionKey(c.state), conditionKey(c.orientation), bound ? null : conditionKey(c.valueType)
     ])));
     if (contexts.size > 1) return gap("Specify the test standard, temperature, specimen, state and value type.");
     let decisions = applicable.map(c => bound ? compareMeasurement(c, bound) :
@@ -1268,7 +1387,7 @@
       for (const point of row.evidenceDetails) {
         const key = JSON.stringify([row.propertyKey, bound.op, bound.value, bound.upper, bound.unit,
           standardKey(point.standard), conditionKey(point.condition), conditionKey(point.specimen),
-          conditionKey(point.state), point.valueType]);
+          conditionKey(point.state), conditionKey(point.orientation), point.valueType]);
         if (context == null) context = key;
         const value = point.comparisonValue;
         if (context !== key || point.comparisonUnit !== bound.unit || !Number.isFinite(value)) return null;

@@ -105,6 +105,54 @@ async function run() {
     assert.equal(evaluate(strength + "，干态", pair).bucket, "verified");
     assert.equal(evaluate(strength + "，湿态，1 mm", pair).bucket, "potential");
   }
+  // F19: only an explicit mismatch rules a claim out. Preserve potentially
+  // conflicting sources even if one has incomplete or ambiguous metadata.
+  const { conflictingSpecimen } = require("./test-engineering-audit");
+  for (const reverse of [false, true]) {
+    const item = conflictingSpecimen(reverse);
+    for (const q of [strength, strength + "，试样厚度4 mm", strength + "，试样宽度10 mm"]) {
+      const r = await engine.createRecommendationService({ materials: [item] }).recommend(q);
+      assert.equal(r.verifiedTotal, 0, q);
+      assert.equal(r.groups.potentialMatches.length, 1, q);
+      const row = r.groups.potentialMatches[0].requirementResults[0];
+      assert.equal(row.status, "unverifiable", q);
+      assert.deepEqual(Array.from(row.evidenceDetails, c => [c.evidenceId, c.value, c.source.sourceUrl]).sort(), [
+        ["test-high", "55 MPa", "https://example.invalid/fixture"],
+        ["test-low", "45 MPa", "https://example.invalid/second"]
+      ], q);
+    }
+  }
+  const high = claim(55, { specimen: "thickness 4 mm" });
+  for (const specimen of ["thickness 4 mm; width 10 mm", "thickness 4 mm or 5 mm", "thickness ≥4 mm",
+    "wet; dry", "50 mm/min; 100 mm/min", "80×10×4 mm", "23°C; 50°C", ""]) {
+    const low = claim(45, { specimen });
+    const q = strength + ", thickness 4 mm";
+    const result = evaluate(q, [high, low]);
+    assert.equal(result.bucket, "potential", specimen);
+    assert.equal(result.requirementResults[0].evidenceDetails.length, 2, specimen);
+    assert.deepEqual(result.requirementResults, evaluate(q, [low, high]).requirementResults);
+  }
+  for (const [direction, other] of [["横向取样", "纵向取样"], ["TD", "MD"], ["perpendicular to flow", "along flow"],
+    ["transverse specimen", "longitudinal specimen"], ["试样必须垂直于流动方向取样", "平行流动方向"],
+    ["试样方向必须垂直于流向", "沿流向"], ["试样须与流动方向垂直", "流向平行"],
+    ["垂直于注塑流动方向", "沿注塑流动方向"], ["normal to flow", "parallel to the melt flow"]]) {
+    const transverse = claim(45, { orientation: "transverse" });
+    const longitudinal = claim(55, { testCondition: "23°C longitudinal" });
+    for (const pair of [[transverse, longitudinal], [longitudinal, transverse]]) {
+      assert.equal(evaluate(strength, pair).bucket, "potential");
+      assert.equal(evaluate(strength + ", " + direction, pair).bucket, "rejected", direction);
+      assert.equal(evaluate(strength + ", " + other, pair).bucket, "verified", other);
+    }
+    assert.equal(evaluate(strength + ", " + direction, [claim(55)]).bucket, "potential", direction);
+    assert.equal(evaluate(strength + ", " + other, [longitudinal, claim(45)]).bucket, "potential", other);
+  }
+  for (const orientation of ["not in transverse direction", "非沿横向取样", "transverse and longitudinal"]) {
+    assert.equal(evaluate(strength + ", 横向取样", [claim(55, { orientation })]).bucket, "potential", orientation);
+  }
+  for (const condition of ["orientation unknown", "试样方向待确认", "specimen direction: 45 degrees"]) {
+    assert.equal(evaluate(strength + ", " + condition, [claim(55, { orientation: "longitudinal" })]).bucket, "potential", condition);
+  }
+  console.log("F19 specimen conflicts, missing fields, source IDs and directional controls PASS");
   for (const q of ["禁止使用 PC、PA66，拉伸强度 ≥ 50 MPa", "Exclude PC and PA66, tensile strength ≥ 50 MPa",
     "不要 PC 和 PA66，拉伸强度 ≥ 50 MPa", "avoid PA66, PC, tensile strength ≥ 50 MPa"]) {
     const materials = ["PA66", "PC", "PC/ABS", "PP", "PE"].map(f => grade([claim(60)], f));
