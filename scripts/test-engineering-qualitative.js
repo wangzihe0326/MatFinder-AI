@@ -85,6 +85,78 @@ for (const name of ["RoHS pending approval", "RoHS not certified", "RoHS 仅限X
 }
 decision(evaluate("RoHS 2", {}, [certificate("RoHS 2.0")]), "RoHS", "satisfied");
 decision(evaluate("RoHS 3", {}, [certificate("RoHS 2.0")]), "RoHS", "unverifiable");
+// F02. Canonicalise typography only. Matching the scheme is insufficient
+// when the query identifies a directive or edition.
+for (const [edition, variants] of [
+  ["2011/65/EU", ["RoHS (2011/65/EU)", "rohs: 2011 / 65 / eu", "RoHS（2011／65／EU）", "2011/65/EU RoHS", "RoHS, 2011/65/EU"]],
+  ["(EU) 2015/863", ["RoHS (EU) 2015/863", "rohs directive (eu) 2015 / 863", "RoHS（ＥＵ）2015／863",
+    "RoHS（欧盟）2015/863", "RoHS合规 (EU) 2015/863"]]
+]) {
+  const label = "RoHS " + edition;
+  for (const query of variants) {
+    const generic = evaluate(query, {}, [certificate("RoHS")]);
+    decision(generic, label, "unverifiable");
+    assert.equal(generic.bucket, "potential", query);
+    for (const name of [label, query]) {
+      const yes = evaluate(query, {}, [certificate(name)]);
+      decision(yes, label, "satisfied");
+      assert.equal(yes.bucket, "verified", query);
+      decision(evaluate(query, {}, [certificate(name, "noncompliant")]), label, "not_satisfied");
+      decision(evaluate(query, {}, [certificate(name, "approved", "Grade: X-200")]), label, "unverifiable");
+    }
+    for (const other of ["RoHS 2.0", "RoHS 3.0", "RoHS 2011/651/EU", "RoHS (EU) 2015/8630"]) {
+      decision(evaluate(query, {}, [certificate(other)]), label, "unverifiable");
+    }
+    const conflict = [certificate(label), certificate(query, "expired")];
+    for (const pair of [conflict, [...conflict].reverse()]) {
+      const result = evaluate(query, {}, pair);
+      decision(result, label, "unverifiable");
+      assert.equal(result.requirementResults[0].evidenceDetails.length, 2);
+    }
+    const combined = evaluate(query + " and tensile strength ≥ 50 MPa", tensile, [certificate(label)]);
+    decision(combined, "tensile_strength", "satisfied");
+    assert.equal(combined.requirementResults.length, 2);
+    assert.equal(combined.bucket, "verified", query);
+    const high = evaluate(query + " and tensile strength ≥ 80 MPa", tensile, [certificate(label)]);
+    decision(high, "tensile_strength", "not_satisfied");
+  }
+}
+for (const query of ["RoHS (2011/65/EC)", "RoHS 2011/65", "RoHS 4", "RoHS 3.1", "RoHS 未注明版本 2011/65/EU"]) {
+  decision(evaluate(query, {}, [certificate("RoHS")]), "RoHS", "unverifiable");
+}
+decision(evaluate("RoHS 2.0 (2011/65/EU)", {}, [certificate("RoHS 2")]), "RoHS", "unverifiable");
+decision(evaluate("RoHS 2011/65/EU + (EU) 2015/863", {}, [certificate("RoHS 2011/65/EU")]), "RoHS", "unverifiable");
+
+// F20. Every named scheme needs its own evidence, independent of case,
+// order, punctuation and the presence of another satisfied property.
+for (const query of ["必须符合RoHS和reach", "RoHS and reach", "rohs + ReAcH", "ROHS、reach", "RoHS / reach",
+  "reach and RoHS", "RoHS & REACH", "reach, rohs", "RoHS与reach双认证", "必须满足ＲｏＨＳ及ｒｅａｃｈ",
+  "RoHS and reach both required", "符合RoHS及reach的材料"]) {
+  const rohs = certificate("RoHS"), reach = certificate("REACH");
+  const missing = evaluate(query, {}, [rohs]);
+  assert.equal(missing.requirementResults.length, 2, query);
+  decision(missing, "RoHS", "satisfied");
+  decision(missing, "REACH", "unknown");
+  decision(evaluate(query, {}, [reach]), "RoHS", "unknown");
+  decision(evaluate(query, {}, [rohs, certificate("REACH", "pending")]), "REACH", "unverifiable");
+  decision(evaluate(query, {}, [rohs, certificate("REACH", "noncompliant")]), "REACH", "not_satisfied");
+  for (const proofs of [[rohs, reach], [reach, rohs]]) {
+    const both = evaluate(query, {}, proofs);
+    assert.equal(both.bucket, "verified", query);
+    decision(both, "RoHS", "satisfied");
+    decision(both, "REACH", "satisfied");
+  }
+}
+const regulations = "RoHS (EU) 2015/863 and reach, tensile strength ≥50 MPa";
+const exactCertificate = certificate("RoHS (EU) 2015/863");
+decision(evaluate(regulations, tensile, [exactCertificate]), "REACH", "unknown");
+assert.equal(evaluate(regulations, tensile, [exactCertificate, certificate("REACH")]).bucket, "verified");
+for (const query of ["must REACH 50 MPa", "RoHS and reach 50 MPa tensile strength",
+  "RoHS and reach a tensile strength of at least 50 MPa", "RoHS, must reach at least 50 MPa", "must REACH the target",
+  "RoHS, 无需 REACH", "RoHS, reach is not required"]) {
+  assert.ok(!engine.parseRequirement(query).certificationRequirements.some(r => r.code === "REACH"), query);
+}
+assert.equal(engine.parseRequirement("RoHS 2 MPa tensile strength").numericConstraints[0].value, 2);
 decision(evaluate("FDA", {}, [certificate("FDA 21 CFR 177.1580")]), "FDA", "satisfied");
 decision(evaluate("RoHS", {}, [certificate("RoHS")], { commercialGrade: "X-200" }), "RoHS", "unverifiable");
 decision(evaluate("RoHS", {}, [certificate("RoHS", ["compliant"])]), "RoHS", "unverifiable");

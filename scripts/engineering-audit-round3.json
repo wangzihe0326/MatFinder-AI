@@ -1,13 +1,13 @@
 {
   "cases": [
-    {"id": "F02-01", "key": "rohs", "query": "RoHS (2011/65/EU)", "expected": "potential"},
-    {"id": "F02-02", "key": "rohs", "query": "RoHS (EU) 2015/863", "expected": "potential"},
-    {"id": "F03-03", "key": "clear", "query": "必须不透光", "expected": "rejected"},
-    {"id": "F03-04", "key": "clear", "query": "non-transparent", "expected": "rejected"},
-    {"id": "F04-05", "key": "base", "query": "密度1.05 g/cm³封顶", "expected": "rejected"},
-    {"id": "F04-06", "key": "base", "query": "拉伸强度50 MPa封顶", "expected": "rejected"},
-    {"id": "F05-07", "key": "base", "query": "拉伸强度≥50 MPa，只接受最小值", "expected": "potential"},
-    {"id": "F05-08", "key": "base", "query": "tensile strength ≥50 MPa, minimum values only", "expected": "potential"},
+    {"id": "F02-01", "key": "rohs", "query": "RoHS (2011/65/EU)", "expected": "potential", "expectedChecks": ["RoHS 2011/65/EU certification:unverifiable"]},
+    {"id": "F02-02", "key": "rohs", "query": "RoHS (EU) 2015/863", "expected": "potential", "expectedChecks": ["RoHS (EU) 2015/863 certification:unverifiable"]},
+    {"id": "F03-03", "key": "clear", "query": "必须不透光", "expected": "rejected", "expectedChecks": ["opaque:not_satisfied"]},
+    {"id": "F03-04", "key": "clear", "query": "non-transparent", "expected": "rejected", "expectedChecks": ["opaque:not_satisfied"]},
+    {"id": "F04-05", "key": "base", "query": "密度1.05 g/cm³封顶", "expected": "rejected", "expectedChecks": ["density ≤ 1.05 g/cm3:not_satisfied"]},
+    {"id": "F04-06", "key": "base", "query": "拉伸强度50 MPa封顶", "expected": "rejected", "expectedChecks": ["tensile strength ≤ 50 MPa:not_satisfied"]},
+    {"id": "F05-07", "key": "base", "query": "拉伸强度≥50 MPa，只接受最小值", "expected": "potential", "expectedChecks": ["tensile strength ≥ 50 MPa · guaranteed minimum:unverifiable"]},
+    {"id": "F05-08", "key": "base", "query": "tensile strength ≥50 MPa, minimum values only", "expected": "potential", "expectedChecks": ["tensile strength ≥ 50 MPa · guaranteed minimum:unverifiable"]},
     {"id": "F06-09", "key": "width", "query": "HDT 1.8 MPa ≥150°C，试验条件：试样厚度4 mm", "expected": "potential", "expectedChecks": ["heat deflection temperature ≥ 150 °C · @ 1.8 MPa · thickness 4 mm:unverifiable"]},
     {"id": "F06-10", "key": "width", "query": "HDT at 1.8 MPa ≥150°C, test condition: thickness 4 mm", "expected": "potential", "expectedChecks": ["heat deflection temperature ≥ 150 °C · @ 1.8 MPa · thickness 4 mm:unverifiable"]},
     {"id": "F07-11", "key": "base", "query": "优先 PC 并禁止使用 PA66，拉伸强度≥50 MPa", "expected": "rejected", "expectedChecks": ["tensile strength ≥ 50 MPa:satisfied", "Exclude PA66:not_satisfied"]},
@@ -18,11 +18,11 @@
     {"id": "F07-16", "key": "base", "query": "PC tensile strength ≥ 50 MPa", "expected": "rejected", "expectedChecks": ["tensile strength ≥ 50 MPa:satisfied", "Require PC:not_satisfied"]},
     {"id": "F19-17", "key": "longitudinal", "query": "拉伸强度≥50MPa，试样必须沿横向取样", "expected": "potential", "expectedChecks": ["tensile strength ≥ 50 MPa · transverse:unverifiable"]},
     {"id": "F19-18", "key": "longitudinal", "query": "tensile strength ≥50 MPa, specimen must be transverse", "expected": "potential", "expectedChecks": ["tensile strength ≥ 50 MPa · transverse:unverifiable"]},
-    {"id": "F20-19", "key": "conductive", "query": "不可以导电", "expected": "rejected"},
-    {"id": "F20-20", "key": "rohs", "query": "必须符合RoHS和reach", "expected": "potential"},
-    {"id": "F20-21", "key": "rohs", "query": "RoHS and reach", "expected": "potential"},
+    {"id": "F20-19", "key": "conductive", "query": "不可以导电", "expected": "rejected", "expectedChecks": ["electrical insulation:not_satisfied"]},
+    {"id": "F20-20", "key": "rohs", "query": "必须符合RoHS和reach", "expected": "potential", "expectedChecks": ["RoHS certification:satisfied", "REACH certification:unknown"]},
+    {"id": "F20-21", "key": "rohs", "query": "RoHS and reach", "expected": "potential", "expectedChecks": ["RoHS certification:satisfied", "REACH certification:unknown"]},
     {"id": "F20-22", "key": "rohs", "query": "RoHS and REACH", "expected": "potential", "expectedChecks": ["RoHS certification:satisfied", "REACH certification:unknown"]},
-    {"id": "F02-23", "key": "rohs", "query": "RoHS 2011/65/EU", "expected": "potential", "expectedChecks": ["RoHS 2011/65/eu certification:unverifiable"]},
+    {"id": "F02-23", "key": "rohs", "query": "RoHS 2011/65/EU", "expected": "potential", "expectedChecks": ["RoHS 2011/65/EU certification:unverifiable"]},
     {"id": "F03-24", "key": "clear", "query": "透明", "expected": "verified", "expectedChecks": ["transparent:satisfied"]},
     {"id": "F04-25", "key": "base", "query": "密度不超过1.05 g/cm³", "expected": "rejected", "expectedChecks": ["density ≤ 1.05 g/cm3:not_satisfied"]},
     {"id": "F05-26", "key": "base", "query": "保证拉伸强度 ≥ 50 MPa", "expected": "potential", "expectedChecks": ["tensile strength ≥ 50 MPa · guaranteed:unverifiable"]},
@@ -32,18 +32,5 @@
     {"id": "F07-30", "key": "base", "query": "avoid PC, PA66 and ABS, tensile strength ≥50 MPa", "expected": "rejected", "expectedChecks": ["tensile strength ≥ 50 MPa:satisfied", "Exclude PC:satisfied", "Exclude PA66:not_satisfied", "Exclude ABS:satisfied"]},
     {"id": "F19-31", "key": "longitudinal", "query": "拉伸强度≥50MPa，必须沿横向取样", "expected": "potential", "expectedChecks": ["tensile strength ≥ 50 MPa · transverse:unverifiable"]},
     {"id": "F20-32", "key": "conductive", "query": "不能导电", "expected": "rejected", "expectedChecks": ["electrical insulation:not_satisfied"]}
-  ],
-  "knownFalsePositives": {
-    "F02-01": ["RoHS certification:satisfied"],
-    "F02-02": ["RoHS certification:satisfied"],
-    "F03-03": ["transparent:satisfied"],
-    "F03-04": ["transparent:satisfied"],
-    "F04-05": ["density ≥ 1.05 g/cm3:satisfied"],
-    "F04-06": ["tensile strength ≥ 50 MPa:satisfied"],
-    "F05-07": ["tensile strength ≥ 50 MPa:satisfied"],
-    "F05-08": ["tensile strength ≥ 50 MPa:satisfied"],
-    "F20-19": ["electrical conductivity:satisfied"],
-    "F20-20": ["RoHS certification:satisfied"],
-    "F20-21": ["RoHS certification:satisfied"]
-  }
+  ]
 }

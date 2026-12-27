@@ -255,12 +255,11 @@ for the source guard and browser safety checks.
 The 23 original audit cases and the 32 additional cases in
 `scripts/engineering-audit-round3.json` run in both `test:engineering`
 and `test:workspace-recovery` (Chrome cards, export controls and reports).
-Run `npm run test:engineering:strict` to require all 55 engine and service
-cases to meet their targets. The normal suite prints each known false
-positive as `XFAIL` and reports it separately from passes. Only a listed
-case with the same failed checks can be classified this way. A new failure,
-changed signature or unexpected pass fails the run. When fixing a case,
-remove its entry from `knownFalsePositives` and keep the case and target.
+All 55 cases are mandatory in both suites. Each of the 32 additional cases
+must match its expected group and the exact list of constraints and statuses.
+The browser also checks mixed candidates, alternatives and print previews in
+both languages. `npm run test:engineering:strict` runs the same mandatory
+engine and service audit in isolation.
 
 For strict browser and explorer checks, run these individually. The workspace
 test also covers conflicting 55/45 MPa evidence in both input orders.

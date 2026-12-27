@@ -216,6 +216,9 @@ async function run() {
     return item;
   }
   for (const q of ["不能导电", "不应具有导电性", "没有导电性", "非导电材料",
+    "不可以导电", "不 可以 导电", "不允许导电", "不应该导电", "不可以是导电材料", "不许导电",
+    "不能够导电", "不可以具有导电性", "不得产生导电性", "严禁导电", "不能传导电流",
+    "not allowed to be conductive", "must not conduct current", "non‑conductive", "non-conducting",
     "must not be electrically conductive", "non-electrically conductive", "does not conduct electricity",
     "don't conduct electricity", "mustn't be electrically conductive", "doesn’t conduct electricity"]) {
     const query = q + ", " + strength;
@@ -231,7 +234,7 @@ async function run() {
     assert.ok(!has(q, "electrical") && !has(q, "conductive"), q);
   }
   for (const q of ["thermally conductive", "conductive heat transfer", "thermal conductivity",
-    "thermally non-conductive", "non-electrical component", "thermal insulator", "热绝缘"]) {
+    "thermally non-conductive", "thermally non-conducting", "non-electrical component", "thermal insulator", "热绝缘"]) {
     assert.ok(!has(q, "conductive") && !has(q, "electrical"), q);
   }
   assert.equal(engine.scoreMaterial("electrically conductive", electricalItem({ [conductor]: "conductive" })).bucket, "verified");
@@ -245,6 +248,48 @@ async function run() {
   assert.equal(conflict.evidenceSources.length, 2);
   assert.ok(has("thermally conductive, electrically insulating", "electrical"));
   assert.ok(!has("thermally conductive, electrically insulating", "conductive"));
+
+  // F03: a negative optical requirement must retain its own polarity, even
+  // with a second filter. Missing, mixed and translucent evidence is not proof.
+  const optical = (...values) => {
+    const item = grade([claim(65)]);
+    item.evidence.properties.transparency = values.map(value =>
+      claim(value, { propertyKey: "transparency", unit: "1", testStandard: "Fixture" }));
+    return item;
+  };
+  const clarity = (q, ...values) => engine.scoreMaterial(q, optical(...values)).bucket;
+  for (const term of ["必须不透光", "必须不透明", "不能够透光", "不允许透明", "不应该透光", "不可以是透明的",
+    "非透明材料", "遮光", "opaque", "lightproof", "not transparent", "non-transparent", "non‑transparent",
+    "nontransparent", "non transparent", "cannot be transparent", "must not be transparent", "must not transmit light"]) {
+    const q = term + ", " + strength;
+    assert.ok(has(q, "opaque") && !has(q, "transparent"), term);
+    assert.equal(clarity(q, "transparent"), "rejected", term);
+    assert.equal(clarity(q, "透明"), "rejected", term);
+    assert.equal(clarity(q, "opaque"), "verified", term);
+    assert.equal(clarity(q, "不透光"), "verified", term);
+    for (const v of [[], ["translucent"], ["black"], ["opaque", "transparent"], ["transparent", "opaque"]]) {
+      assert.equal(clarity(q, ...v), "potential", term + " / " + v);
+    }
+  }
+  for (const q of ["透明", "transparent", "optically clear"]) {
+    assert.equal(clarity(q, "opaque"), "rejected", q);
+    assert.equal(clarity(q, "transparent"), "verified", q);
+  }
+  for (const q of ["半透明", "translucent", "not opaque", "透明且不透明", "opaque and transparent"]) {
+    for (const value of ["opaque", "transparent"]) assert.equal(clarity(q, value), "potential", q);
+  }
+  for (const q of ["不要求不透明", "不要求透明", "优先不透明", "non-transparent is optional", "prefer opaque"]) {
+    assert.equal(clarity(q + ", " + strength, "transparent"), "verified", q);
+  }
+  const mixedItem = electricalItem({ transparency: "opaque", [insulator]: "insulating" });
+  const dual = "必须不透光且不可以导电";
+  assert.equal(engine.scoreMaterial(dual, mixedItem).bucket, "verified");
+  mixedItem.evidence.properties.transparency[0].value = "transparent";
+  assert.equal(engine.scoreMaterial(dual, mixedItem).bucket, "rejected");
+  const unknownOptics = optical("opaque");
+  unknownOptics.evidence.properties.transparency[0].verificationStatus = "unverified";
+  assert.equal(engine.scoreMaterial("不透光", unknownOptics).bucket, "potential");
+  console.log("F03/F20 optical and electrical polarity, soft clauses and mixed evidence PASS");
   assert.equal(evaluate("不使用含氟材料，" + strength, [claim(70)]).bucket, "potential");
   assert.equal(evaluate("必须满足特殊未知规范，" + strength, [claim(70)]).bucket, "potential");
   assert.equal(evaluate("优先透明，" + strength, [claim(70)]).bucket, "verified");

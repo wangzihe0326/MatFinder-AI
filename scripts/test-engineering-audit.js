@@ -115,36 +115,26 @@ const round3Cases = round3.cases.map(test => ({ ...test, item: round3Material(te
 const groups = { verified: "verifiedMatches", potential: "potentialMatches", rejected: "rejectedMaterials" };
 const checksOf = entry => Array.from(entry.requirementResults, row => row.detectedConstraint + ":" + row.status);
 
-// Only the exact, individually recorded false positives are known failures.
-// Neither exceptions nor a change of evidence, bucket or control are waived.
+// Both the offline engine and the browser must prove every individual check.
 function checkOutcome(test, bucket, checks) {
   const { id, expected, query } = test;
   const label = id + " " + query;
-  const known = round3.knownFalsePositives[id];
   assert.ok(checks.length, label + " missing evidence checks");
-  if (known && bucket === "verified") {
-    assert.deepEqual(checks, known, label + " changed failure signature");
-    return false;
-  }
   assert.equal(bucket, expected, label);
-  assert.ok(!known, "XPASS " + label + " — retire its known failure to guard against recurrence");
   // A correct overall bucket alone can hide a missing certification or ban.
-  if (test.expectedChecks) assert.deepEqual(checks, test.expectedChecks, label + " constraints");
+  assert.deepEqual(checks, test.expectedChecks, label + " constraints");
   if (expected === "verified") assert.ok(checks.every(s => s.endsWith(":satisfied")), label);
   if (expected === "rejected") assert.ok(checks.some(s => s.endsWith(":not_satisfied")), label);
   if (expected === "potential") assert.ok(checks.some(s => /:(unknown|unverifiable)$/.test(s)), label);
   return true;
 }
 
-async function runRound3(engine, strict) {
+async function runRound3(engine) {
   assert.equal(round3Cases.length, 32);
   assert.equal(new Set(round3Cases.map(t => t.id)).size, 32);
   assert.equal(new Set(round3Cases.map(t => t.key + "|" + t.query)).size, 32);
   assert.equal(new Set(round3Cases.map(t => t.key)).size, 8);
-  for (const id of Object.keys(round3.knownFalsePositives)) {
-    assert.ok(round3Cases.some(t => t.id === id && t.expected !== "verified"), "Invalid known failure " + id);
-  }
-  const outstanding = [];
+  assert.deepEqual(Object.keys(round3), ["cases"], "The audit fixture must contain only mandatory cases");
   for (const test of round3Cases) {
     const { id, item, query, expected } = test;
     assert.equal(item.data_quality.level, "high", id);
@@ -163,14 +153,9 @@ async function runRound3(engine, strict) {
     const served = result.groups[groups[bucket]][0];
     assert.equal(served.bucket, bucket, id);
     assert.deepEqual(checksOf(served), checksOf(entry), id);
-    if (!checkOutcome(test, bucket, checksOf(entry))) {
-      outstanding.push(id);
-      console.log((strict ? "FAIL " : "XFAIL ") + id + " expected " + expected + ", got " + bucket + " — " + query);
-    }
+    checkOutcome(test, bucket, checksOf(entry));
   }
-  console.log("Round 3 engine + service: 32 executed, " + (32 - outstanding.length) + " passed, " +
-    outstanding.length + " unresolved false positives.");
-  if (strict) assert.equal(outstanding.length, 0, "Unresolved cases: " + outstanding.join(", "));
+  console.log("Round 3 engine + service PASS: 32/32 mandatory cases and exact constraints.");
 }
 
 async function run() {
@@ -205,7 +190,7 @@ async function run() {
   }
   assert.equal(failures.length, 0, failures.length + "/23 failed\n" + failures.join("\n"));
   console.log("Engineering audit PASS: 23/23 high-quality synthetic false positives blocked in engine and service.");
-  await runRound3(engine, process.argv.includes("--strict"));
+  await runRound3(engine);
 }
 module.exports = { cases, round3Cases, checkOutcome, checksOf, conflictingSpecimen };
 if (require.main === module) run().catch(error => { console.error(error); process.exitCode = 1; });

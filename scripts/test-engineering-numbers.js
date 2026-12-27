@@ -200,6 +200,9 @@ for (const phrase of [
   "shall not exceed 50 MPa", "must not be greater than 50 MPa", "never exceed 50 MPa",
   "may not be above 50 MPa", "up to 50 MPa", "50 MPa max", "50 MPa maximum",
   "50 MPa at most", "50 MPa or lower", "limited to 50 MPa", "capped at 50 MPa",
+  "50 MPa封顶", "50 MPa，封顶", "以50 MPa为上限", "50 MPa作为上界", "50,000 kPa封顶",
+  "0.05 GPa cap", "50 MPa, at most", "cap of 50 MPa", "cap 50 MPa", "ceiling: 50 MPa",
+  "50 MPa upper limit", "50 MPa as the ceiling",
   "不得超过 50 MPa", "上限为 50 MPa", "最高 50 MPa", "最大 50MPa", "不可以超过50 MPa",
   "不应该超过50 MPa", "上界 50 MPa", "最大允许值 50 MPa"
 ]) {
@@ -212,7 +215,15 @@ for (const phrase of [
 }
 expectOne("TS cannot fall below 50 MPa", strength, ">=", 50);
 expectOne("TS 50 MPa at least", strength, ">=", 50);
-for (const q of ["TS 50 MPa max or higher", "TS ≥50 MPa max", "TS ≤50 MPa minimum", "拉伸强度限值：50 MPa"]) {
+for (const q of ["密度1.05 g/cm³封顶", "密度 1050 kg/m³ 为上限", "density 1.05 g/cm3 upper bound"]) {
+  expectOne(q, "density", "<=", 1.05);
+  for (const value of [1049, 1050, 1051]) {
+    assert.equal(evaluate(q, "density", value, "kg/m3").bucket, value <= 1050 ? "verified" : "rejected", q);
+    checks++;
+  }
+}
+for (const q of ["TS 50 MPa max or higher", "TS ≥50 MPa max", "TS ≤50 MPa minimum", "拉伸强度限值：50 MPa",
+  "拉伸强度≥50 MPa封顶", "TS 50 MPa以上封顶", "TS at least 50 MPa, capped", "拉伸强度50封顶"]) {
   assert.notEqual(evaluate(q, strength, 50, "MPa").bucket, "verified", q);
 }
 
@@ -231,6 +242,61 @@ for (const [query, kind, value] of [
   assert.equal(evaluate(query, strength, value, "MPa", { valueType: kind }).bucket, "verified");
   assert.match(engine.describeNumeric(numbers(query)[0], "zh"), /保证值/);
 }
+
+// A value-kind clause binds to its own property. Do not substitute a typical
+// reading (even a very favorable one) or the opposite end of an interval.
+for (const [kind, phrases] of [
+  ["minimum", ["拉伸强度≥50 MPa，只接受最小值", "tensile strength ≥50 MPa, minimum values only",
+    "拉伸强度至少50 MPa；仅取最小值", "最小保证值，拉伸强度≥50 MPa", "TS ≥50 MPa, min. values only",
+    "TS ≥ 0.05 GPa; only accept the minimum", "minimum readings only, TS ≥ 50 MPa",
+    "TS ≥50 MPa, minimum data only", "TS ≥50 MPa, minimum acceptable values only"]],
+  ["maximum", ["拉伸强度50 MPa封顶，只接受最大值", "TS ≤ 50 MPa, maximum values only",
+    "TS 50 MPa, max only", "maximum guaranteed value, TS ≤50000 kPa"]]
+]) {
+  const minimum = kind === "minimum";
+  for (const q of phrases) {
+    const bound = expectOne(q, strength, minimum ? ">=" : "<=", 50);
+    assert.equal(bound.valueType, kind, q);
+    assert.ok(bound.guaranteed, q);
+    assert.ok(engine.describeNumeric(bound, "en").includes("guaranteed " + kind), q);
+    assert.ok(engine.describeNumeric(bound, "zh").includes(minimum ? "最小保证值" : "最大保证值"), q);
+    for (const value of [49, 50, 51]) {
+      const pass = minimum ? value >= 50 : value <= 50;
+      assert.equal(evaluate(q, strength, value * 1000, "kPa", { valueType: kind }).bucket, pass ? "verified" : "rejected", q);
+      checks++;
+    }
+    for (const valueType of [undefined, "unknown", "typical", minimum ? "maximum" : "minimum"]) {
+      assert.equal(evaluate(q, strength, minimum ? 75 : 25, "MPa", { valueType }).bucket, "potential", q);
+      checks++;
+    }
+  }
+}
+for (const q of ["TS ≥ 50 MPa, minimum values only, maximum values only", "TS 50 MPa，最小值和最大值",
+  "TS 50 MPa, guaranteed typical value", "TS ≤ 50 MPa, minimum values only", "TS ≥ 50 MPa, maximum values only"]) {
+  for (const valueType of ["minimum", "maximum", "typical"]) {
+    assert.equal(evaluate(q, strength, 50, "MPa", { valueType }).bucket, "potential", q);
+    checks++;
+  }
+}
+const typedQuery = "TS ≥50 MPa, minimum values only, density 1050 kg/m³ cap";
+assert.deepEqual(Array.from(numbers(typedQuery), b => [b.propertyKey, b.valueType, b.op]),
+  [[strength, "minimum", ">="], ["density", undefined, "<="]]);
+for (const [min, typ, max, density, expected] of [
+  [50, 70, 90, 1.05, "verified"], [49, 70, 90, 1.05, "rejected"], [50, 70, 90, 1.06, "rejected"],
+  [55, 45, 90, 1.05, "potential"], [55, 70, 45, 1.05, "potential"]
+]) {
+  const claims = [reading(strength, min, "MPa", { valueType: "minimum" }), reading(strength, typ, "MPa"),
+    reading(strength, max, "MPa", { valueType: "maximum" })];
+  for (const readings of [claims, [...claims].reverse()]) {
+    const result = evaluateProperties(typedQuery, { [strength]: readings, density: [reading("density", density, "g/cm3")] });
+    assert.equal(result.bucket, expected, typedQuery);
+    assert.equal(result.requirementResults[0].evidenceDetails.length, 3);
+    checks++;
+  }
+}
+assert.equal(evaluate("TS ≥50 MPa, typical values only", strength, 55, "MPa").bucket, "verified");
+assert.equal(evaluate("TS ≥50 MPa, typical values only", strength, 55, "MPa", { valueType: "minimum" }).bucket, "potential");
+console.log("F04/F05 postfix caps, converted boundaries, typed claims and interval consistency PASS");
 
 // F06/F19. Select the load, state, temperature and specimen from one reading.
 const hdt = "HDT at 1800 kPa ≥150°C, test condition: 4 mm";

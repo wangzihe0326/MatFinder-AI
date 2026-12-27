@@ -222,7 +222,6 @@ async function main() {
     // independently of the engine's classification. No UI drift is waived.
     const { round3Cases, checkOutcome, checksOf, conflictingSpecimen } = require("./test-engineering-audit");
     assert.equal(round3Cases.length, 32);
-    const outstanding = [];
     async function inspectPreview(prompt, verify) {
       const expected = await page.evaluate(() => buildMaterialSelectionReportHtml());
       await page.evaluate(() => { window.originalOpen = window.open; window.open = () => null; });
@@ -279,10 +278,10 @@ async function main() {
           assert.deepEqual(await gradeIds(frame.locator("article.material")), [item.id], id);
         });
       }
-      if (!checkOutcome(test, bucket, checksOf(entry))) outstanding.push(id);
+      assert.equal(bucket, test.expected, id + " " + query);
+      assert.equal(checkOutcome(test, bucket, checksOf(entry)), true, id);
     }
-    console.log("Round 3 browser + report: 32 executed, " + (32 - outstanding.length) + " passed, " +
-      outstanding.length + " unresolved false positives. XFAIL: " + outstanding.join(", "));
+    console.log("Round 3 browser + report: 32/32 passed, no waived outcomes.");
     async function checkConflict(container) {
       const refs = container.locator("[data-evidence-id]");
       assert.deepEqual(await refs.evaluateAll(nodes => nodes.map(n => n.dataset.evidenceId).filter(Boolean).sort()),
@@ -316,26 +315,34 @@ async function main() {
     // A verified pair enables a real export. A review-only grade must travel
     // with its evidence but must never become an alternative for either match.
     const auditCase = id => round3Cases.find(test => test.id === id);
-    for (const [id, lang] of [["F07-11", "zh"], ["F07-12", "en"], ["F06-09", "zh"], ["F06-10", "en"]]) {
-      const { query, item } = auditCase(id);
-      const hdt = id.startsWith("F06");
-      const data = envelope([70, 65, null, null]);
-      const [first, second, pending, blocked] = data.items;
-      if (hdt) {
-        for (const grade of [first, second, blocked]) Object.assign(grade, structuredClone(auditCase("F06-27").item));
-        blocked.evidence.properties.hdt[0].value = 125;
-        Object.assign(pending, item); // width alone cannot prove the required thickness
-      } else {
-        first.family = "PC";
-        Object.assign(second, { abbr: "PP", family: "PP" }); // preference is not a hard filter
-        Object.assign(pending, conflictingSpecimen(lang === "en"));
-        Object.assign(blocked, item);
-      }
+    async function checkMixed(id, lang, query, data, constraints = []) {
       const verified = ["PASS-A", "PASS-B"];
       const ids = [...verified, "REVIEW", "BLOCKED"];
       data.items.forEach((grade, i) => { grade.id = ids[i]; });
       await language(lang);
       await runFixture(data, query);
+      // Inspect the actual evidence heading, independently of the echoed query,
+      // property value, source text and explanations shown elsewhere.
+      const rendered = (container, grade) => container.locator('[data-grade-id="' + grade + '"] .requirement-evidence-row')
+        .evaluateAll(rows => rows.map(row => ({
+          title: row.children[0].textContent.replace(/\s+/g, " ").trim(),
+          status: row.children[2].querySelector("strong").textContent,
+          state: Array.from(row.classList).find(c => c.startsWith("is-"))
+        })));
+      const cards = {};
+      for (const grade of ids) {
+        const rows = cards[grade] = await rendered(result, grade);
+        assert.ok(rows.length, id + " " + grade);
+        if (!constraints.length) continue;
+        assert.equal(rows.length, constraints.length, id + " " + grade);
+        for (const [index, pattern] of constraints.entries()) {
+          assert.match(rows[index].title, pattern, id + " " + grade);
+          const last = index === constraints.length - 1;
+          const expected = last && grade === "BLOCKED" ? /^is-not_satisfied$/ :
+            last && grade === "REVIEW" ? /^is-(unknown|unverifiable)$/ : /^is-satisfied$/;
+          assert.match(rows[index].state, expected, id + " " + grade);
+        }
+      }
       assert.deepEqual(await gradeIds(result.locator(".recommendation-card.is-verified")), verified, id);
       assert.deepEqual(await gradeIds(result.locator(".recommendation-card.is-potential")), ["REVIEW"], id);
       assert.deepEqual(await gradeIds(result.locator(".recommendation-card.is-rejected")), ["BLOCKED"], id);
@@ -352,6 +359,7 @@ async function main() {
       assert.deepEqual(selection.rejectedMaterialIds, ["BLOCKED"], id);
       assert.deepEqual(selection.alternatives, { "PASS-A": ["PASS-B"], "PASS-B": ["PASS-A"] }, id);
       await inspectPreview(query, async frame => {
+        assert.equal(await frame.locator("html").getAttribute("lang"), lang === "zh" ? "zh-CN" : "en", id);
         assert.deepEqual(await gradeIds(frame.locator("section:not(.pending) article.material")), verified, id);
         assert.deepEqual(await gradeIds(frame.locator(".pending article.material")), ["REVIEW"], id);
         assert.equal(await frame.locator(".pending .alternatives").count(), 0, id);
@@ -362,12 +370,82 @@ async function main() {
           assert.equal(await list.count(), 1, id);
           assert.ok((await list.innerText()).includes(other), id);
         }
-        if (!hdt) await checkConflict(frame.locator(".pending article.material"));
+        for (const grade of [...verified, "REVIEW"]) {
+          assert.deepEqual(await rendered(frame, grade), cards[grade], id + " preview " + grade);
+        }
+        if (id.startsWith("F07")) await checkConflict(frame.locator(".pending article.material"));
       });
+    }
+    for (const [id, lang] of [["F07-11", "zh"], ["F07-12", "en"], ["F06-09", "zh"], ["F06-10", "en"]]) {
+      const { query, item } = auditCase(id);
+      const data = envelope([70, 65, null, null]);
+      const [first, second, pending, blocked] = data.items;
+      if (id.startsWith("F06")) {
+        for (const grade of [first, second, blocked]) Object.assign(grade, structuredClone(auditCase("F06-27").item));
+        blocked.evidence.properties.hdt[0].value = 125;
+        Object.assign(pending, item); // width alone cannot prove the required thickness
+      } else {
+        first.family = "PC";
+        Object.assign(second, { abbr: "PP", family: "PP" }); // preference is not a hard filter
+        Object.assign(pending, conflictingSpecimen(lang === "en"));
+        Object.assign(blocked, item);
+      }
+      await checkMixed(id, lang, query, data);
     }
     await language("zh");
     console.log("F06/F07/F19 bilingual mixed candidates, alternatives and print preview evidence PASS");
-    if (process.argv.includes("--strict")) assert.deepEqual(outstanding, [], "Unexpected verified exports");
+
+    // The original failing specimen stays in the batch as either REVIEW or
+    // BLOCKED. Change only the relevant evidence to construct the controls.
+    for (const [id, lang, prompt] of [
+      ["F02-01", "zh"], ["F02-02", "en"], ["F03-03", "zh"], ["F03-04", "en"],
+      ["F04-05", "zh"], ["F04-06", "en"], ["F05-07", "zh"], ["F05-08", "en"],
+      ["F20-19", "zh"], ["F20-19", "en", "must not be electrically conductive"],
+      ["F20-20", "zh"], ["F20-21", "en"]
+    ]) {
+      const { query, item } = auditCase(id);
+      const data = envelope([null, null, null, null]);
+      const [first, second, pending, blocked] = data.items.map(grade =>
+        Object.assign(grade, structuredClone(item)).evidence);
+      let constraints;
+      if (id.startsWith("F02")) {
+        const earlier = id === "F02-01";
+        constraints = [earlier ? /RoHS.*2011\/65\/EU/i : /RoHS.*2015\/863/i];
+        for (const e of [first, second, blocked]) {
+          e.certifications[0].certificationName = earlier ? "RoHS 2011/65/EU" : "RoHS (EU) 2015/863";
+        }
+        blocked.certifications[0].certificationStatus = "noncompliant";
+      } else if (id.startsWith("F03")) {
+        constraints = [lang === "zh" ? /不透明|不透光/ : /opaque/i];
+        for (const e of [first, second]) e.properties.transparency[0].value = "opaque";
+        delete pending.properties.transparency;
+      } else if (id.startsWith("F04")) {
+        const density = id === "F04-05";
+        const key = density ? "density" : "tensile_strength";
+        constraints = [density ? /≤\s*1\.05\s*g\/cm[³3]/ : /≤\s*50\s*MPa/];
+        first.properties[key][0].value = density ? 1.05 : 50;
+        second.properties[key][0].value = density ? 1 : 49;
+        delete pending.properties[key];
+      } else if (id.startsWith("F05")) {
+        constraints = [lang === "zh" ? /≥\s*50\s*MPa.*最小保证值/ : /≥\s*50\s*MPa.*guaranteed minimum/i];
+        for (const [e, value] of [[first, 50], [second, 51], [blocked, 49]]) {
+          Object.assign(e.properties.tensile_strength[0], { valueType: "minimum", value });
+        }
+      } else if (id === "F20-19") {
+        constraints = [lang === "zh" ? /电绝缘|不导电/ : /electrical insulation/i];
+        for (const e of [first, second, pending]) delete e.properties.electrical_conductivity;
+        for (const e of [first, second]) e.properties.electrical_insulation = [proof("electrical_insulation", "insulating")];
+      } else {
+        constraints = [/RoHS/i, /REACH/i];
+        for (const e of [first, second, blocked]) {
+          e.certifications.push({ ...e.certifications[0], certificationName: "REACH",
+            certificationStatus: e === blocked ? "noncompliant" : "compliant" });
+        }
+      }
+      await checkMixed(id, lang, prompt || query, data, constraints);
+    }
+    await language("zh");
+    console.log("F02/F03/F04/F05/F20 bilingual mixed candidates, alternative exclusions and print constraints 12/12 PASS");
     const oil = "mineral oil; 23°C; 24 h";
     const examples = [
       [proof("flexibility", "flexible"), proof("continuous_use_temperature", 110, "degC")],

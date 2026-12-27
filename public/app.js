@@ -856,6 +856,7 @@ const zhTerms = {
   "easy processing": "易加工",
   flexible: "柔韧",
   transparent: "透明",
+  opaque: "不透明",
   "low temperature": "耐低温",
   "fatigue resistant": "耐疲劳",
   "food contact": "食品接触",
@@ -4768,6 +4769,9 @@ function requirementExplanation(row, language = state.language) {
   if (/^The verified certification/.test(text)) return "认证记录显示未通过或已过期。";
   if (/^The certificate explicitly excludes/.test(text)) return "该证书明确排除此牌号。";
   if (/^The verified property contradicts/.test(text)) return "已验证的物性与这一要求相反。";
+  if (/^The verified property explicitly supports/.test(text)) return "已核实的物性证据支持这一要求。";
+  if (/^Clarify the optical requirement/.test(text)) return "请明确所需的透明程度和透光率限值。";
+  if (/^Confirm the electrical test/.test(text)) return "请核对电性能试验条件和所需的性能指标。";
   if (/^The reported flame class differs/.test(text)) return "报告的阻燃等级与要求不符。";
   if (/^The reported flame class matches/.test(text)) return "报告的阻燃等级符合要求。";
   if (/^HB alone/.test(text)) return "仅有 HB 等级不足以证明所需的阻燃性能。";
@@ -4832,12 +4836,13 @@ function renderRequirementEvidenceTable(requirementResults) {
           </div>`;
         }).join("");
         const requirement = requirementLabel(result);
-        const detected = result.bound ? window.MatFinderAI.describeNumeric(result.bound, state.language) : result.detectedConstraint;
+        const detected = result.bound ? window.MatFinderAI.describeNumeric(result.bound, state.language)
+          : languageIsZh ? localizeTerm(result.detectedConstraint)?.replace(/ certification$/, " 认证") : result.detectedConstraint;
         return `
           <article class="requirement-evidence-row is-${escapeAttribute(result.status)}">
             <div>
               <strong>${escapeHtml(requirement || statusLabels.unknown)}</strong>
-              ${result.propertyKey === "material_family" ? "" : `<small>${escapeHtml(detected || statusLabels.unknown)}</small>`}
+              ${result.propertyKey === "material_family" || detected === requirement ? "" : `<small>${escapeHtml(detected || statusLabels.unknown)}</small>`}
             </div>
             <div><span>${languageIsZh ? "材料值" : "Material value"}</span><strong>${escapeHtml(result.materialValue || (languageIsZh ? "缺少物性证据" : "Property data unavailable"))}</strong></div>
             <div><span>${languageIsZh ? "状态" : "Status"}</span><strong>${escapeHtml(statusLabels[result.status] || displayStatus(result.status))}</strong></div>

@@ -135,14 +135,25 @@
   }
   const numberToken = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
   const unitToken = "(?:" + engineeringUnits.map(entry => entry[1].source).join("|") + ")(?![a-z0-9/^])";
+  const limitSuffix = /以上|以下|以内|(?:设为|作为|为|是)?(?:封顶|上限值?|上界)|(?:as (?:the |an? )?)?(?:cap(?:ped)?|ceiling|upper (?:limit|bound))\b|(?:or (?:more|less|lower|higher)|max(?:imum)?|min(?:imum)?|at (?:most|least))\b/i;
+  const separateLimit = new RegExp("^(?:" + limitSuffix.source + ")[.]?$", "i");
+  // "50 MPa minimum" is a lower bound. "Minimum values only" additionally
+  // restricts which evidence may prove that bound, even in a separate clause.
+  const kindName = /\b(?:min(?:imum)?|max(?:imum)?|typical)\b\.?/;
+  const kindSuffix = /(?:[-\s]+(?:(?:guaranteed|acceptable|reported|test)[-\s]+)?(?:values?|readings?|measurements?|data)|\s+(?:only|accepted))\b/;
+  const valueKindPattern = new RegExp([
+    /最[小低大高](?:保证|实测|测试)?值|典型值|(?:只|仅)(?:接受|采用|使用|取|用)?最[小大](?![\d.值])/.source,
+    kindName.source + kindSuffix.source,
+    /\bonly\s+(?:(?:accepts?|use)\s+)?(?:the\s+)?/.source + kindName.source
+  ].join("|"), "gi");
   const measurementPattern = new RegExp(
     "(?<![a-z0-9.])(" + numberToken + ")\\s*(" + unitToken + ")?" +
     "(?:\\s*(?:至|到|[~∼–—-]|\\bto\\b)\\s*(" + numberToken + ")\\s*(" + unitToken + ")?)?" +
-    "\\s*(以上|以下|以内|(?:or (?:more|less|lower|higher)|max(?:imum)?|min(?:imum)?|at (?:most|least))\\b)?", "gi"
+    "\\s*(" + limitSuffix.source + ")?", "gi"
   );
   const numericOperators = [
     [">=", /大于(?:或)?等于|不(?:得|能|可以?|应该?|要)?(?:低于|少于|小于)|至少|最低|最小|下[限界]|(?:greater|more) than or equal(?: to)?|\b(?:no|not) (?:less than|lower than|below|under)\b|\bat least\b|\bmin(?:imum)?(?: of)?\b|≥|>=/i],
-    ["<=", /小于(?:或)?等于|不(?:得|能|可以?|应该?|要)?(?:超过?|高于|大于)|至多|最多|最高|最大|上[限界]|封顶|less than or equal(?: to)?|\b(?:no|not) (?:more than|greater than|higher than|above|over|exceed(?:ing)?)\b|\b(?:at most|up to|limited to|capped at|upper limit(?: of)?)\b|\bmax(?:imum)?(?: of)?\b|≤|<=/i],
+    ["<=", /小于(?:或)?等于|不(?:得|能|可以?|应该?|要)?(?:超过?|高于|大于)|至多|最多|最高|最大|上[限界]|封顶|less than or equal(?: to)?|\b(?:no|not) (?:more than|greater than|higher than|above|over|exceed(?:ing)?)\b|\b(?:at most|up to|limited to|capped at|(?:cap|ceiling)(?: of|(?=\s*:?\s*$))|upper (?:limit|bound)(?: of)?)\b|\bmax(?:imum)?(?: of)?\b|≤|<=/i],
     [">", /超过|高于|大于|\b(?:above|over|greater than|higher than|more than|exceeds?)\b|>/i],
     ["<", /不到|低于|小于|少于|\b(?:below|under|less than|lower than)\b|</i],
     ["=", /等于|恰为|\b(?:equals?|equal to|exactly)\b|=/i]
@@ -261,7 +272,8 @@
     const groups = [];
     let pending = "";
     let current;
-    const input = String(query ?? "").trim();
+    // Directive numbers in a mixed request are not property measurements.
+    const input = normalizeRohsReferences(String(query ?? "").trim(), true);
     // Comma-separated groups may continue a prior test with an explicit condition
     // or a second bound. Keep numbers, grade labels and method IDs distinct.
     const conditionPrefix = /(?:test (?:conditions?|temperature)|测试条件|试验条件|试验温度|测试温度)\s*[:：]?/i;
@@ -283,7 +295,11 @@
       const specimenClause = !/阻燃|耐燃|\b(?:flame|ul[- ]?94|v[- ]?[012])\b/i.test(fragment) &&
         (fragment.match(sampleState) || fragment.match(specimenDirection) || directionCue.test(fragment) || fragment.normalize("NFKC").match(specimenMeasurement) ||
           /保证|保底|担保|\bguarantee(?:d|s)?\b/i.test(fragment));
-      if (contextOnly.test(fragment) || specimenClause || fragment.match(standardPattern) ||
+      if (current && separateLimit.test(fragment)) {
+        current.raw += " " + fragment;
+        continue;
+      }
+      if (contextOnly.test(fragment) || specimenClause || fragment.match(standardPattern) || fragment.match(valueKindPattern) ||
           (current?.property[0] === "yieldStrength" && /^(?:[+-]?[\d.]+\s*(?:°\s*C|degC|℃|%\s*RH\b))/i.test(fragment)) ||
           (/^(?:(?:test\s+)?method\b|方法|[a-z]\s*法)/i.test(fragment) && hdtMethod(fragment)) ||
           (current?.property[0] === "hdt" && /^[-+.\d]+\s*(?:°|deg|℃|℉|K|C|MPa)/i.test(fragment)) ||
@@ -333,12 +349,14 @@
         text = left + " " + text.slice(name.index + name[0].length);
       }
       if (/\bguarantee(?:d|s)?\b|保证|保底|担保/i.test(text)) context.guaranteed = true;
-      const valueKind = text.match(/最([小大])值|\b(minimum|maximum) value\b/i);
-      if (valueKind) {
-        context.guaranteed = true;
-        context.valueType = /最小|minimum/i.test(valueKind[0]) ? "minimum" : "maximum";
-        text = text.replace(/(?:最[小大]值|\b(?:minimum|maximum) value\b)\s*(?=[<>≤≥=]|不低于|不超过|至少|至多)/gi, " ");
-      }
+      text = text.replace(valueKindPattern, (label, offset, source) => {
+        const kind = /典型|typical/i.test(label) ? "typical" : /最[小低]|\bmin/i.test(label) ? "minimum" : "maximum";
+        if (/(?:非|不接受|不允许|不取|\b(?:not|no|without|reject)(?: a| the)?)\s*$/i.test(source.slice(0, offset))) context.issue = clarify;
+        assign("valueType", kind);
+        if (kind !== "typical") context.guaranteed = true;
+        return " ";
+      });
+      if (context.guaranteed && context.valueType === "typical") context.issue = clarify;
       if (/限值|\blimit\b/i.test(text) && !text.match(comparatorPattern)) context.issue = clarify;
       if (/(?:不|无法|不能|无需|无须)保证|\b(?:not|no|without)\s+(?:a\s+)?guarantee/i.test(text)) context.issue = clarify;
       if (ambiguousSpecimen(text)) context.issue = clarify;
@@ -416,13 +434,14 @@
         const operators = [...prefix.matchAll(comparatorPattern)];
         const recognized = operators.length && numericOperators[operators[0].slice(1).findIndex(Boolean)][0];
         const post = suffix && (/以上|more|higher|min|least/i.test(suffix) ? ">=" : "<=");
-        const op = end ? "range" : recognized || post || ">=";
+        const op = end ? "range" : recognized || post || (context.valueType === "maximum" ? "<=" : ">=");
         const originalUnit = firstUnit || endUnit;
         const value = convertEngineeringValue(num, originalUnit, unit);
         const bound = { ...context, op, value, originalValue: Number(num), originalUnit };
+        const tail = i === quantities.length - 1 ? text.slice(match.index + match[0].length) : "";
         if (value === null || operators.length > 1 || (recognized && post && recognized !== post) ||
-            (i && !recognized && !post) || (i === quantities.length - 1 &&
-              /[≥≤<>=]|\bor\s+(?:more|less|higher|lower)\b/i.test(text.slice(match.index + match[0].length)))) {
+            (i && !recognized && !post) || tail.match(comparatorPattern) ||
+            /\bor\s+(?:more|less|higher|lower)\b|\bnot capped\b/i.test(tail)) {
           bound.issue = clarify;
         }
         if (end) {
@@ -491,18 +510,69 @@
     };
   }
 
+  // Normalise typography on both sides of the comparison. A numbered
+  // directive and a marketing version (e.g. RoHS 2) are not interchangeable.
+  const directiveNumber = "\\d{4}\\s*/\\s*\\d+";
+  const directiveWithRegion = directiveNumber + "\\s*/\\s*eu";
+  const rohsDirective = "(?:\\(\\s*eu\\s*\\)|eu)\\s*" + directiveNumber +
+    "|\\(\\s*" + directiveWithRegion + "\\s*\\)|" + directiveWithRegion;
+  const leadingRohsDirective = new RegExp("(?<![\\w/.])(" + rohsDirective + ")\\s+rohs\\b", "gi");
+  const rohsReference = new RegExp(
+    "\\brohs\\s*(?:(?:directive|version|指令|版本|合规|认证|标准)\\s*)?(?:[-:,]\\s*)?(" + rohsDirective +
+    "|[23](?:\\.0)?)(?!\\w|\\.\\d|\\s*(?:[gmk]?pa|°c|mm|g/cm)\\b)", "gi");
+  function normalizeRohsReferences(text, omitEdition = false) {
+    const normalized = text.normalize("NFKC");
+    if (!/\brohs/i.test(normalized)) return text;
+    const citation = normalized.replace(/欧盟(?=\s*(?:\)|\d{4}\s*\/))/g, "EU");
+    return citation.replace(leadingRohsDirective, "RoHS $1").replace(rohsReference, (_, reference) => {
+      if (omitEdition) return "RoHS";
+      const edition = reference.toUpperCase().replace(/\s/g, "")
+        .replace(/^\((.+)\)$/, "$1").replace(/^EU(?=\d)/, "(EU)").replace(/^\(EU\)/, "(EU) ")
+        .replace(/^([23])\.0$/, "$1");
+      return "RoHS " + edition;
+    });
+  }
+
   function certificationDetail(code, text) {
     const pattern = {
       FDA: /\b(?:21\s*cfr\s*)?\d{3}\.\d+\b/,
-      RoHS: /\brohs\s*([23](?:\.0)?\b|\d{4}\/\d+\/eu\b)/,
+      RoHS: /^rohs\s*([23]\b(?!\.\d|\s*(?:[gmk]?pa|°c|mm|g\/cm))|\d{4}\/\d+\/eu\b|\(eu\) \d{4}\/\d+\b)/,
       "ISO 10993": /10993\s*[-:]\s*(\d+)\b/
     }[code];
+    if (code === "RoHS") {
+      const title = evidenceText(normalizeRohsReferences(text)).replace(/^(?:eu|us) /, "");
+      return title.match(pattern)?.[1].toUpperCase() || null;
+    }
     const match = pattern && evidenceText(text).match(pattern);
     return match ? (match[1] || match[0]).replace(/^21\s*cfr\s*/, "").replace(/\.0$/, "") : null;
   }
 
+  function ambiguousRohsEdition(after, detail) {
+    // Never downgrade a partial directive, unknown version or a second
+    // bare citation to a request for a generic certificate.
+    const remainder = after.trimStart().slice(detail?.length || 0).trimStart()
+      .replace(/^(?:and\b|or\b|[+&和及])\s*/i, "")
+      .replace(/^(?:directive|version|指令|版本)\s*/i, "")
+      .replace(/^[-:/]\s*/, "").replace(/^(?:\(\s*eu\s*\)|eu)\s*/i, "");
+    return /^\(?\s*v?\d+(?:\.\d+)?\b(?!\.\d|\s*(?:[gmk]?pa|°c|mm|g\/cm))/i.test(remainder);
+  }
+
+  function reachIsScheme(before, after, token) {
+    // In a list, case is not a reliable signal. A numeric target or a verb
+    // phrase such as "must REACH the target" is not a second certificate.
+    if (/^\s*(?:[<>=≥≤\d]|(?:at least|up to|over|above|below|more than|(?:a |the )?(?:target|tensile|yield|temperature|strength))\b)/i.test(after)) return false;
+    if (/^\s*[- ]?(?:complian[ct]|certif|regulation|svhc|required|standards?|合规|认证|法规|标准|双认证)/i.test(after) ||
+        /(?:comply with|conform to|meet|mandatory|符合|满足|遵守|通过)\s*$/i.test(before)) return true;
+    if (/\b(?:must|can|will|shall|should|to|may|could)\s*$/i.test(before)) return false;
+    const listStart = /(?:^|[+,;、/&和与及且]|以及|\band|\b(?:rohs|fda))\s*$/i.test(normalizeRohsReferences(before, true));
+    const listEnd = /^\s*(?:$|[+,;、/&和与及且。.!?]|以及|and\b|(?:rohs|fda)\b)/i.test(after);
+    return token === "REACH" || (listStart && (listEnd || /\b(?:rohs|fda)\b/i.test(before)));
+  }
+
   function extractCertificationRequirements(query) {
-    const text = String(query ?? "").normalize("NFKC");
+    const text = normalizeRohsReferences(String(query ?? "").normalize("NFKC"));
+    // Never infer that a generic certificate covers an unparsed directive.
+    const unboundEdition = /\brohs/i.test(text) && /\d{4}\s*\/\s*\d+/.test(normalizeRohsReferences(text, true));
     const requirements = [];
     for (const [code, pattern] of certificationSchemes) {
       for (const match of text.matchAll(pattern)) {
@@ -510,14 +580,14 @@
         const after = text.slice(match.index + match[0].length);
         if (/(?:无需|不需要|不要求|不用|免除|无须|\bno|\bwithout|\bdo not require)\s*$/i.test(before) ||
             /^\s*(?:认证|合规|certification|compliance)?\s*(?:无需|非必需|不要求|(?:is\s+)?not (?:required|needed|necessary))/i.test(after)) continue;
-        // "must reach 50 MPa" is a verb, even in an all-caps query.
-        if (code === "REACH" && (/^\s*(?:[<>=≥≤\d]|at least\b)/i.test(after) ||
-            (match[0] !== "REACH" && !/^\s*[- ]?(?:complian[ct]|certif|regulation|svhc|required|合规|认证|法规)/i.test(after) &&
-             !/(?:comply with|conform to|符合|满足|遵守)\s*$/i.test(before)))) continue;
+        if (code === "REACH" && !reachIsScheme(before, after, match[0])) continue;
         const flame = code === "UL 94" ? flameConditions(text) : null;
         const detail = certificationDetail(code, match[0] + after.split(/[,;，；]/, 1)[0]);
         const label = [code, detail, flame?.grade, flame?.thickness && flame.thickness + " mm"].filter(Boolean).join(" ");
-        if (!requirements.some((r) => r.label === label)) requirements.push({ code, label, flame, detail });
+        const prior = requirements.find((r) => r.label === label);
+        const requirement = prior || { code, label, flame, detail };
+        if (code === "RoHS" && (unboundEdition || ambiguousRohsEdition(after, detail))) requirement.ambiguousEdition = true;
+        if (!prior) requirements.push(requirement);
       }
     }
     return requirements;
@@ -582,13 +652,13 @@
 
   function recognizedCertificateName(code, name) {
     const patterns = {
-      RoHS: /^rohs(?:\s*(?:[23](?:\.0)?|\d{4}\/\d+\/eu))?$/,
+      RoHS: /^rohs(?: (?:[23]|\d{4}\/\d+\/eu|\(eu\) \d{4}\/\d+))?$/,
       REACH: /^reach(?: svhc)?$/,
       FDA: /^fda(?: (?:21\s*cfr\s*)?\d{3}\.\d+)?$/,
       "ISO 10993": /^iso\s*10993(?:\s*[-:]\s*\d+)?$/
     };
     if (code === "UL 94") return true; // Full grade and outcome checked by flameDecision.
-    const title = evidenceText(name).replace(/^(?:eu|us) /, "")
+    const title = evidenceText(code === "RoHS" ? normalizeRohsReferences(name) : name).replace(/^(?:eu|us) /, "")
       .replace(/ (?:compliant|compliance|certified|certification|approved|合规|认证)$/, "");
     return patterns[code].test(title);
   }
@@ -619,7 +689,7 @@
       }
     }
     const scope = certificateScope(item, binding);
-    if (!trusted || typeof proof.certificationName !== "string" ||
+    if (!trusted || requirement.ambiguousEdition || typeof proof.certificationName !== "string" ||
         typeof proof.certificationStatus !== "string" || !recognizedCertificateName(requirement.code, proof.certificationName) ||
         (requirement.detail && requirement.detail !== certificationDetail(requirement.code, proof.certificationName))) {
       return qualitativeDecision("unverifiable", "Confirm the certificate source, grade, scope and requested edition.");
@@ -646,7 +716,8 @@
   function evaluateCertificationEvidence(item, requirement) {
     const [, pattern] = certificationSchemes.find(([code]) => code === requirement.code);
     const proofs = (item.evidence?.certifications || []).filter((proof) => {
-      const name = evidenceText(proof.certificationName);
+      const supplied = String(proof?.certificationName ?? "");
+      const name = evidenceText(requirement.code === "RoHS" ? normalizeRohsReferences(supplied) : supplied);
       const match = name.matchAll(pattern).next().value;
       return match && /^(?:eu |us )?$/.test(name.slice(0, match.index));
     }).map((proof) => ({
@@ -722,14 +793,24 @@
     if (criterionId === "flame") {
       return flameDecision(flameConditions(query), text, [claim.testCondition, claim.specimen].filter(Boolean).join(" "));
     }
+    if (criterionId === "opaque" || criterionId === "transparent") {
+      const terms = propertyIntent(query);
+      if ((opaqueTerm.test(terms) && transparentTerm.test(terms)) ||
+          /半透明|透光率|不透明度|(?:并非|不是|不能|不得)不透|\b(?:(?:not (?:be )?|non[- ]?)opaque|translucent|light transmittance)\b/i.test(query)) {
+        return qualitativeDecision("unverifiable", "Clarify the optical requirement and light transmission threshold.");
+      }
+    }
     const rules = {
-      transparent: [/^(?:transparent|clear|optically clear|透明|全透明)$/, /^(?:opaque|not transparent|non[- ]?transparent|不透明|非透明)$/],
+      transparent: [transparentValue, opaqueValue],
+      opaque: [opaqueValue, transparentValue],
       flexible: [/^(?:flexible|柔性|柔软|可弯曲)$/, /^(?:not flexible|inflexible|rigid|brittle|不柔软|非柔性|刚性|脆性)$/],
-      electrical: [insulatingValue, /^(?:(?:electrically )?conductive|not insulating|导电|不绝缘)$/],
+      electrical: [insulatingValue, conductiveValue],
       conductive: [conductiveValue, insulatingValue]
     };
     const rule = rules[criterionId];
-    if (rule?.[1].test(text)) return qualitativeDecision("not_satisfied", "The verified property contradicts this requirement.");
+    if (rule?.[1].test(text) || (criterionId === "electrical" && /^(?:not insulating|不绝缘)$/.test(text))) {
+      return qualitativeDecision("not_satisfied", "The verified property contradicts this requirement.");
+    }
     if (rule?.[0].test(text)) {
       if (["electrical", "conductive"].includes(criterionId) &&
           (!claim.testCondition || !claim.testStandard || /\bESD\b|静电|\d\s*(?:[km]?v|Ω|ohm)/i.test(query))) {
@@ -741,8 +822,19 @@
   }
 
 
+  // Require an explicit property statement. A missing transparency record,
+  // a colour or a translucent finish cannot establish opacity.
+  const transparentValue = /^(?:transparent|clear|optically clear|透明|全透明|光学透明)$/;
+  const opaqueValue = /^(?:opaque|light[- ]?proof|not transparent|non[- ]?transparent|不透明|非透明|不透光|完全不透光)$/;
+  const opaqueTerm = /遮光|\b(?:opaque|light[- ]?proof)\b/i;
+  const transparentTerm = /透明|透光|\b(?:transparent|transparency|see[- ]through|clear|optical clarity|translucent|light transmittance)\b/i;
   const insulatingValue = /^(?:(?:electrically )?insulating|(?:non[- ]?|not )(?:electrically )?conductive|绝缘|电绝缘|(?:非|不|不具有)导电性?)$/;
-  const conductiveValue = /^(?:(?:electrically )?conductive|导电|具有导电性)$/;
+  const conductiveValue = /^(?:(?:electrically )?conductive|conducts electricity|导电|具有导电性)$/;
+
+  const negativeProperty = /(?:不\s*(?:可以|允许|能够?|得|可|应该?|许|准)?|禁止|严禁|非)\s*/;
+  const negativeOptics = new RegExp(negativeProperty.source + "(?:为|是|呈|有)?\\s*(?:透明|透光)(?!率)", "g");
+  const negativeConduction = new RegExp("(?:" + negativeProperty.source +
+    "|(?:没有|无)\\s*)(?:具有|具备|产生|进行|有|为|是|能)?\\s*(?:导电性?|传导电流)", "g");
 
   // Consume the entire phrase before looking for "conductive" or a family
   // prohibition. Keep the original wording for numeric parsing and reporting.
@@ -750,9 +842,13 @@
     return text
       // Consume only the yield phrase. A separate tensile request still counts.
       .replace(yieldStrengthTerms, " yield strength ")
-      .replace(/\b(?:thermal(?:ly)?|heat)[- ]+(?:non[- ]?)?(?:conductive|insulat(?:ion|or|ing))\b|\bconductive heat transfer\b|热绝缘/gi, " thermal ")
-      .replace(/(?:不能|不得|不可|不应|不允许|不准|禁止|没有|无|不|非)\s*(?:具有|具备|有|能)?\s*导电性?/g, " 电绝缘 ")
-      .replace(/\b(?:(?:(?:(?:must|shall|should|does|do|can)\s+)?not|cannot|(?:ca|do|does|must|should)n['’]t)\s+(?:be\s+)?|non[-\s]?|no\s+)(?:(?:electrically[-\s]+)?conductive|conduct electricity|electrical conductivity)\b/gi, " electrical insulation ");
+      // Resolve the polarity before the material-ban parser and the positive
+      // keyword matcher see the embedded words "transparent" or "导电".
+      .replace(negativeOptics, " opaque ")
+      .replace(/\b(?:non[-\s‐‑–]?|(?:(?:(?:must|shall|should|can)\s+)?not|cannot|(?:ca|must|should)n['’]t)\s+(?:be\s+)?)(?:transparent|see[- ]through|transmit light|optically clear)\b/gi, " opaque ")
+      .replace(/\b(?:thermal(?:ly)?|heat)[- ]+(?:non[- ]?)?(?:conductive|conducting|insulat(?:ion|or|ing))\b|\bconductive heat transfer\b|热绝缘/gi, " thermal ")
+      .replace(negativeConduction, " 电绝缘 ")
+      .replace(/\b(?:(?:(?:(?:must|shall|should|does|do|can|may)\s+)?not|cannot|(?:ca|do|does|must|should)n['’]t)\s+(?:allowed to\s+)?(?:be\s+)?|non[-\s‐‑–]?|no\s+)(?:(?:electrically[-\s]+)?conduct(?:ive|ing)|conduct (?:electricity|current)|electrical conductivity)\b/gi, " electrical insulation ");
   }
 
   // An opposite property can disprove a requirement, never prove it.
@@ -797,7 +893,8 @@
     ["chemical", "chemical resistant", "chemical_resistance", /耐(?:化学|腐蚀|溶剂|燃油|矿物油|油|酸|碱|介质)|抗腐蚀|\b(?:chemical(?:ly)?|solvent|corrosion|acid|alkali|(?:mineral )?oil)[- ](?:corrosion[- ])?resistan(?:t|ce)\b|\bresistant to (?:chemicals?|oil|acids?|alkali|solvents?|mineral oil)\b/i],
     ["sealing", "sealing", "waterproof_sealing", /密封|胶圈|垫圈|[oO]型圈|\b(?:seals?|sealing|sealed|gaskets?|o[- ]?rings?)\b/i],
     ["flexible", "flexible", "flexibility", /柔性|柔软|弹性|\b(?:flexible|flexibility|elastic|elastomer|soft|rubber)\b/i],
-    ["transparent", "transparent", "transparency", /透明|透光|光学透明|\b(?:transparent|transparency|see[- ]through|clear|optical clarity)\b/i],
+    ["opaque", "opaque", "transparency", opaqueTerm],
+    ["transparent", "transparent", "transparency", transparentTerm],
     ["uv", "UV resistant", "uv_resistance", /紫外|防晒|\b(?:uv|ultraviolet|sunlight)\b/i],
     ["impact", "impact resistant", "impact_strength", /冲击|抗跌落|\b(?:impact|toughness|shock[- ]resistant)\b/i],
     ["weather", "weather resistant", "weather_resistance", /耐候|户外|室外|\b(?:weather(?:ing)?|outdoor|outside|ozone)\b/i],
@@ -1004,6 +1101,9 @@
     if (bound.value == null || bound.issue) return bound.raw;
     const op = ({ ">=": "≥", "<=": "≤" })[bound.op] || bound.op;
     const limit = op === "range" ? bound.value + " – " + bound.upper : op + " " + bound.value;
+    const kind = language === "zh"
+      ? { minimum: "最小保证值", maximum: "最大保证值", typical: "典型值" }[bound.valueType]
+      : { minimum: "guaranteed minimum", maximum: "guaranteed maximum", typical: "typical" }[bound.valueType];
     return [limit + " " + (bound.unit === "degC" ? "°C" : bound.unit),
       bound.loadMpa != null ? "@ " + bound.loadMpa + " MPa" : null,
       bound.hdtMethod ? "HDT " + bound.hdtMethod : null,
@@ -1014,7 +1114,7 @@
         (language === "zh" ? zh : en) + " " + bound[key] + " mm"),
       language === "zh" ? ({ transverse: "横向", longitudinal: "纵向" })[bound.orientation] : bound.orientation,
       language === "zh" ? ({ dry: "干态", wet: "湿态", conditioned: "调湿态" })[bound.state] : bound.state,
-      bound.guaranteed ? (language === "zh" ? "保证值" : "guaranteed") : null].filter(Boolean).join(" · ");
+      kind || (bound.guaranteed ? (language === "zh" ? "保证值" : "guaranteed") : null)].filter(Boolean).join(" · ");
   }
 
   function parseRequirement(description) {
@@ -1274,7 +1374,7 @@
       if (lower > upper || values.typical.some(v => v < lower || v > upper)) {
         return gap("Conflicting evidence for this condition. Review all listed values and sources.");
       }
-      const kind = [">", ">="].includes(bound.op) ? "minimum" : ["<", "<="].includes(bound.op) ? "maximum" : null;
+      const kind = bound.valueType || ([">", ">="].includes(bound.op) ? "minimum" : ["<", "<="].includes(bound.op) ? "maximum" : null);
       if (!kind || !values[kind].length) return gap("The value type cannot prove the requested bound.");
       decisions = decisions.filter(d => d.valueType === kind);
     }
