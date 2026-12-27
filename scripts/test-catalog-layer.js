@@ -3,13 +3,45 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { MaterialRepository } = require("../catalog-policy").loadCanonicalPolicy().repository;
-const { families, matchesFamily } = require("../public/polymer-families");
+const { families, matchesFamily, familyStudies, reviewedRange } = require("../public/polymer-families");
 const {
   isPolymerFamily,
   partitionSearchResults
 } = require("../public/catalog-layer");
 
 const root = path.resolve(__dirname, "..");
+const properties = families.flatMap(family => family.typicalProperties);
+assert.equal(new Set(properties).size, 42, "Each family must own six independent property records");
+for (const family of families) {
+  assert.equal(family.recommendationEligible, false);
+  assert.ok(family.learningSources.length > 0);
+  assert.ok(family.learningSources.every(source => new URL(source.sourceUrl).hostname === "analyzing-testing.netzsch.com"));
+  assert.equal(family.typicalProperties.some(row => reviewedRange(row)), false);
+  const zh = familyStudies(family.familyId, "zh");
+  const en = familyStudies(family.familyId, "en");
+  assert.ok(zh.length && zh.length === en.length);
+  for (const [index, study] of zh.entries()) {
+    assert.deepEqual(study.rows, en[index].rows);
+    assert.equal(study.doi, en[index].doi);
+    assert.match(study.doi, /^10\.3390\/[a-z0-9]+$/);
+    assert.ok(study.authors && study.location && study.context && study.title);
+    assert.notEqual(study.context, en[index].context);
+    assert.ok(study.rows.length >= 2 && study.rows.every(row => row.length === study.columns.length));
+    assert.equal(reviewedRange(study), null, "A study is not a verified family range");
+    assert.equal(JSON.stringify(family).includes(study.doi), false, "Study measurements stay out of the catalog API");
+  }
+}
+for (const id of ["", "PF-UNKNOWN", "constructor", "__proto__"]) assert.deepEqual(familyStudies(id, "zh"), []);
+const density = { propertyKey: "density", unit: "g/cm³", range: [1, 2], verificationStatus: "verified",
+  materialState: "fixture", testStandard: "test", testCondition: "23 °C",
+  source: { sourceTitle: "TEST ONLY", sourceUrl: "https://example.invalid/paper" } };
+for (const wrong of [
+  { unit: "MPa" }, { range: [1, 1] }, { range: [-2, -1] }, { testCondition: "  " },
+  { source: { ...density.source, sourceUrl: "https:///missing-host" } },
+  { source: { ...density.source, sourceUrl: "https://user@example.invalid" } },
+  { propertyKey: "melting_temperature", unit: "°C", range: [-300, 0] }
+]) assert.equal(reviewedRange({ ...density, ...wrong }), null);
+console.log("F29 independent family properties, citation and study isolation checks PASS");
 const os = require("node:os");
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "matfinder-catalog-layer-"));
 const databasePath = path.join(directory, "fixture.db");

@@ -8,21 +8,41 @@
     zh: "尚未录入经来源复核的数值范围。材料家族典型范围不得作为具体商业牌号数值使用。"
   };
 
-  const commonTypicalProperties = [
+  // General reading only. A DSC example or a source's overview table does
+  // not set a numerical range for a whole family.
+  const guides = {
+    "PF-ABS": [
+      { sourceTitle: "NETZSCH · ABS", sourceUrl: "https://analyzing-testing.netzsch.com/en/polymers-netzsch-com/commodity-thermoplastics/abs-acrylonitrile-butadiene-styrene-copolymer/" }
+    ],
+    "PF-PC": [
+      { sourceTitle: "NETZSCH · PC", sourceUrl: "https://analyzing-testing.netzsch.com/en-US/polymers-netzsch-com/engineering-thermoplastics/pc-polycarbonate" }
+    ],
+    "PF-PA66": [
+      { sourceTitle: "NETZSCH · PA66", sourceUrl: "https://analyzing-testing.netzsch.com/en-US/polymers-netzsch-com/engineering-thermoplastics/pa6-6-polyamide-6-6/" }
+    ],
+    "PF-POM": [
+      { sourceTitle: "NETZSCH · POM-H", sourceUrl: "https://analyzing-testing.netzsch.com/en/polymers-netzsch-com/engineering-thermoplastics/pom-homo-polyoxymethylene-homopolymer" },
+      { sourceTitle: "NETZSCH · POM-C", sourceUrl: "https://analyzing-testing.netzsch.com/en-US/polymers-netzsch-com/engineering-thermoplastics/pom-copo-polyoxymethylene-copolymer" }
+    ],
+    "PF-PP": [
+      { sourceTitle: "NETZSCH · iPP", sourceUrl: "https://analyzing-testing.netzsch.com/en/polymers-netzsch-com/commodity-thermoplastics/pp-isotactic-polypropylene" }
+    ],
+    "PF-PEEK": [
+      { sourceTitle: "NETZSCH · PEEK", sourceUrl: "https://analyzing-testing.netzsch.com/en/polymers-netzsch-com/high-temperature-resistant-thermoplastics/peek-polyetheretherketone" }
+    ],
+    "PF-TPU": [
+      { sourceTitle: "NETZSCH · TPU", sourceUrl: "https://analyzing-testing.netzsch.com/en-US/polymers-netzsch-com/thermoplastic-elastomers/tpu-thermoplastic-urethane-elastomer" }
+    ]
+  };
+
+  const typicalPropertyKeys = [
     "density",
     "tensile_strength",
     "glass_transition_temperature",
     "melting_temperature",
     "heat_deflection_temperature",
     "continuous_use_temperature"
-  ].map((propertyKey) => ({
-    propertyKey,
-    range: null,
-    unit: null,
-    source: null,
-    verificationStatus: "unverified",
-    note: RANGE_NOTICE
-  }));
+  ];
 
   const families = [
     {
@@ -40,8 +60,6 @@
       commonApplications: ["Housings", "Consumer products", "Interior components"],
       processingMethods: ["Injection molding", "Extrusion"],
       modificationMethods: ["Impact modification", "Flame-retardant formulation", "Reinforcement"],
-      typicalProperties: commonTypicalProperties,
-      learningSources: [],
       verificationStatus: "unverified"
     },
     {
@@ -59,8 +77,6 @@
       commonApplications: ["Protective components", "Optical parts", "Electrical housings"],
       processingMethods: ["Injection molding", "Extrusion", "Thermoforming"],
       modificationMethods: ["UV stabilization", "Flame-retardant formulation", "Glass-fiber reinforcement"],
-      typicalProperties: commonTypicalProperties,
-      learningSources: [],
       verificationStatus: "unverified"
     },
     {
@@ -78,8 +94,6 @@
       commonApplications: ["Mechanical components", "Electrical parts", "Under-hood components"],
       processingMethods: ["Injection molding", "Extrusion"],
       modificationMethods: ["Glass-fiber reinforcement", "Impact modification", "Heat stabilization"],
-      typicalProperties: commonTypicalProperties,
-      learningSources: [],
       verificationStatus: "unverified"
     },
     {
@@ -97,8 +111,6 @@
       commonApplications: ["Gears", "Bearings", "Precision mechanisms"],
       processingMethods: ["Injection molding", "Extrusion"],
       modificationMethods: ["Lubricated formulation", "Impact modification", "Reinforcement"],
-      typicalProperties: commonTypicalProperties,
-      learningSources: [],
       verificationStatus: "unverified"
     },
     {
@@ -116,8 +128,6 @@
       commonApplications: ["Packaging", "Household products", "Automotive components"],
       processingMethods: ["Injection molding", "Extrusion", "Blow molding", "Thermoforming"],
       modificationMethods: ["Mineral filling", "Glass-fiber reinforcement", "Impact modification", "UV stabilization"],
-      typicalProperties: commonTypicalProperties,
-      learningSources: [],
       verificationStatus: "unverified"
     },
     {
@@ -135,8 +145,6 @@
       commonApplications: ["Aerospace components", "Electrical components", "Industrial parts"],
       processingMethods: ["Injection molding", "Extrusion", "Compression molding"],
       modificationMethods: ["Carbon-fiber reinforcement", "Glass-fiber reinforcement", "Bearing formulations"],
-      typicalProperties: commonTypicalProperties,
-      learningSources: [],
       verificationStatus: "unverified"
     },
     {
@@ -154,13 +162,16 @@
       commonApplications: ["Flexible components", "Cable jackets", "Seals", "Footwear"],
       processingMethods: ["Injection molding", "Extrusion"],
       modificationMethods: ["Hardness adjustment", "Hydrolysis stabilization", "UV stabilization", "Reinforcement"],
-      typicalProperties: commonTypicalProperties,
-      learningSources: [],
       verificationStatus: "unverified"
     }
   ].map((family) => ({
     ...family,
     entityType: "polymer_family",
+    typicalProperties: typicalPropertyKeys.map(propertyKey => ({
+      propertyKey, range: null, unit: null, source: null, verificationStatus: "unverified",
+      note: { ...RANGE_NOTICE }
+    })),
+    learningSources: guides[family.familyId],
     recommendationEligible: false,
     typicalRangeWarning: RANGE_NOTICE
   }));
@@ -250,14 +261,111 @@
     return names[language === "zh" ? 0 : 1];
   }
 
+  // Educational comparisons adapted from the cited CC BY 4.0 articles.
+  // Keep the reported samples paired with their variables. Do not aggregate
+  // these rows into ranges or attach them to catalog/grade evidence objects.
+  function familyStudies(id, language) {
+    const label = (zh, en) => language === "zh" ? zh : en;
+    const sample = label("样品", "Sample");
+    const strength = label("拉伸强度 (MPa)", "Tensile strength (MPa)");
+    const studies = [];
+    function add(authors, doi, location, title, context, columns, rows) {
+      studies.push({ authors, doi, location, title, context, columns, rows });
+    }
+    function injection(material, glass, mold, pressure, rows) {
+      const metric = glass ? "Tg" : "Tm";
+      const standard = glass ? "ISO 11357-2:2020" : "ISO 11357-3:2018";
+      add("T. Takayama & Y. Nagasawa (2024)", "10.3390/polym16141956", glass ? "§2.3 · Tables 1–3" : "§2.3 · Tables 1, 2, 4",
+        label("注塑温度与" + (glass ? "玻璃化转变中点" : "熔融峰温度"),
+          "Injection temperature and " + (glass ? "glass transition midpoint" : "melting peak")),
+        material + " · " + standard + label(
+          "。注塑件表层切片，模温 " + mold + " °C，保压 " + pressure + " MPa。DSC 从 −40 升至 230 °C，10 K/min，氮气 50 mL/min。",
+          ". Surface slices from molded parts. Mold " + mold + " °C, holding pressure " + pressure + " MPa. DSC from −40 to 230 °C at 10 K/min under nitrogen at 50 mL/min."),
+        [label("注塑温度 (°C)", "Injection (°C)"), metric + " (°C)"], rows);
+    }
+    switch (id) {
+      case "PF-ABS": {
+        injection("ABS", true, 70, 56, [[250, "105.0"], [270, "104.4"], [290, "102.3"]]);
+        const authors = "S. Residori et al. (2022)";
+        const doi = "10.3390/nano12122064";
+        const filler = label("磨短碳纤维 (wt%)", "Milled carbon fiber (wt%)");
+        add(authors, doi, "§2.3.2 · Table 4", label("压塑试片的实测密度", "Measured density of compression moldings"),
+          label("CM_ABS 系列，ASTM D792，23 °C 乙醇浸渍。选取实测均值，不使用理论密度。",
+            "CM_ABS series. ASTM D792, ethanol immersion at 23 °C. Measured means, excluding calculated densities."),
+          [filler, label("密度 (g/cm³)", "Density (g/cm³)")], [[0, "1.040"], [10, "1.081"], [20, "1.130"], [30, "1.177"]]);
+        add(authors, doi, "§2.3.9 · Table 8", label("打印件的热变形温度", "Heat deflection of printed parts"),
+          label("3D_ABS 系列，ISO 75-2 A 法，1.80 MPa。升温速率 120 ± 10 °C/h，挠度 0.25 mm。每组 3 件，± 依原表。",
+            "3D_ABS series. ISO 75-2 method A at 1.80 MPa, 120 ± 10 °C/h to 0.25 mm deflection. Three specimens per group, ± as reported."),
+          [filler, "HDT (°C)"], [[0, "90.3 ± 3.6"], [20, "88.7 ± 4.0"]]);
+        break;
+      }
+      case "PF-PC":
+        injection("LV-PC", true, 90, 70, [[280, "144.6"], [290, "145.1"], [300, "143.9"]]);
+        add("D. Akgümüş (2026)", "10.3390/polym18161998", "§2 · Tables 2, 5",
+          label("网格填充率与拉伸应力", "Grid infill and tensile stress"),
+          label("FDM 打印，喷嘴 280 °C，热床 120 °C，拉伸速度 5 mm/min。列出文中应力均值与标准差，不作实心注塑件强度。",
+            "FDM with a 280 °C nozzle and 120 °C bed. Tensile speed 5 mm/min. Mean stress ± SD for printed specimens only."),
+          [label("填充率", "Infill"), label("拉伸应力 (MPa)", "Stress (MPa)")],
+          [["30%", "17.49 ± 0.87"], ["60%", "24.86 ± 1.24"]]);
+        break;
+      case "PF-PA66":
+        add("M. Ceviz (2025)", "10.3390/polym17202753", "§2 · Figure 2c",
+          label("镍铬粉添加量与拉伸强度", "NiCr loading and tensile strength"),
+          label("原料与添加 NiCr 80/20 的热压板，厚 4 mm。ASTM D638-00，室温，1 mm/min。数值为文中约数。",
+            "Neat and NiCr 80/20 filled compression moldings, 4 mm thick. ASTM D638-00 at room temperature and 1 mm/min. Approximate results."),
+          ["NiCr (wt%)", strength], [[0, "≈60.9"], [2, "≈62.5"], [5, "≈72.4"], [8, "≈77.8"]]);
+        break;
+      case "PF-POM":
+        injection("POM", false, 60, 70, [[210, "165.1"], [220, "165.2"], [230, "166.0"]]);
+        break;
+      case "PF-PP": {
+        injection(label("均聚 PP", "PP homopolymer"), false, 50, 56, [[210, "153.7"], [230, "158.1"], [250, "157.8"]]);
+        add("P. J. Freudenthaler et al. (2022)", "10.3390/polym14235232", "§3.2–3.3 · §4.3",
+          label("管材用原生嵌段共聚物的密度", "Density of virgin block copolymers for pipes"),
+          label("ISO 1183-1 去离子水浸渍。取自注塑试样浇口侧肩部，调节条件为 23 °C、50% RH、3–5 天。该温度是调节温度。",
+            "ISO 1183-1 immersion in deionized water. Gate-side shoulders of molded specimens conditioned for 3–5 days at 23 °C and 50% RH. Bath temperature unspecified."),
+          [sample, label("密度 (g/cm³)", "Density (g/cm³)")], [["PP-1", "0.9123"], ["PP-2", "0.9109"]]);
+        add("M. Gahleitner, T. Pham & D. Machl (2023)", "10.3390/polym15244692", "§2 · Tables 1, 4",
+          label("无规共聚物的熔融峰与热变形温度", "Melting peak and heat deflection of random copolymers"),
+          label("未添加聚乙烯改性剂的两种基料。Tm 按 ISO 11357-3 C2，用 5 mg 样品以 10 °C/min 二次升温。HDT 按 ISO 75-B，0.45 MPa，注塑试条 80 × 10 × 4 mm。",
+            "Two base resins without PE modifiers. Tm by ISO 11357-3 C2, 5 mg, second heating at 10 °C/min. HDT by ISO 75-B at 0.45 MPa on 80 × 10 × 4 mm molded bars."),
+          [sample, "Tm (°C)", "HDT (°C)"], [["PPR1", 143, 65], ["PPR2", 139, 60]]);
+        break;
+      }
+      case "PF-PEEK":
+        add("S. Rajendran et al. (2026)", "10.3390/polym18141694", "§2.1 · Tables 1, 2",
+          label("同一打印工艺下的四次拉伸试验", "Four tensile runs at the same print settings"),
+          label("只取试验中心点。FDM 填充率 80%，喷嘴 400 °C，热床 140 °C，150 °C 退火 1 h。ASTM D638 I 型，2 mm/min。每行是 3 件均值。",
+            "Center runs only. FDM at 80% infill, 400 °C nozzle and 140 °C bed, annealed for 1 h at 150 °C. ASTM D638 Type I, 2 mm/min. Each row averages three specimens."),
+          [label("试验编号", "Run"), strength], [[11, "37.85"], [15, "39.54"], [16, "41.25"], [18, "42.38"]]);
+        break;
+      case "PF-TPU":
+        add("J. Oh et al. (2022)", "10.3390/polym14102033", "§2.4 · Tables 1, 3",
+          label("软段与硬段的热转变", "Soft and hard segment transitions"),
+          label("生物基聚酯多元醇试样，硬段质量分数依次为 38.8%、22.3%、13.3%。DSC 约 6 mg，−80 至 230 °C，10 °C/min，按第二次扫描读数。未列测试标准。",
+            "Read soft segment and hard segment transitions separately. The three bio-based TPU samples contain 38.8%, 22.3% and 13.3% hard segments respectively. DSC, about 6 mg, −80 to 230 °C at 10 °C/min, second scan. No test standard specified."),
+          [sample, label("软段 Tg (°C)", "Soft Tg (°C)"), label("硬段 Tg (°C)", "Hard Tg (°C)"), label("硬段 Tm (°C)", "Hard Tm (°C)")],
+          [["TPU-1", "-4.86", "93.57", "133.25"], ["TPU-2", "-10.93", "89.33", "131.22"], ["TPU-3", "-18.54", "86.18", "130.80"]]);
+        break;
+    }
+    return studies;
+  }
+
   // A learning range can only be shown alongside its own citation and test
   // context. An empty or unreviewed property never inherits another's source.
   function reviewedRange(property) {
+    if (!property || typeof property !== "object") return null;
     const { range, unit, materialState, testStandard, testCondition, source } = property;
     if (property.verificationStatus !== "verified" || !Object.hasOwn(propertyNames, property.propertyKey) ||
-        !Array.isArray(range) || range.length !== 2 || !range.every(Number.isFinite) || range[0] > range[1] ||
+        !Array.isArray(range) || range.length !== 2 || !Number.isFinite(range[0]) || !Number.isFinite(range[1]) ||
+        range[0] >= range[1] ||
         ![unit, materialState, testStandard, testCondition, source?.sourceTitle, source?.sourceUrl]
           .every(value => typeof value === "string" && value.trim())) return null;
+    const density = property.propertyKey === "density";
+    const strength = property.propertyKey === "tensile_strength";
+    const units = density ? ["g/cm³", "g/cm3", "kg/m³", "kg/m3"] : strength ? ["MPa", "GPa"] : ["°C", "degC"];
+    if (!units.includes(unit) || (density || strength ? range[0] <= 0 : range[0] < -273.15)) return null;
+    if (!/^https?:\/\/[^/\\\s?#]/i.test(source.sourceUrl) || /[\s\\]/.test(source.sourceUrl)) return null;
     try {
       const url = new URL(source.sourceUrl);
       if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
@@ -294,5 +402,5 @@
     return query.split(/\s+/).every((token) => text.includes(token));
   }
 
-  return { families, thermalTerms, matchesFamily, RANGE_NOTICE, familyTerm, propertyName, reviewedRange };
+  return { families, thermalTerms, matchesFamily, RANGE_NOTICE, familyTerm, propertyName, reviewedRange, familyStudies };
 });

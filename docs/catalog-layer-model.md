@@ -29,6 +29,26 @@ family range cannot replace a commercial-grade TDS.
 The initial learning set contains the seven requested families: ABS, PC, PA66,
 POM, PP, PEEK, and TPU. These are family identities, not commercial grades.
 
+### Reading the family learning page
+
+Each family owns six independent property records. The 42 typical ranges
+remain empty. A range needs its own material state, unit, method, test
+conditions, source and review status. The renderer checks the shape and
+units of these fields. It cannot certify that the cited study is representative.
+
+The NETZSCH links in `learningSources` provide background reading. The separate
+`familyStudies(id, language)` function in `public/polymer-families.js` supplies
+sample tables for the learning page only. Each table links to the paper and
+its license, identifies the original samples or processing settings, and
+records the method or a missing standard. Preserve those pairings when editing.
+For example, keep the two PP load tests separate from continuous service
+claims, and keep the soft and hard TPU transitions in separate columns.
+
+Study rows stay out of the family API, grade evidence, statistics, matching,
+reports and AI inputs. Never derive a typical range from the smallest and
+largest results in one experiment. Run `npm run test:catalog-layer` and
+`node scripts/test-phase-f-explorer.js` after changing learning data.
+
 ## Layer 2: Commercial Grade
 
 Commercial grades remain in the evidence-backed SQLite model:

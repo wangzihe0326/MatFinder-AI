@@ -115,13 +115,13 @@
     "openai-responses.js": "5135fb5f74e9d12cd844075db8318c0aae2bd11c95d1a480a259d651b3d2bf49",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
     "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
-    "public/app.js": "0d3cda657160a270a62e0cff6e3d15ea7eb5209a78d0f15af9b744365ac58d0a",
+    "public/app.js": "b5c3453e449b2667a1501e2047b21fcb28b1be29f24f71d84498f6df375c7b73",
     "public/assets/explorer/explorer.js": "6b6898a03bb83334e5ffe4ccdc025ea6781f019a18cb10ca891bb60909f71352",
     "public/assets/explorer/samples.js": "b1f90f9071f4cb7cd392ab6763e1b81f6c3d39ca59fd879909f2cc60b560f62f",
     "public/catalog-layer.js": "933b580b5a1695caf90816c1ea53e12879c02e6831ae25152761621d88454a08",
     "public/catalog-search.js": "3aa192ef608f264096e66a76066199e33b353d23c7e6afe64efdd2fbc3052cf5",
     "public/config.js": "ca0ccabb8f0605989cc36f5b57e64aa32d482f95bd3d82336dae9146c5a36a36",
-    "public/polymer-families.js": "00b9084cad9137aeca68843f649b55652af1cd69078290e99d4fc999e2dcacb9",
+    "public/polymer-families.js": "bd1ba3f3e6b508ec32defa7f15fec2d7df9761a345fd4c4a2b0cb5b75d637d8b",
     "public/recommendation-engine.js": "877455554c5be6425851c4248cfe8a34cc451175858355c8073048d9e1ac0eac",
     "schema-contract.js": "7febf91aaf81cab477c1f5f521da8edb9265455aff8e1af26ff753d0e414e8c3",
     "scripts/additional-materials.js": "ce099c5de919255196f23982d3ef58d2454f9759448f6defcdfbd23703b007dd",
@@ -153,7 +153,7 @@
     "scripts/validate-material-database.js": "99954781d5d23e34c878e91caf6eaa6b864b54a97880409542ee4381151c019a",
     "scripts/validate-real-material-import.js": "046a4a341abb5de3537355fae78634da819f8a95fe04c55188e0ff3572d5a24e",
     "scripts/write-materials-sqlite.py": "bc52f72f554965a2e8b8d6ee827c8982456666412b8e269453445aecd0b0ff2a",
-    "server.js": "9d0781a5d3f0547bdd3efe0b685a2ad2c33d69fba8b660af1ca2720d24777403",
+    "server.js": "a660376de9ac95a7c3afbdb4a901e0bf6be5719d52b02c882506d0ce9d776909",
     "scripts/catalog_release.py": "f6d3b383bb2ab6b657cc98d6b283a02b07e13d5d3afa546fd440b3577275b554"
   },
   "owners": [
@@ -2309,7 +2309,7 @@
     {
       "file": "server.js",
       "owner": "<module>",
-      "bodySHA256": "27f52783cd05ffce30ee82def9d4949297c0d04eb0f96b561d632e3fe4c17ebd",
+      "bodySHA256": "66f08f0e45a052f099620c2a78bef4cabcc9ae9458b6e40205d96bc1d53e06e4",
       "sites": [
         {
           "api": "get",
@@ -2578,7 +2578,7 @@
     {
       "file": "public/app.js",
       "owner": "renderFamilyLearningPages",
-      "bodySHA256": "32867e29488a725c8d530f4511cb0b01c67a28d1ab7903567d146898a24026dc",
+      "bodySHA256": "1b27866f1a9b30802cc59df24b8d3651fdd0e65f9d984ddfb80944a103aa9fb2",
       "sites": [
         {
           "api": "get",

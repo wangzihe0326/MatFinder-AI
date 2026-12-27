@@ -225,9 +225,14 @@ async function main() {
       [proof("chemical_resistance", "resistant to mineral oil", null, oil),
         proof("waterproof_sealing", "leak test passed in mineral oil", null, oil)]
     ];
+    const labels = {
+      zh: ["柔性与耐温初筛", "透明抗冲击件", "矿物油密封试验"],
+      en: ["Flexibility and service temperature", "Transparent impact cover", "Mineral oil seal test"]
+    };
     assert.equal(await page.locator("[data-example]").count(), examples.length);
     for (const code of ["zh", "en"]) {
       await language(code);
+      assert.deepEqual(await page.locator("[data-example]").allInnerTexts(), labels[code]);
       for (const [i, pair] of examples.entries()) {
         // Drop one property at a time. A verified match requires both proofs.
         for (const missing of [null, ...pair]) {
@@ -248,11 +253,25 @@ async function main() {
           assert.equal(await result.locator(".requirement-evidence-row.is-satisfied").count(), missing ? 1 : 2, label);
           if (missing) {
             assert.equal(await result.locator('[data-result-state="pending-evidence"]').count(), 1, label);
+          } else {
+            const report = await page.evaluate(() => {
+              const doc = new DOMParser().parseFromString(buildMaterialSelectionReportHtml(), "text/html");
+              return {
+                lang: doc.documentElement.lang, title: doc.querySelector("h1").textContent,
+                query: doc.querySelector(".requirement .decision-context strong").textContent
+              };
+            });
+            assert.deepEqual(report, {
+              lang: code === "zh" ? "zh-CN" : "en",
+              title: code === "zh" ? "材料选型报告" : "Material Selection Report",
+              query: await input.inputValue()
+            }, label);
           }
         }
       }
     }
     console.log("F08 bilingual examples PASS (6 complete, 12 missing one independent property)");
+    console.log("F36 bilingual example labels, submitted properties and report language/query PASS");
 
     await language("zh");
     await runFixture(envelope([70]), "拉伸强度不超过 50 MPa");

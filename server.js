@@ -990,12 +990,22 @@ function servePublicFile(filePath, response, url) {
   }
 }
 
+function isMissingPage(request) {
+  if (!/\btext\/html\b/i.test(request.headers.accept || "")) return false;
+  // Classify the original target before URL normalization. Never treat encoded
+  // dots or separators as page structure, and never use this path to read files.
+  const raw = request.url.split("?")[0];
+  if (/%(?:2e|2f|5c)|\/\//i.test(raw)) return false;
+  try {
+    const pathname = decodeURIComponent(raw);
+    return /^\/(?!assets\b|data\b|scripts\b|docs\b|api\b)[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_ /-]*(?:\.html)?$/iu.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
 function sendNotFound(response) {
-  // Navigation help is for page-like paths. Denied files and internal trees
-  // retain the same short generic response even with a browser Accept header.
-  const pathname = response.req.url.split("?")[0];
-  const html = /\btext\/html\b/i.test(response.req.headers.accept || "") &&
-    /^\/(?!assets\b|data\b|scripts\b|docs\b|api\b)[\w/-]+(?:\.html)?$/i.test(pathname);
+  const html = isMissingPage(response.req);
   const body = html
     ? '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
       '<title>404 · MatFinder AI</title><main><h1>404 · 页面不存在 / Page not found</h1>' +

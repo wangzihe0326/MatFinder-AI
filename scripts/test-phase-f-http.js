@@ -10,16 +10,17 @@ const { prepareEmptyRuntime, buildFixtureStats, runtimeEnvironment,
 const output = process.env.MATFINDER_UX_DIR;
 const report = { environment: "isolated empty catalog, loopback, no throttling", bytes: {}, samples: [], results: [] };
 const routes = ["/", "/about", "/materials"];
+const missingPages = ["/not-a-page", "/missing.html", "/未找到", "/old%20page", "/资料/旧%20页面.html?from=404"];
 
 async function checkHttp(origin, root) {
   for (const page of [...routes, "/index.html", "/families", "/audit", "/compare", "/pilot", "/copilot",
-    "/favicon.ico", "/not-a-page", "/missing.html"]) {
+    "/favicon.ico", ...missingPages]) {
     const url = origin + page;
     const headers = { Accept: "text/html" };
     const response = await fetch(url, { headers });
     const head = await fetch(url, { headers, method: "HEAD" });
     const text = await response.text();
-    assert.equal(response.status, /not-a-page|missing/.test(page) ? 404 : 200, page);
+    assert.equal(response.status, missingPages.includes(page) ? 404 : 200, page);
     assert.equal(response.status, head.status);
     assert.equal(await head.text(), "");
     for (const key of ["content-type", "content-length", "cache-control", "etag"]) {
@@ -29,6 +30,11 @@ async function checkHttp(origin, root) {
     assert.equal(response.headers.get("x-frame-options"), "DENY");
     assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
     if (response.status === 404) {
+      assert.match(response.headers.get("content-type"), /^text\/html/, page);
+      assert.equal(response.headers.get("content-length"), String(Buffer.byteLength(text)), page);
+      assert.equal(response.headers.get("x-robots-tag"), "noindex");
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(response.headers.get("vary"), "Accept");
       assert.match(text, /href="\/"/);
       assert.match(text, /href="\/materials"/);
     } else if (page === "/favicon.ico") {
@@ -40,6 +46,28 @@ async function checkHttp(origin, root) {
       assert.match(text, /<title>[^<]+<\/title>/);
       if (!["/", "/materials", "/families"].includes(page)) assert.equal(response.headers.get("x-robots-tag"), "noindex");
     }
+  }
+  for (const route of ["/assets/旧页", "/%64ocs/old%20page", "/data/无", "/scripts/x", "/%61pi/x",
+    "/旧文件.js", "/.hidden", "/a%2Fb", "/a%5Cb", "/%2e%2e%2Ffile", "/bad%00path", "/bad%ZZ", "/%C0%AF"]) {
+    const headers = { Accept: "text/html" };
+    const response = await fetch(origin + route, { headers });
+    const head = await fetch(origin + route, { method: "HEAD", headers });
+    for (const res of [response, head]) {
+      assert.equal(res.status, 404, route);
+      assert.match(res.headers.get("content-type"), /^text\/plain/, route);
+      assert.equal(res.headers.get("content-length"), "9", route);
+    }
+    assert.equal(await response.text(), "Not found", route);
+    assert.equal(await head.text(), "", route);
+  }
+  assert.equal(await (await fetch(origin + "/old%20page")).text(), "Not found");
+  // API routes keep their own method policy. Only page navigations get HTML.
+  for (const method of ["GET", "HEAD"]) {
+    const res = await fetch(origin + "/api/未找到", { method, headers: { Accept: "text/html" } });
+    assert.equal(res.status, method === "GET" ? 404 : 405);
+    assert.match(res.headers.get("content-type"), /^application\/json/);
+    if (method === "GET") assert.deepEqual(await res.json(), { error: "Not found" });
+    else assert.equal(await res.text(), "");
   }
   for (const name of ["/", "/materials", "/app.js", "/styles.css", "/assets/explorer/materials.json",
     "/assets/explorer/styles.css", "/assets/explorer/explorer.js"]) {
@@ -81,6 +109,23 @@ async function checkHttp(origin, root) {
     assert.doesNotMatch((await fetch(origin + "/" + oldAsset)).headers.get("cache-control"), /immutable/);
   } finally { fs.writeFileSync(copy, original); }
   console.log("F27/F31/F34 GET+HEAD, gzip, no-store, validators, asset rollover, headers, HTML and API 404 PASS");
+}
+
+async function checkMissingNavigation(browser, origin, width) {
+  const page = await browser.newPage({ viewport: { width, height: 850 }, isMobile: width === 390, serviceWorkers: "block" });
+  try {
+    for (const [route, target] of [["/未找到", "/"], ["/old%20page", "/materials"]]) {
+      const response = await page.goto(origin + route);
+      assert.equal(response.status(), 404);
+      assert.deepEqual(await page.getByRole("link").evaluateAll(links => links.map(link => link.getAttribute("href"))),
+        ["/", "/materials"]);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      await page.locator('a[href="' + target + '"]').click();
+      await page.locator(target === "/" ? "#content .card" : "#materialsHero").first().waitFor({ timeout: 6000 });
+      assert.equal(new URL(page.url()).pathname, target);
+    }
+    console.log("F34 Chinese and encoded-space 404 links at", width, "px PASS");
+  } finally { await page.close(); }
 }
 
 function observeLayout() {
@@ -167,6 +212,7 @@ async function main() {
           const child = await startServer(runtime, database, null, mode);
           try {
             if (run === 1 && width === 390 && route === "/") await checkHttp(child.origin, runtime);
+            if (run === 1 && route === "/") await checkMissingNavigation(browser, child.origin, width);
             await visit(browser, child.origin, route, width, run, mode);
             assert.doesNotMatch(child.logs(), /SEC01_UNEXPECTED_OUTBOUND/);
           } finally { await stopServer(child); }

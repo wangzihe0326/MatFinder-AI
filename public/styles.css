@@ -3000,6 +3000,70 @@ th {
   color: #354f48;
 }
 
+.family-studies {
+  padding-block: 6px 12px;
+}
+
+.family-studies p {
+  margin: 6px 0 14px;
+  color: #354f48;
+  line-height: 1.6;
+}
+
+.family-study {
+  border-top: 1px solid #d9e7e5;
+}
+
+.family-study summary {
+  cursor: pointer;
+  padding-block: 13px;
+  color: #0b655c;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.family-study table {
+  min-width: 0;
+  max-width: 46rem;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid #d9e7e5;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.family-study th,
+.family-study td {
+  min-width: 0;
+  padding: 9px clamp(3px, 1vw, 14px);
+  font-size: clamp(0.75rem, 1.4vw, 0.92rem);
+  line-height: 1.5;
+  text-align: right;
+  vertical-align: middle;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.family-study th:first-child {
+  text-align: left;
+}
+
+.family-study thead th {
+  background: #eaf6f3;
+  color: #164c47;
+}
+
+.family-study .study-source {
+  margin-block: 12px 18px;
+  font-size: 0.86rem;
+}
+
+.family-study a,
+.family-guide a {
+  color: #075c96;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .family-learning-columns,
 .thermal-term-grid {
   display: grid;

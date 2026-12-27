@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { chromium } = require("playwright");
-const { families, familyTerm, reviewedRange, propertyName } = require("../public/polymer-families");
+const { families, familyTerm, familyStudies, reviewedRange, propertyName } = require("../public/polymer-families");
 const data = require("../public/assets/explorer/materials.json");
 const publicRoot = path.resolve(__dirname, "../public");
 const origin = "https://matfinder.invalid";
@@ -53,11 +53,81 @@ function checkRanges() {
   console.log("F29 all 42 unknown ranges labelled and excluded, source and condition requirements PASS");
 }
 
+// Measurements belong to individual studies. They must stay separate from
+// typical family ranges and from the engineering-grade catalog.
+async function checkFamilyStudies(card, family, code, width) {
+  const id = family.familyId;
+  const label = id + " " + code + " " + width + "px";
+  const section = card.locator(".family-studies");
+  const studies = section.locator("details.family-study");
+  const count = await studies.count();
+  assert.ok(count > 0, label + " has no study examples");
+  const samples = familyStudies(id, code);
+  assert.equal(count, samples.length, label);
+  const notice = code === "zh"
+    ? "仅用于理解试验差异，不代表家族典型范围，也不参与工程选材。"
+    : "For learning only. These samples do not establish family ranges and are excluded from grade matching.";
+  assert.ok((await section.innerText()).includes(notice), label);
+  const guide = card.locator('.family-guide a[href^="https://analyzing-testing.netzsch.com/"]');
+  assert.ok(await guide.first().isVisible(), label + " missing learning guide");
+  assert.deepEqual(await guide.evaluateAll(links => links.map(link => link.href)),
+    family.learningSources.map(source => source.sourceUrl), label);
+  for (const [index, expected] of samples.entries()) {
+    const study = studies.nth(index);
+    const summary = study.locator("summary");
+    if (!await study.evaluate(node => node.open)) await summary.click();
+    assert.ok(await study.locator(".study-context").first().isVisible(), label);
+    assert.ok(await study.locator("table").first().isVisible(), label);
+    const sample = await study.evaluate(node => {
+      const texts = (parent, selector) => [...parent.querySelectorAll(selector)].map(el => el.textContent.trim());
+      const bounds = node.querySelector("table").getBoundingClientRect();
+      return {
+        title: node.querySelector("summary").innerText.trim(),
+        context: node.querySelector(".study-context").innerText.trim(),
+        columns: texts(node, 'th[scope="col"]'),
+        rows: [...node.querySelectorAll("tbody tr")].map(row => texts(row, 'th[scope="row"], td')),
+        links: [...node.querySelectorAll("a")].filter(a => a.getClientRects().length).map(a => a.href),
+        fits: bounds.left >= -1 && bounds.right <= innerWidth + 1
+      };
+    });
+    assert.ok(sample.fits, label + " " + sample.title);
+    assert.equal(sample.title, expected.title, label);
+    assert.equal(sample.context, expected.context, label);
+    assert.deepEqual(sample.columns, expected.columns, label);
+    assert.deepEqual(sample.rows, expected.rows.map(row => row.map(String)), label);
+    assert.match(expected.doi, /^10\.3390\/[a-z0-9]+$/);
+    assert.deepEqual(sample.links, ["https://doi.org/" + expected.doi, "https://creativecommons.org/licenses/by/4.0/"], label);
+    if (code === "zh") assert.match(sample.context, /[\u3400-\u9fff]/, label);
+    else assert.doesNotMatch(await study.innerText(), /[\u3400-\u9fff]/, label);
+  }
+  // Lock units and column assignments independently of the display source.
+  const byDoi = suffix => studies.filter({ has: card.page().locator('a[href="https://doi.org/10.3390/' + suffix + '"]') });
+  if (id === "PF-PP") {
+    const hdt = byDoi("polym15244692");
+    assert.match(await hdt.innerText(), /ISO 75-B.*0\.45 MPa/, label);
+    assert.equal(await hdt.locator("thead th").last().innerText(), "HDT (°C)");
+    assert.deepEqual(await hdt.locator("tbody td:last-child").allTextContents(), ["65", "60"]);
+  } else if (id === "PF-PEEK") {
+    const tensile = byDoi("polym18141694");
+    assert.match(await tensile.innerText(), /ASTM D638/, label);
+    assert.match(await tensile.locator("thead th").last().innerText(), /MPa/);
+    assert.deepEqual(await tensile.locator("td").allTextContents(), ["37.85", "39.54", "41.25", "42.38"]);
+  } else if (id === "PF-TPU") {
+    const thermal = byDoi("polym14102033");
+    assert.deepEqual((await thermal.locator("thead th").allTextContents()).slice(1, 3), code === "zh"
+      ? ["软段 Tg (°C)", "硬段 Tg (°C)"] : ["Soft Tg (°C)", "Hard Tg (°C)"]);
+    assert.deepEqual((await thermal.locator("tbody tr").first().locator("td").allTextContents()).slice(0, 2),
+      ["-4.86", "93.57"]);
+  }
+  assert.equal(await card.locator('.family-studies a:not([rel~="noreferrer"]), .family-guide a:not([rel~="noreferrer"])').count(), 0, label);
+}
+
 async function checkBrowser(browser, width) {
   const ctx = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: "block" });
   const page = await ctx.newPage();
   page.setDefaultTimeout(7000);
   const errors = [];
+  const catalogQueries = [];
   page.on("pageerror", error => errors.push(error.message));
   let failExplorer = false;
   await ctx.route("**/*", async route => {
@@ -70,6 +140,7 @@ async function checkBrowser(browser, width) {
         return route.fulfill({ path: path.join(publicRoot, "index.html") });
       }
       if (file === "/assets/explorer/materials.json" && failExplorer) return route.fulfill({ status: 503 });
+      if (file === "/api/materials") catalogQueries.push(url.searchParams.get("q"));
       if (Object.hasOwn(api, file)) return route.fulfill({ json: api[file] });
       if (file === "/favicon.ico" || file === "/favicon.svg") return route.fulfill({ status: 204 });
       if (/^\/(assets\/(explorer\/)?)?[\w.-]+\.(js|css|svg|json)$/.test(file)) {
@@ -95,6 +166,20 @@ async function checkBrowser(browser, width) {
     assert(bounds.y >= 0 && bounds.y + bounds.height < 850, JSON.stringify(bounds));
     assert.match(await heading.innerText(), /PEEK/);
     assert.equal(new URL(page.url()).search, "?family=PF-PEEK");
+    await fits();
+  }
+  async function reloadCatalog(search, lang) {
+    const offset = catalogQueries.length;
+    await page.reload();
+    await page.locator("[data-family-route=PF-PEEK]").waitFor();
+    await page.waitForFunction(() => !catalogInitializing);
+    assert.equal(page.url(), origin + "/materials");
+    assert.equal(await language.inputValue(), lang);
+    assert.equal(await page.inputValue("#searchInput"), search, "Wrong search after catalog refresh");
+    assert.equal(await page.locator("[data-family-route]").count(), search ? 1 : families.length);
+    assert.deepEqual(catalogQueries.slice(offset), [search ? search.toLowerCase() : null],
+      "Refresh must start with the right filter and issue a single catalog request");
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])), /PEEK/i);
     await fits();
   }
   async function checkScreening(en) {
@@ -185,6 +270,9 @@ async function checkBrowser(browser, width) {
     await page.goBack();
     await page.waitForFunction(() => document.querySelector("#searchInput").value.toUpperCase() === "PEEK");
     assert.equal(await page.locator("[data-family-route]").count(), 1);
+    await reloadCatalog("PEEK", "en");
+    await language.selectOption("zh");
+    await reloadCatalog("PEEK", "zh");
     await page.goForward();
     await checkPeek();
     for (const code of ["zh", "en"]) {
@@ -201,8 +289,32 @@ async function checkBrowser(browser, width) {
         assert.equal(await missing.count(), 1);
         const copy = await missing.innerText();
         for (const item of family.typicalProperties) assert(copy.includes(propertyName(item.propertyKey, code)), copy);
+        await checkFamilyStudies(cards.and(page.locator("#" + family.familyId)), family, code, width);
+        await fits();
       }
+      console.log("F29 seven family study panels, source attribution, conditions and sample-only notice " + code + " at " + width + "px PASS");
     }
+    await page.goBack();
+    await page.locator("[data-family-route=PF-PEEK]").waitFor();
+    assert.equal(await page.inputValue("#searchInput"), "PEEK");
+    await page.fill("#searchInput", "");
+    await reloadCatalog("", "en");
+    await page.fill("#searchInput", "PEEK");
+    await page.locator("[data-family-route=PF-PEEK]").click();
+    await checkPeek();
+    await page.goBack();
+    if (!await page.locator("#resetButton").isVisible()) await page.click("#filterToggleButton");
+    await page.click("#resetButton");
+    await reloadCatalog("", "en");
+    for (const entry of [
+      { route: "families", familySearch: "PEEK" },
+      { route: "materials", familySearch: ["PEEK"] },
+      { route: "materials", familySearch: "a".repeat(121) }
+    ]) {
+      await page.evaluate(value => history.replaceState(value, ""), entry);
+      await reloadCatalog("", "en");
+    }
+    console.log("F41 back, refresh, language, forward, clear and invalid history at " + width + "px PASS");
     await language.selectOption("zh");
     await page.locator('nav a[href="/"]').click();
     await rows.first().waitFor();

@@ -14,12 +14,17 @@ const items = ["TEST-A", "TEST-B"].map(id => ({
   record_origin: "imported", data_quality: { level: "medium", recommendation_eligible: true },
   evidence: { identity: { verificationStatus: "partially_verified" }, properties: {} }
 }));
-const catalog = {
-  generation, items, total: items.length, facets: {
-    categories: { options: [], all: 2 }, performance: { options: [], groups: [], all: 2 },
-    domains: { options: [], all: 2 }
-  }
-};
+function catalogPage(rows, params) {
+  const offset = Number(params.get("offset"));
+  const limit = Number(params.get("limit") || 48);
+  const all = rows.length;
+  return {
+    generation, items: rows.slice(offset, offset + limit), total: all, facets: {
+      categories: { options: [], all }, performance: { options: [], groups: [], all },
+      domains: { options: [], all }
+    }
+  };
+}
 const routes = ["index.html", "materials", "compare", "pilot", "families", "about", "copilot", "audit"];
 
 async function checkMobile(page) {
@@ -98,6 +103,35 @@ async function checkSliders(page) {
   console.log("F35 bilingual keyboard range labels, spoken units and status contrast PASS");
 }
 
+async function checkPagination(page) {
+  const pager = page.locator("#materialsPagination");
+  const first = page.locator('.compare-button[data-id="PAGE-1"]');
+  const last = page.locator('.compare-button[data-id="PAGE-49"]');
+  await first.waitFor();
+  for (const lang of ["zh", "en"]) {
+    await page.selectOption("#languageSelect", lang);
+    const zh = lang === "zh";
+    const select = pager.getByRole("combobox", { name: zh ? "材料页码" : "Material page", exact: true });
+    const previous = pager.getByRole("button", { name: zh ? "上一页" : "Previous page", exact: true });
+    const next = pager.getByRole("button", { name: zh ? "下一页" : "Next page", exact: true });
+    assert.equal(await select.count(), 1, await pager.ariaSnapshot());
+    assert.equal(await select.inputValue(), zh ? "1" : "2", "Changing language must preserve the current page");
+    assert.equal(await previous.isDisabled(), zh);
+    assert.equal(await next.isDisabled(), !zh);
+    await select.selectOption(zh ? "2" : "1");
+    await (zh ? last : first).waitFor();
+    assert.equal(await pager.locator("span").innerText(), zh ? "49-49 / 49" : "1-48 / 49");
+    assert.equal(await previous.isDisabled(), !zh);
+    assert.equal(await next.isDisabled(), zh);
+  }
+  await page.selectOption("#languageSelect", "zh");
+  await pager.getByRole("button", { name: "下一页" }).click();
+  await last.waitFor();
+  await pager.getByRole("button", { name: "上一页" }).click();
+  await first.waitFor();
+  console.log("F36 bilingual pagination names, page selection across language changes and 49th grade PASS");
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: true,
     ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
@@ -108,6 +142,7 @@ async function main() {
     const errors = [];
     let adminStatus = 401;
     let details = 0;
+    let rows = items;
     page.on("pageerror", e => errors.push(e.message));
     await context.route("**/*", route => {
       const request = route.request();
@@ -121,16 +156,16 @@ async function main() {
       if (routes.includes(name)) return route.fulfill({ path: path.join(root, "index.html") });
       if (name === "favicon.ico") return route.fulfill({ status: 204 });
       if (name === "api/catalog-stats") return send({
-        generation, polymerFamilies: families.length, verifiedCommercialGrades: 2,
+        generation, polymerFamilies: families.length, verifiedCommercialGrades: rows.length,
         verifiedPropertyDataPoints: 0, materialsAwaitingVerification: 0
       });
       if (name === "api/polymer-families") return send(families);
       if (name === "api/pilot-status") return send(pilot);
       if (name === "api/admin/audit-summary") return route.fulfill({ status: adminStatus, json: {} });
-      if (name === "api/materials") return send(catalog);
+      if (name === "api/materials") return send(catalogPage(rows, url.searchParams));
       if (name.startsWith("api/materials/")) {
         details++;
-        const item = items.find(grade => name === "api/materials/" + grade.id);
+        const item = rows.find(grade => name === "api/materials/" + grade.id);
         if (!item) errors.push("Untrusted ID " + name);
         return send({ ...item, generation });
       }
@@ -217,6 +252,12 @@ async function main() {
       assert.match(text, lang === "zh" ? /商业牌号/ : /Commercial grade/);
     }
     assert.doesNotMatch(await page.evaluate(() => JSON.stringify([history.state, location.href, sessionStorage, localStorage])), /OFFLINE TEST/);
+    rows = Array.from({ length: 49 }, (_, index) => ({
+      ...items[0], id: "PAGE-" + (index + 1), name: "Test grade " + (index + 1)
+    }));
+    await page.goto(origin + "/materials");
+    await ready();
+    await checkPagination(page);
     assert.deepEqual(errors, []);
     console.log("F36 8 routes, translated controls, audit rejection and inventory labels PASS");
   } finally {

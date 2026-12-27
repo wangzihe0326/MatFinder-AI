@@ -191,6 +191,7 @@ const i18n = {
     exampleLabel: "Example requirements",
     databaseStats: "Database statistics",
     catalogPagination: "Materials pagination",
+    materialPage: "Material page",
     closeDetails: "Close details",
     auditToken: "Administrator token",
     auditOpen: "Open audit",
@@ -501,6 +502,7 @@ const zhDetailLabels = {
   exampleLabel: "示例需求",
   databaseStats: "数据库统计",
   catalogPagination: "材料目录翻页",
+  materialPage: "材料页码",
   closeDetails: "关闭详情",
   auditToken: "管理员令牌",
   auditOpen: "进入审计",
@@ -686,7 +688,6 @@ const zhDetailLabels = {
   keyDifferences: "\u5173\u952e\u5dee\u5f02",
   strengthsWeaknesses: "\u5f3a\u9879\u4e0e\u5f31\u9879",
   recommendedUseCases: "\u63a8\u8350\u4f7f\u7528\u573a\u666f",
-  examples: ["\u65b0\u80fd\u6e90\u6c7d\u8f66\u7535\u6c60\u5bc6\u5c01\u5708", "\u900f\u660e\u6297\u51b2\u51fb\u9632\u62a4\u7f69", "\u8010\u5316\u5b66\u8150\u8680\u5bc6\u5c01\u6750\u6599"],
   propertyOptions: {
     all: "\u7efc\u5408",
     "high-temp": "\u8010\u70ed",
@@ -1773,8 +1774,27 @@ function rememberGradeSelection() {
 }
 
 function previousFamilySearch() {
-  const value = window.history.state?.familySearch;
-  return state.route === "materials" && typeof value === "string" && value.length <= 120 ? value : "";
+  const entry = window.history.state;
+  const value = entry?.familySearch;
+  if (state.route === "materials" && entry?.route === "materials" &&
+      typeof value === "string" && value.length <= 120 && !/[\r\n]/.test(value)) return value;
+}
+
+function restoreFamilySearch(value) {
+  if (value === undefined) return false;
+  elements.searchInput.value = value;
+  const query = value.trim().toLowerCase();
+  if (query === state.query) return false;
+  state.query = query;
+  return true;
+}
+
+function forgetFamilySearch() {
+  // Once edited, the old family lookup must not reappear on refresh. Keep
+  // new, arbitrary catalog input out of history until a family is opened.
+  if (previousFamilySearch() !== undefined) {
+    window.history.replaceState({ route: state.route, grades: window.history.state.grades }, "");
+  }
 }
 
 function restoreGradeSelection() {
@@ -1844,7 +1864,10 @@ function setRoute(route, options = {}) {
     ? options.family : null;
   const path = pathFromRoute(state.route) + (family ? `?family=${family}` : "");
   if (options.replace) {
-    window.history.replaceState({ route: state.route, grades: gradeSelection() }, "", path);
+    // Restore before replacing the entry and before the first catalog fetch.
+    const familySearch = previousFamilySearch();
+    restoreFamilySearch(familySearch);
+    window.history.replaceState({ route: state.route, grades: gradeSelection(), familySearch }, "", path);
   } else if (window.location.pathname + (window.location.search || "") !== path) {
     window.history.pushState({ route: state.route, grades: gradeSelection() }, "", path);
   }
@@ -2442,11 +2465,9 @@ function bindEvents() {
 
   window.addEventListener("popstate", () => {
     state.route = routeFromPath(window.location.pathname);
-    const familySearch = previousFamilySearch();
-    if (familySearch && elements.searchInput.value !== familySearch) {
-      elements.searchInput.value = familySearch;
-      state.query = familySearch.trim().toLowerCase();
+    if (restoreFamilySearch(previousFamilySearch())) {
       window.clearTimeout(materialSearchTimer);
+      resetMaterialsPage(true);
       loadPublicMaterialPage(1);
     }
     if (!catalogInitializing && !catalogLoadError) rememberGradeSelection();
@@ -2523,6 +2544,7 @@ function bindEvents() {
   });
 
   elements.searchInput.addEventListener("input", (event) => {
+    forgetFamilySearch();
     state.query = event.target.value.trim().toLowerCase();
     resetMaterialsPage(true);
     renderFamilySearchResults();
@@ -2600,6 +2622,7 @@ function bindEvents() {
   });
 
   elements.resetButton.addEventListener("click", () => {
+    forgetFamilySearch();
     state.query = "";
     state.category = "all";
     state.property = "all";
@@ -4026,6 +4049,35 @@ function renderFamilySearchResults() {
   });
 }
 
+function renderFamilyStudies(id) {
+  const zh = state.language === "zh";
+  const studies = window.MatFinderPolymerFamilies.familyStudies(id, state.language);
+  if (!studies.length) return "";
+  return `
+    <section class="family-studies">
+      <h3>${zh ? "研究样品对照" : "Research sample comparisons"}</h3>
+      <p>${zh ? "仅用于理解试验差异，不代表家族典型范围，也不参与工程选材。"
+        : "For learning only. These samples do not establish family ranges and are excluded from grade matching."}</p>
+      ${studies.map(study => {
+        const location = zh ? study.location.replace(/Tables? /, "表 ").replace("Figure ", "图 ") : study.location;
+        return `<details class="family-study">
+          <summary>${escapeHtml(study.title)}</summary>
+          <p class="study-context">${escapeHtml(study.context)}</p>
+          <table aria-label="${escapeAttribute(study.title)}">
+            <thead><tr>${study.columns.map(col => `<th scope="col">${escapeHtml(col)}</th>`).join("")}</tr></thead>
+            <tbody>${study.rows.map(([sample, ...cells]) => `<tr><th scope="row">${escapeHtml(sample)}</th>${
+              cells.map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody>
+          </table>
+          <p class="study-source">${escapeHtml(study.authors)} · ${escapeHtml(location)} ·
+            <a href="https://doi.org/${escapeAttribute(study.doi)}" rel="noreferrer">DOI ${escapeHtml(study.doi)}</a><br>
+            ${zh ? "据原文选取、翻译并整理" : "Selected and adapted from the original"} ·
+            <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>
+          </p>
+        </details>`;
+      }).join("")}
+    </section>`;
+}
+
 function renderFamilyLearningPages() {
   if (!elements.familyLearningGrid) return;
   const { thermalTerms, familyTerm, propertyName, reviewedRange } = window.MatFinderPolymerFamilies;
@@ -4054,9 +4106,12 @@ function renderFamilyLearningPages() {
     const pending = missing.length ? `
       <p class="family-ranges-pending"><strong>${zh ? "尚未收录经复核的范围" : "No reviewed range recorded"}</strong>
       <br>${escapeHtml(missing.join(zh ? "、" : ", "))}</p>` : "";
-    const learningSources = family.learningSources.length
-      ? family.learningSources.map((source) => `<li>${escapeHtml(source.sourceTitle)}</li>`).join("")
-      : `<li>${escapeHtml(t("familySourcesPending"))}</li>`;
+    // Only turn reviewed local guide URLs into links. Never follow arbitrary
+    // URLs from a stale or malformed catalog response.
+    const local = window.MatFinderPolymerFamilies.families.find(item => item.familyId === family.familyId);
+    const guides = local?.learningSources || [];
+    const learningSources = guides.map(source => `<li>
+      <a href="${escapeAttribute(source.sourceUrl)}" rel="noreferrer">${escapeHtml(source.sourceTitle)}</a></li>`).join("");
     return `
       <article class="family-learning-card" id="${escapeAttribute(family.familyId)}">
         <div class="card-head">
@@ -4074,14 +4129,15 @@ function renderFamilyLearningPages() {
             ${typicalRows ? `<ul>${typicalRows}</ul>` : ""}${pending}</section>
           ${sections.map(([key, label]) => `<section><h3>${label}</h3><ul>${list(family[key])}</ul></section>`).join("")}
         </div>
+        ${renderFamilyStudies(family.familyId)}
         <section class="thermal-term-grid">
           ${Object.values(thermalTerms).map((term) => `
             <div><strong>${escapeHtml(term.label)}</strong><p>${escapeHtml(zh ? term.zh : term.en)}</p></div>
           `).join("")}
         </section>
-        <section>
-          <h3>${state.language === "zh" ? "学习来源" : "Learning sources"}</h3>
-          <ul>${learningSources}</ul>
+        <section class="family-guide">
+          <h3>${zh ? "热分析参考资料" : "Thermal analysis references"}</h3>
+          <ul>${learningSources || `<li>${escapeHtml(t("familySourcesPending"))}</li>`}</ul>
         </section>
         <p class="family-warning">${escapeHtml(t("familyTypicalWarning"))}</p>
       </article>
@@ -5063,7 +5119,7 @@ function renderMaterialsPagination(totalItems, totalPages) {
   });
 
   const select = document.createElement("select");
-  select.setAttribute("aria-label", "Material page");
+  select.setAttribute("aria-label", t("materialPage"));
   for (let page = 1; page <= totalPages; page += 1) {
     const option = document.createElement("option");
     option.value = String(page);
