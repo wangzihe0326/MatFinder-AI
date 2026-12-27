@@ -16,6 +16,7 @@ const families = [
 const propertyKeys = [
   "density",
   "tensile_strength",
+  "yield_strength",
   "flexural_strength",
   "impact_strength",
   "elongation",

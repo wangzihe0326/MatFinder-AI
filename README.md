@@ -292,6 +292,11 @@ unit `1`. The importer records conversions for °F, °C, ℃, psi and 兆帕 in
 evidence fingerprints. Existing K, GPa and kg/m3 measurements keep their
 original units. No demo fixture changes catalog eligibility or readiness.
 
+Record yield strength or tensile stress at yield as `yield_strength` with its
+own source, test standard and conditions. Preserve `tensile_strength` for
+separately reported tensile strength. The [entry guide](data/templates/README.md)
+describes supported units and the distinction between these measurements.
+
 ## Database Workflow
 
 ### Canonical offline lifecycle

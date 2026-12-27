@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from real_material_importer import (
@@ -188,6 +189,20 @@ def unit_fixture():
 
 
 for key, value, unit, code in [
+    ("yield_strength", 50, "K", "unit_dimension_mismatch"),
+    ("yield_strength", 50, "%", "unit_dimension_mismatch"),
+    ("yield_strength", 50, None, "unit_invalid"),
+    ("yield_strength", 50, "MPa/m", "unit_invalid"),
+    ("yield_strength", None, "MPa", "property_value_missing"),
+    ("yield_strength", True, "MPa", "property_value_invalid"),
+    ("yield_strength", "50 MPa", "MPa", "property_value_invalid"),
+    ("yield_strength", "NaN", "MPa", "property_value_invalid"),
+    ("yield_strength", "Infinity", "psi", "property_value_invalid"),
+    ("yield_strength", 1e308, "GPa", "property_value_invalid"),
+    ("yield_strength", 0, "MPa", "property_value_invalid"),
+    ("yield_strength", -1, "兆帕", "property_value_invalid"),
+    ("yieldStrength", 50, "MPa", "property_key_invalid"),
+    ("yield_stress", 50, "MPa", "property_key_invalid"),
     ("tensile_strength", 65, "K", "unit_dimension_mismatch"),
     ("tensile_strength", 65, "°F", "unit_dimension_mismatch"),
     ("hdt", 125, "MPa", "unit_dimension_mismatch"),
@@ -213,6 +228,35 @@ for key, value, unit, code in [
     group["measurements"][0].update(value=value, unit=unit)
     errors, _ = validate_record(normalize_record(raw, 0), allow_test_fixtures=True)
     assert code in {e["code"] for e in errors}, (key, unit, errors)
+
+
+def yield_record(grade, value, unit, *, include_tensile=True):
+    record = fixture("TEST-ONLY-YIELD-" + grade)["materials"][0]
+    groups = record["properties"]
+    # Same document, standard and conditions. Only the property identifies
+    # which stress was measured, even if the reported values are identical.
+    tensile = groups[1]["measurements"][0]
+    if not include_tensile:
+        groups.pop(1)
+    groups.append({
+        "propertyKey": "yield_strength",
+        "measurements": [{**tensile, "value": value, "unit": unit}],
+    })
+    return record
+
+
+for changes, code in [
+    ({"testStandard": "ISO 527-1,-3"}, "test_standard_invalid"),
+    ({"testCondition": ""}, "property_high_overclaim"),
+    ({"testStandard": ""}, "property_high_overclaim"),
+    ({"valueType": "estimated"}, "estimated_value_forbidden"),
+    ({"sourceType": "generated"}, "source_type_not_importable"),
+    ({"sourceUrl": ""}, "source_url_invalid"),
+]:
+    record = yield_record("INVALID", 40, "MPa")
+    record["properties"][-1]["measurements"][0].update(changes)
+    errors, _ = validate_record(normalize_record(record, 0), allow_test_fixtures=True)
+    assert code in {e["code"] for e in errors}, (changes, errors)
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -583,6 +627,126 @@ print(
     "Real-material import-to-reader-to-recommendation, dry-run, idempotency, "
     "conflict, shared rollback, transaction, dimension and source-unit audit tests passed."
 )
+
+with tempfile.TemporaryDirectory() as directory:
+    database = Path(directory) / "yield-test-only.db"
+    database.touch()
+    prepare_database(database)
+    source = Path(directory) / "yield-test-only.json"
+    records = [
+        yield_record("BOTH", 40, "MPa"),
+        yield_record("ONLY", 0.04, "GPa", include_tensile=False),
+        yield_record("PSI", 6000, "psi"),
+        yield_record("EQUAL", 65, "兆帕"),
+    ]
+    duplicate = records[0]["properties"][-1]["measurements"]
+    duplicate[0]["testStandard"] = "ISO 527-1,-2"
+    duplicate.append({**duplicate[0], "testStandard": "ISO 527-1/-2"})
+    before = database.read_bytes()
+    write_fixture(source, {"materials": records + [yield_record("BAD", 50, "K")]})
+    try:
+        execute_import(database, source, allow_test_fixtures=True)
+        raise AssertionError("One invalid yield unit must reject the entire batch.")
+    except ImportValidationError as error:
+        assert [e["code"] for e in error.report["errors"]] == ["unit_dimension_mismatch"]
+    write_fixture(source, {"materials": records})
+    assert execute_import(database, source, dry_run=True)["status"] == "rejected"
+    plan = execute_import(database, source, dry_run=True, allow_test_fixtures=True)
+    assert plan["status"] == "ready", plan["errors"]
+    assert database.read_bytes() == before
+    result = execute_import(database, source, allow_test_fixtures=True)
+    assert result["status"] == "committed"
+    assert execute_import(database, source, allow_test_fixtures=True)["status"] == "already_imported"
+    expected_properties = sum(len(record["properties"]) for record in records)
+    assert plan["entityCounts"]["propertyEvidence"] == expected_properties
+    assert counts(database)["material_property_evidence"] == expected_properties
+    standards = result["standardNormalizations"]
+    assert standards == plan["standardNormalizations"] and len(standards) == 1
+    assert standards[0]["originalStandard"] == "ISO 527-1,-2"
+    assert standards[0]["testStandard"] == "ISO 527-1/-2"
+    conversions = result["unitConversions"]
+    assert conversions == plan["unitConversions"]
+    assert [(c["propertyKey"], c["originalUnit"], c["unit"]) for c in conversions] == [
+        ("yield_strength", "psi", "MPa"), ("yield_strength", "兆帕", "MPa"),
+    ]
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT DISTINCT catalog_visibility, tensile_strength FROM materials").fetchall() == [
+            ("review", None)
+        ]
+        rows = db.execute("""
+            SELECT p.value_numeric, p.unit, p.evidence_fingerprint, s.source_fingerprint
+              FROM material_property_evidence p JOIN evidence_sources s ON p.source_id = s.source_id
+             WHERE p.property_key = 'yield_strength' AND p.value_text IS NULL
+                 AND p.test_standard IN ('ASTM D638', 'ISO 527-1/-2') AND p.test_condition = '23 degC; dry'
+               AND p.conflict_status = 'none'
+        """).fetchall()
+        assert len(rows) == 4
+        assert db.execute("""
+            SELECT test_standard FROM material_property_evidence WHERE evidence_fingerprint = ?
+        """, (standards[0]["evidenceFingerprint"],)).fetchall() == [("ISO 527-1/-2",)]
+        for c in conversions:
+            assert (c["value"], c["unit"], c["evidenceFingerprint"], c["sourceFingerprint"]) in rows
+    subprocess.run(["node", "-e", r"""
+const assert = require("node:assert/strict");
+const { readMaterials } = require("./scripts/read-materials-sqlite.js");
+const { annotateMaterialQuality } = require("./material-quality.js");
+const context = { window: {} };
+require("node:vm").runInNewContext(require("node:fs").readFileSync("public/recommendation-engine.js", "utf8"), context);
+const engine = context.window.MatFinderAI;
+const materials = readMaterials(process.argv[1]).map(item => annotateMaterialQuality(item));
+const grade = name => materials.find(item => item.grade_name === "TEST-ONLY-YIELD-" + name);
+const check = (item, query) => engine.evaluateEvidenceRecommendation(
+  { ...item, catalog_visibility: "public" }, engine.parseRequirement(query)
+).bucket;
+const both = grade("BOTH"), only = grade("ONLY");
+assert.equal(both.evidence.properties.yield_strength.length, 1);
+assert.equal(both.evidence.properties.yield_strength[0].value, 40);
+assert.equal(both.evidence.properties.tensile_strength[0].value, 65);
+assert.equal(check(both, "yield strength >= 50 MPa"), "rejected");
+assert.equal(check(both, "tensile strength >= 50 MPa"), "verified");
+assert.equal(only.evidence.properties.yield_strength[0].unit, "GPa");
+assert.equal(only.evidence.properties.yield_strength[0].value, 0.04);
+assert.equal(check(only, "屈服强度至少 35 MPa"), "verified");
+assert.equal(check(only, "tensile strength >= 35 MPa"), "potential");
+assert.ok(Math.abs(grade("PSI").evidence.properties.yield_strength[0].value - 41.36854376) < 1e-7);
+for (const key of ["yield_strength", "tensile_strength"]) {
+  assert.equal(grade("EQUAL").evidence.properties[key][0].value, 65);
+}
+""", str(database)], cwd=ROOT, check=True)
+
+    for record, value in zip(records[:2], (100, 0.1)):
+        claims = record["properties"][-1]["measurements"]
+        claims.append({**claims[0], "value": value, "sourceUrl": "https://example.invalid/test-only-other"})
+    write_fixture(source, {"materials": records[:2]})
+    before_conflict = counts(database)
+    try:
+        execute_import(database, source, allow_test_fixtures=True, fail_after_entities=1)
+        raise AssertionError("Injected failure must abort the yield update.")
+    except RuntimeError as error:
+        assert "Injected importer rollback test failure" in str(error)
+    assert counts(database) == before_conflict
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT DISTINCT conflict_status FROM material_property_evidence").fetchall() == [("none",)]
+    conflict = execute_import(database, source, allow_test_fixtures=True)
+    assert conflict["counts"]["update"] == 2
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("""
+            SELECT property_key, unit, COUNT(*), COUNT(DISTINCT conflict_group_id)
+              FROM material_property_evidence WHERE conflict_status = 'conflicting'
+             GROUP BY property_key, unit ORDER BY unit
+        """).fetchall() == [("yield_strength", "GPa", 2, 1), ("yield_strength", "MPa", 2, 1)]
+        assert db.execute("""
+            SELECT value_numeric FROM material_property_evidence WHERE property_key='tensile_strength'
+        """).fetchall() == [(65,)] * 3
+    # Verify a complete last-in-first-out rollback. Recomputing earlier
+    # conflict flags after a partial rollback is a separate importer concern.
+    assert rollback_import(database, conflict["importBatchId"])["status"] == "rolled_back"
+    assert counts(database)["material_property_evidence"] == expected_properties
+    receipt = rollback_import(database, result["importBatchId"])
+    assert receipt["unitConversions"] == conversions
+    assert receipt["standardNormalizations"] == standards
+    assert all(n == 0 for name, n in counts(database).items() if name != "import_batches")
+    print("Independent yield evidence, MPa/GPa, conversions, recommendation, conflict and rollback PASS")
 
 # A single source document may describe two distinct grades. A certificate
 # scoped to the first must not qualify the second through a shared URL.

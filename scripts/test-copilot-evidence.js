@@ -13,9 +13,9 @@ const catalog = { generation, items: [], total: 0, facets: {
 const stats = { generation, polymerFamilies: 0, verifiedCommercialGrades: 0,
   verifiedPropertyDataPoints: 0, materialsAwaitingVerification: 0 };
 
-function grade(id, temp, hdt, load, tg, tm, use) {
-  const claim = (value, testStandard, testCondition) => ({
-    value, unit: "degC", testStandard, testCondition, valueType: "typical",
+function grade(id, temp, hdt, load, tg, tm, use, yieldStrength) {
+  const claim = (value, testStandard, testCondition, unit = "degC") => ({
+    value, unit, testStandard, testCondition, valueType: "typical",
     confidenceLevel: "high", verificationStatus: "verified", conflictStatus: "none", evidenceVersion: 3,
     source: { sourceTitle: id + " TDS", sourceType: "manufacturer", sourceUrl: "https://example.invalid/" + id }
   });
@@ -23,11 +23,15 @@ function grade(id, temp, hdt, load, tg, tm, use) {
     id, name: "Test PA66", abbr: "PA66", category: "Plastics", record_type: "commercial_grade",
     entityType: "commercial_grade", tags: [], uses: [use], notes: "", summary: "Synthetic only",
     // Deliberately disagree with evidence, so any legacy fallback fails the test.
-    maxTemp: 999, continuous_use_temperature: 999, tg: 999, tm: 999,
+    maxTemp: 999, continuous_use_temperature: 999, tg: 999, tm: 999, yield_strength: 999,
+    tensile: 91,
     data_quality: { level: "high", recommendation_eligible: true, reference_only: false, issues: [] },
     evidence: { properties: {
       continuous_use_temperature: [claim(temp, "UL 746B", "dry")],
       hdt: [claim(hdt, "ISO 75", load + " MPa")],
+      tensile_strength: [{ ...claim(91, "ASTM D638", "dry", "MPa"), propertyKey: "tensile_strength" }],
+      yield_strength: yieldStrength == null ? [] :
+        [{ ...claim(yieldStrength, "ISO 527", "23 °C", "MPa"), propertyKey: "yield_strength" }],
       glass_transition_temperature: tg == null ? [] : [claim(tg, "ISO 11357-2", "10 K/min")],
       melting_temperature: [claim(tm, "ISO 11357-3", "10 K/min")]
     }, certifications: [] }
@@ -35,7 +39,7 @@ function grade(id, temp, hdt, load, tg, tm, use) {
 }
 
 async function main() {
-  const a = grade("GRADE-A", 107, 125, 1.8, 56, 252, "Harnesses");
+  const a = grade("GRADE-A", 107, 125, 1.8, 56, 252, "Harnesses", 68);
   const b = grade("GRADE-B", 89, 95, 0.45, null, 240, "Connectors");
   const browser = await chromium.launch({ headless: true,
     ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
@@ -75,6 +79,12 @@ async function main() {
     const select = async id => {
       await page.evaluate(id => showDetail(id), id);
       assert.equal(await page.locator("[data-ask-copilot]").count(), 1, await page.innerText("#detailContent"));
+      const row = await page.innerText('#detailContent [data-property-key="yield_strength"]');
+      assert.match(row, /屈服强度|Yield strength/);
+      assert.match(row, id === a.id ? /68 MPa[\s\S]*ISO 527[\s\S]*23 °C[\s\S]*GRADE-A TDS/ :
+        /缺少物性数据|Property data unavailable/);
+      assert.doesNotMatch(row, /999|91 MPa|ASTM D638/);
+      assert.match(await page.innerText('#detailContent [data-property-key="tensile_strength"]'), /91 MPa/);
       await page.locator("[data-ask-copilot]").click();
       assert.ok((await page.innerText("#copilotContext")).includes(id));
       assert.equal(await conversation.locator(".copilot-message").count(), 0);
@@ -82,7 +92,77 @@ async function main() {
 
     assert.match(await page.innerText("#copilotLabel"), /规则问答/);
     assert.match(await ask("温度？"), /打开/);
+    await page.evaluate(async () => {
+      await toggleCompare("GRADE-A");
+      await toggleCompare("GRADE-B");
+    });
+    await page.click("#compareCountButton");
+    for (const language of ["en", "zh"]) {
+      await page.selectOption("#languageSelect", language);
+      const zh = language === "zh";
+      const row = page.locator("#compareTableWrap tbody tr").filter({ hasText: zh ? "屈服强度" : "Yield strength" });
+      assert.ok(await row.isVisible());
+      assert.match(await row.locator("td").first().innerText(), /68 MPa.*ISO 527.*23 °C.*GRADE-A TDS/);
+      assert.match(await row.locator("td").last().innerText(), zh ? /证据不足/ : /Insufficient evidence/);
+      assert.doesNotMatch(await row.innerText(), /91 MPa|999/);
+      const tensileRow = page.locator("#compareTableWrap tbody tr").filter({ hasText: zh ? "拉伸强度" : "Tensile strength" });
+      assert.deepEqual(await tensileRow.locator("td").allInnerTexts(), ["91 MPa", "91 MPa"]);
+    }
     await select(a.id);
+    for (const question of ["屈服应力", "屈服强度", "拉伸屈服", "拉伸屈服强度", "拉伸屈服应力",
+      "屈服拉伸强度", "拉伸强度（屈服）"]) {
+      const answer = await ask(question);
+      assert.match(answer, /屈服强度[\s\S]*已验证.*68 MPa.*ISO 527.*23 °C.*GRADE-A TDS/, question);
+      assert.doesNotMatch(answer, /91 MPa|拉伸强度/);
+    }
+    assert.match(await ask("拉伸强度和屈服强度分别是多少？"), /68 MPa[\s\S]*91 MPa/);
+    assert.match(await ask("拉伸强度"), /拉伸强度[\s\S]*91 MPa/);
+    assert.doesNotMatch(await ask("拉伸屈服应变"), /68 MPa|91 MPa/);
+    await page.selectOption("#languageSelect", "en");
+    await select(a.id);
+    for (const question of ["yield strength", "yield stress", "tensile yield stress", "tensile yield strength",
+      "tensile stress at yield", "Tensile Strength At Yield", "Tensile strength at the yield",
+      "tensile stress/strength at yield", "yield stress/strength"]) {
+      const answer = await ask(question);
+      assert.match(answer, /Yield strength[\s\S]*Verified.*68 MPa.*ISO 527.*23 °C.*GRADE-A TDS/, question);
+      assert.doesNotMatch(answer, /91 MPa|Tensile strength/);
+    }
+    assert.match(await ask("Tensile strength and tensile stress at yield?"), /68 MPa[\s\S]*91 MPa/);
+    const tensile = await ask("Tensile strength?");
+    assert.match(tensile, /91 MPa.*ASTM D638/);
+    assert.doesNotMatch(tensile, /68 MPa|Yield/);
+    assert.doesNotMatch(await ask("Tensile strain at yield?"), /68 MPa|91 MPa/);
+
+    // Exercise the same non-projected evidence in both Q&A and the rendered comparison.
+    const original = a.evidence.properties.yield_strength[0];
+    const checkYield = async (claims, expected, forbidden = /91 MPa|999/) => {
+      await page.evaluate(rows => {
+        state.activeMaterial.evidence.properties.yield_strength = rows;
+        renderCompare();
+      }, claims);
+      const answer = await ask("Yield stress?");
+      const cell = page.locator("#compareTableWrap tbody tr").filter({ hasText: "Yield strength" }).locator("td").first();
+      for (const text of [answer, await cell.textContent()]) {
+        assert.match(text, expected);
+        assert.doesNotMatch(text, forbidden);
+      }
+    };
+    await checkYield([original, { ...original, value: 70 }], /Multiple reported values[\s\S]*68 MPa[\s\S]*70 MPa/);
+    await checkYield([original, { ...original, value: 0.055, unit: "GPa", testCondition: "60 °C" }],
+      /Multiple test conditions[\s\S]*68 MPa.*23 °C[\s\S]*0\.055 GPa.*60 °C/);
+    await checkYield([{ ...original, verificationStatus: "unverified" }], /Reference only.*68 MPa/, /Verified/);
+    await checkYield([{ ...original, testCondition: "" }], /Reference only.*68 MPa.*Condition missing/, /Verified/);
+    await checkYield([original, { ...original, value: 70, conflictStatus: "conflicting" }],
+      /Conflicting evidence/, /MPa|Verified/);
+    await checkYield([{ ...original, verificationStatus: "quarantined" }], /Insufficient evidence/, /MPa|Verified/);
+    await checkYield([{ ...original, source: { ...original.source, sourceType: "generated" } }],
+      /Insufficient evidence/, /MPa|Verified/);
+    for (const invalid of [{ unit: "degC" }, { value: 0 }, { value: -15 }, { value: "N/A" }]) {
+      await checkYield([{ ...original, ...invalid }], /Insufficient evidence/, /MPa|degC|Verified/);
+    }
+    await checkYield([original], /Verified.*68 MPa/);
+    console.log("Yield conditions, multiple values, missing metadata, reference, conflict and quarantine PASS");
+    await page.selectOption("#languageSelect", "zh");
     assert.match(await ask("连续使用温度？"), /GRADE-A[\s\S]*107 degC.*UL 746B.*dry.*v3.*GRADE-A TDS/);
     assert.match(await ask("HDT 的载荷？"), /125 degC.*ISO 75.*1\.8 MPa/);
     assert.match(await ask("Tg 是多少？"), /56 degC.*ISO 11357-2/);
@@ -138,7 +218,12 @@ async function main() {
     console.log("F17 GRADE-A: 107 degC, HDT 125 at 1.8 MPa, Tg 56, Tm 252, Harnesses PASS");
 
     await select(b.id);
+    assert.match(await ask("拉伸屈服应力？"), /屈服强度.*证据不足/);
     await page.selectOption("#languageSelect", "en");
+    const missingYield = await ask("Tensile stress at yield?");
+    assert.match(missingYield, /Yield strength.*Insufficient evidence/);
+    assert.doesNotMatch(missingYield, /91 MPa|Tensile strength/);
+    console.log("Independent yield and tensile evidence: bilingual details, comparison, Q&A and missing yield PASS");
     assert.match(await page.innerText("#copilotLabel"), /Rule-based/i);
     assert.match(await ask("Temperature?"), /GRADE-B[\s\S]*89 degC.*GRADE-B TDS/);
     assert.match(await ask("HDT at 0.45 MPa?"), /95 degC.*0\.45 MPa/);

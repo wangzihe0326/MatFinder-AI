@@ -7,6 +7,7 @@ const {
   VALID_UNITS,
   PROPERTY_UNITS,
   numericEvidenceKey,
+  canonicalTestStandard,
   comparisonReading
 } = require("./evidence-model");
 
@@ -127,7 +128,7 @@ function validatePropertyClaim(claim, materialFamily, path, errors, warnings) {
     (Array.isArray(allowed) && !allowed.includes(claim.unit))))) {
     errors.push(problem("unit_invalid", `Unsupported unit: ${claim.unit}.`, path));
   }
-  if (claim.testStandard && !TEST_STANDARD_PATTERN.test(claim.testStandard)) {
+  if (claim.testStandard && !TEST_STANDARD_PATTERN.test(canonicalTestStandard(propertyKey, claim.testStandard))) {
     errors.push(problem("test_standard_invalid", `Invalid test standard format: ${claim.testStandard}.`, path));
   }
 
@@ -141,7 +142,9 @@ function validatePropertyClaim(claim, materialFamily, path, errors, warnings) {
   validateSource(claim.source || {}, `${path}.source`, errors, warnings, hasValue);
 
   const numeric = comparisonReading(propertyKey, claim);
-  if (hasValue && numericEvidenceKey(propertyKey) && numeric === null) {
+  if (propertyKey === "yield_strength" && numeric === null) {
+    errors.push(problem("property_value_invalid", "Yield strength requires a positive, finite stress measurement.", path));
+  } else if (hasValue && numericEvidenceKey(propertyKey) && numeric === null) {
     errors.push(problem("property_value_invalid", "Expected a finite measurement with compatible units.", path));
   }
   const range = familyRange(materialFamily, propertyKey);

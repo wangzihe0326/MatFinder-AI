@@ -33,6 +33,14 @@ source, identity claim, property claim, and certification claim.
 
 Null remains null. Unknown enum values use `unknown`. The reader does not attach a material-level source to a property unless the property claim explicitly carries that source.
 
+Yield strength (`yield_strength`) is a separate stress measurement available
+only from explicit property evidence. It has no legacy scalar and cannot fill
+the tensile strength projection, sort key, filter or quality requirement.
+Public engineering candidates carry its original evidence under the usual
+visibility and quarantine rules. Local rules compare compatible readings in
+MPa, preserving the stored unit, method, condition and evidence ID for display.
+The four canonical projections and external analysis allowlist are unchanged.
+
 ## Evidence versions and conflicts
 
 New evidence is append-only. An update never overwrites a prior property or

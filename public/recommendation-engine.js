@@ -76,6 +76,11 @@
   // Specific tests precede generic service-temperature words. A pressure is not
   // intrinsically a tensile strength, and a temperature is not intrinsically a CUT.
   const hdtPattern = /热变形(?:温度)?|heat (?:deflection|distortion) temperature|(?<![a-z])hdt(?![a-z])/i;
+  const yieldStrengthPattern = /(?:拉伸\s*)?屈服\s*(?:拉伸\s*)?(?:应力|强度)|拉伸\s*屈服(?!\s*(?:应变|伸长|延伸))|拉伸(?:应力|强度)\s*[（(]\s*屈服\s*[)）]|\b(?:tensile[-_\s]+)?yield[-_\s]+(?:stress|strength)(?![a-z])|\btensile[-_\s]+(?:strength|stress)[-_\s]+at[-_\s]+(?:the[-_\s]+)?yield(?![a-z])/i;
+  const yieldStrengthTerms = new RegExp(yieldStrengthPattern.source, "gi");
+  function removeYieldStrengthTerms(text) {
+    return String(text ?? "").replace(yieldStrengthTerms, " ");
+  }
   const engineeringProperties = [
     ["hdt", "hdt", "heat deflection temperature", "degC", hdtPattern],
     ["tg", "glass_transition_temperature", "glass transition temperature", "degC", /玻璃化(?:转变)?温度|glass[- ]transition(?: temperature)?|(?<![a-z])tg(?![a-z])/i],
@@ -85,7 +90,7 @@
     ["flexuralStrength", "flexural_strength", "flexural strength", "MPa", /(?:弯曲|抗弯)强度|(?:flexural|bending) strength/i],
     ["tensileModulus", "tensile_modulus", "tensile modulus", "MPa", /拉伸(?:弹性)?模量|tensile modulus/i],
     ["compressiveStrength", "compressive_strength", "compressive strength", "MPa", /(?:压缩|抗压)强度|compress(?:ive|ion) strength/i],
-    ["yieldStrength", "yield_strength", "yield strength", "MPa", /(?:拉伸)?屈服(?:应力|强度)|(?:tensile )?yield (?:stress|strength)|tensile (?:strength|stress) at yield/i],
+    ["yieldStrength", "yield_strength", "yield strength", "MPa", yieldStrengthPattern],
     ["strength", "tensile_strength", "tensile strength", "MPa", /(?:拉伸|抗拉)(?:应力|强度)|tensile (?:strength|stress)|(?<![a-z])ts(?![a-z])/i],
     ["impact", "impact_strength", "impact strength", "kJ/m2", /抗?冲击(?:强度|韧性)|impact (?:strength|resistance)/i],
     ["lightweight", "density", "density", "g/cm3", /密度|\bdensity\b/i],
@@ -100,14 +105,15 @@
   // ISO 75-2:2013, methods A/B/C. ASTM D648 uses different stresses.
   // https://www.iso.org/standard/55653.html
   const hdtStress = { A: 1.8, B: 0.45, C: 8 };
-  function normalizeHdtTerms(value) {
+  function normalizeEngineeringTerms(value) {
     // The comma between ISO parts belongs to the citation, not a new clause.
-    return String(value ?? "").replace(/\bISO\s*75-1\s*[,，]\s*-2(?!\d)/gi, "ISO 75-1/-2")
+    return String(value ?? "").replace(/\bISO\s*(?:75|527)-\d+(?:\s*[,，/]\s*-\d+)+/gi,
+      citation => citation.replace(/\s*[,，/]\s*(?=-\d)/g, "/"))
       .replace(/热变型温度/g, "热变形温度")
       .replace(/\btemperature of deflection under load\b/gi, "heat deflection temperature");
   }
   function hdtMethod(value) {
-    const text = normalizeHdtTerms(value).normalize("NFKC").replace(/\ba\s+(?=(?:minimum|maximum|value|temperature|load)\b)/gi, "");
+    const text = normalizeEngineeringTerms(value).normalize("NFKC").replace(/\ba\s+(?=(?:minimum|maximum|value|temperature|load)\b)/gi, "");
     const methods = [...text.matchAll(/(?:(?<![a-z])hdt|heat (?:deflection|distortion) temperature|热变形(?:温度)?|ISO\s*75(?:-1\/-2|-2)?(?::\d{4})?|\bmethod|方法)\s*[-/(:]?\s*([a-z])(?![a-z0-9])|(?<![a-z])([a-z])\s*法/gi)];
     if (!methods.length) return null;
     const labels = methods.map(m => (m[1] || m[2]).toUpperCase());
@@ -146,7 +152,7 @@
 
   // A specimen dimension is not a property threshold. Extract it before
   // tokenizing measurements, and require the same dimension on the evidence.
-  const specimenThickness = /(?<![\d.])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*-?\s*(?:mm(?![a-z0-9^])|毫米)/gi;
+  const specimenMeasurement = /(?<![\d.])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*-?\s*(?:mm(?![a-z0-9^])|毫米)(\s*\/\s*(?:min(?![a-z0-9])|分钟))?(?!\s*\/)/gi;
   const sampleState = /调湿(?:态|后)?|湿态|湿润状?态|干态|干燥(?:状态|态|后)?|\b(?:dry|wet|conditioned)(?:[- ](?:state|condition))?\b/gi;
   function canonicalState(token) {
     if (/^dry|^干/i.test(token)) return "dry";
@@ -155,13 +161,26 @@
   }
 
   function specimenContext(text, assign) {
-    return text.replace(specimenThickness, (_, mm) => {
-      assign("thicknessMm", Number(mm));
+    return text.replace(specimenMeasurement, (_, mm, perMinute) => {
+      assign(perMinute ? "speedMmPerMin" : "thicknessMm", Number(mm));
       return " ";
     }).replace(sampleState, token => {
       assign("state", canonicalState(token));
       return " ";
     });
+  }
+
+  // Only an explicitly labelled relative humidity is a test condition.
+  // A percentage alone may describe a different property (e.g. strain).
+  function yieldHumidityContext(text, assign) {
+    return text.replace(/(?<![\d.])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*%\s*RH\b/gi,
+      (match, value, index, source) => {
+        const exact = !inexactLoadPrefix.test(source.slice(0, index)) &&
+          !/^\s*(?:[±~]|以上|以下|以内|\b(?:max|min)\b)/i.test(source.slice(index + match.length));
+        const rh = Number(value);
+        assign("humidityPercent", exact && rh >= 0 && rh <= 100 ? rh : NaN);
+        return " ";
+      });
   }
 
   function ambiguousSpecimen(text) {
@@ -217,9 +236,10 @@
         continue;
       }
       const specimenClause = !/阻燃|耐燃|\b(?:flame|ul[- ]?94|v[- ]?[012])\b/i.test(fragment) &&
-        (fragment.match(sampleState) || fragment.normalize("NFKC").match(specimenThickness) ||
+        (fragment.match(sampleState) || fragment.normalize("NFKC").match(specimenMeasurement) ||
           /保证|保底|担保|\bguarantee(?:d|s)?\b/i.test(fragment));
       if (contextOnly.test(fragment) || specimenClause || fragment.match(standardPattern) ||
+          (current?.property[0] === "yieldStrength" && /^(?:[+-]?[\d.]+\s*(?:°\s*C|degC|℃|%\s*RH\b))/i.test(fragment)) ||
           (/^(?:(?:test\s+)?method\b|方法|[a-z]\s*法)/i.test(fragment) && hdtMethod(fragment)) ||
           (current?.property[0] === "hdt" && /^[-+.\d]+\s*(?:°|deg|℃|℉|K|C|MPa)/i.test(fragment)) ||
           (current && /^(?:[-+.\d]+\s*(?:°\s*C|degC|℃|C)\s*(?:dry|wet|conditioned|干态|湿态|调湿态)|[-+.\d]+\s*MPa\s*(?:负荷|载荷))/i.test(fragment))) {
@@ -278,6 +298,11 @@
       if (/(?:不|无法|不能|无需|无须)保证|\b(?:not|no|without)\s+(?:a\s+)?guarantee/i.test(text)) context.issue = clarify;
       if (ambiguousSpecimen(text)) context.issue = clarify;
       text = specimenContext(text, assign);
+      if (id === "yieldStrength") {
+        text = yieldHumidityContext(text, assign);
+        if (Number.isNaN(context.humidityPercent)) context.issue = clarify;
+      }
+      if (context.speedMmPerMin != null && !(context.speedMmPerMin > 0 && Number.isFinite(context.speedMmPerMin))) context.issue = clarify;
       if (context.thicknessMm != null) {
         if (!(context.thicknessMm > 0 && Number.isFinite(context.thicknessMm))) context.issue = clarify;
         text = text.replace(/(?:试样|样条|样品)?厚度|试样|样条|样品|\b(?:sample|specimen|thickness|thick)\b/gi, " ");
@@ -315,7 +340,8 @@
         const after = text.slice(explicitTest.index + explicitTest[0].length);
         const [test] = after.split(/[,;]|(?=[<>≤≥=]|不低于|不超过|至少|at least)/i);
         if (test.trim()) assign("testCondition", test.trim());
-        else if (!context.loadMpa && !context.thicknessMm && !context.state) context.issue = clarify;
+        else if (!context.loadMpa && !context.thicknessMm && !context.speedMmPerMin && !context.state &&
+          context.humidityPercent == null) context.issue = clarify;
         text = before + " " + after.slice(test.length);
       }
       if (unit !== "degC" && propertyKey) {
@@ -670,6 +696,8 @@
   // prohibition. Keep the original wording for numeric parsing and reporting.
   function propertyIntent(text) {
     return text
+      // Consume only the yield phrase. A separate tensile request still counts.
+      .replace(yieldStrengthTerms, " yield strength ")
       .replace(/\b(?:thermal(?:ly)?|heat)[- ]+(?:non[- ]?)?(?:conductive|insulat(?:ion|or|ing))\b|\bconductive heat transfer\b|热绝缘/gi, " thermal ")
       .replace(/(?:不能|不得|不可|不应|不允许|不准|禁止|没有|无|不|非)\s*(?:具有|具备|有|能)?\s*导电性?/g, " 电绝缘 ")
       .replace(/\b(?:(?:(?:(?:must|shall|should|does|do|can)\s+)?not|cannot|(?:ca|do|does|must|should)n['’]t)\s+(?:be\s+)?|non[-\s]?|no\s+)(?:(?:electrically[-\s]+)?conductive|conduct electricity|electrical conductivity)\b/gi, " electrical insulation ");
@@ -723,6 +751,7 @@
     ["weather", "weather resistant", "weather_resistance", /耐候|户外|室外|\b(?:weather(?:ing)?|outdoor|outside|ozone)\b/i],
     ["waterproof", "waterproof or low moisture", "water_absorption", /防水|耐水|低吸水|防潮|\b(?:waterproof|water[- ]resistant|low moisture|low water absorption)\b/i],
     ["lightweight", "lightweight", "density", /轻量|低密度|轻质|减重|\b(?:light[- ]?weight|low density|weight saving|lighter)\b/i],
+    ["yieldStrength", "yield strength", "yield_strength", yieldStrengthPattern],
     ["strength", "high strength", "tensile_strength", /高强|拉伸强度|抗拉强度|\b(?:high[- ]strength|strong|tensile strength)\b/i],
     ["wear", "wear resistance", "wear_resistance", /耐磨|抗磨|\b(?:wear|abrasion|friction)\b/i],
     ["flame", "flame resistance", "flame_rating", /阻燃|耐燃|防火|自熄|\b(?:flame|fire[- ]resistant|self[- ]extinguishing|flammability|v[- ]?[012])\b/i],
@@ -754,6 +783,11 @@
       .replace(/[\s、/+&和或与及]|\b(?:AND|OR)\b/g, "");
   }
 
+  const quantitativeTail = new RegExp(
+    /(?:\s|且|并且|且要求|但|和|、|\band\b)*/.source +
+    "(?=(?:" + yieldStrengthPattern.source + "|拉伸强度|抗拉强度|热变形温度|连续使用温度|密度|tensile strength|HDT|density)" +
+    /\s*(?:必须|至少|不低于|不超过|大于|小于|at least|at most|[<>≤≥=]|\d)/.source + ")", "i"
+  );
   // Keep opt-outs and preferences out of every downstream hard parser.
   function requirementIntent(query) {
     const required = [], preferences = [], waived = [], exclusions = [], requiredFamilies = [], unresolved = [];
@@ -771,7 +805,7 @@
     const clauses = (sort ? query.slice(0, sort.index) : query)
       .replace(/(?:但是?|然而|\bbut\b)/gi, ";")
       .replace(/([，,、;；。]|并且|且|同时|以及|\band\b|和|或)\s*(?=(?:不要求|不需要|无需|禁|排除|不要|不能|不可|不得|不准|必须|需要|要求|优先|avoid|no need|exclude|must|cannot|prefer|without))/gi, ";")
-      .split(/([，;；。\n]|,(?!\d)|(?<=\S)\s+(?:but|with)\s+(?=(?:tensile|TS|density|hdt|thermal|must)\b))/i);
+      .split(/([，;；。\n]|,(?!\d)|(?<=\S)\s+(?:but|with)\s+(?=(?:tensile|yield|TS|density|hdt|thermal|must)\b))/i);
     for (let i = 0; i < clauses.length; i += 2) {
       let part = clauses[i].trim();
       if (!part) continue;
@@ -824,7 +858,7 @@
       }
       // A separately named quantitative requirement stays required even if
       // there was no punctuation between it and a rejected material.
-      const tail = part.match(/(?:\s+|且|并且|且要求|但|和|、|\band\b)*(?=(?:拉伸强度|抗拉强度|热变形温度|连续使用温度|密度|tensile strength|HDT|density)\s*(?:必须|至少|不低于|不超过|大于|小于|at least|at most|[<>≤≥=]|\d))/i);
+      const tail = part.match(quantitativeTail);
       if (tail?.index > 0 && (fam.length || propertyTerms.some(t => t.pattern.test(part.slice(0, tail.index))))) {
         required.push(part.slice(tail.index));
         part = part.slice(0, tail.index).trim();
@@ -874,6 +908,8 @@
       bound.loadMpa != null ? "@ " + bound.loadMpa + " MPa" : null,
       bound.hdtMethod ? "HDT " + bound.hdtMethod : null,
       bound.testStandard, bound.testCondition,
+      bound.humidityPercent != null ? bound.humidityPercent + "% RH" : null,
+      bound.speedMmPerMin != null ? bound.speedMmPerMin + " mm/min" : null,
       bound.thicknessMm != null ? bound.thicknessMm + " mm" : null,
       language === "zh" ? ({ dry: "干态", wet: "湿态", conditioned: "调湿态" })[bound.state] : bound.state,
       bound.guaranteed ? (language === "zh" ? "保证值" : "guaranteed") : null].filter(Boolean).join(" · ");
@@ -882,7 +918,7 @@
   function parseRequirement(description) {
     const query = String(description || "").trim();
     if (requirementParseCache.has(query)) return requirementParseCache.get(query);
-    const intent = requirementIntent(normalizeHdtTerms(query));
+    const intent = requirementIntent(normalizeEngineeringTerms(query));
     const text = intent.required;
     const numericConstraints = parseNumericRequirements(text, intent.sortRequest);
     const certificationRequirements = extractCertificationRequirements(text);
@@ -891,8 +927,7 @@
     }));
     const terms = propertyIntent(text);
     for (const { id, label, propertyKey, pattern } of propertyTerms) {
-      const yieldOnly = id === "strength" && criteria.some(c => c.id === "yieldStrength") && !/高强|high[- ]strength/i.test(text);
-      if (!yieldOnly && pattern.test(terms) && !criteria.some(c => c.propertyKey === propertyKey)) {
+      if (pattern.test(terms) && !criteria.some(c => c.propertyKey === propertyKey)) {
         criteria.push({ id, label, propertyKey });
       }
     }
@@ -981,7 +1016,7 @@
 
   function standardKey(text) {
     // Whitespace is insignificant, but a part number or edition is not.
-    return normalizeHdtTerms(text).normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+    return normalizeEngineeringTerms(text).normalize("NFKC").toLowerCase().replace(/\s+/g, "");
   }
 
   function conditionKey(text) {
@@ -1005,7 +1040,13 @@
       readings[key] = value;
     };
     let actual = specimenContext(supplied, collect);
+    if (bound.propertyKey === "yield_strength") {
+      actual = yieldHumidityContext(actual, collect);
+      if (Number.isNaN(readings.humidityPercent) ||
+          (bound.humidityPercent != null && bound.humidityPercent !== readings.humidityPercent)) return false;
+    }
     if (bound.thicknessMm != null && bound.thicknessMm !== readings.thicknessMm) return false;
+    if (bound.speedMmPerMin != null && bound.speedMmPerMin !== readings.speedMmPerMin) return false;
     if (bound.state && bound.state !== readings.state) return false;
     if (ambiguous || ambiguousSpecimen(supplied)) return false;
     if (bound.loadMpa != null) {
@@ -1023,6 +1064,11 @@
       if (!requested || !(" " + conditionKey(actual) + " ").includes(" " + requested + " ")) return false;
     }
     return true;
+  }
+
+  function validYieldMeasurement(claim) {
+    const mpa = convertEngineeringValue(claim?.value, claim?.unit, "MPa");
+    return Number.isFinite(mpa) && mpa > 0;
   }
 
   function compareMeasurement(claim, bound) {
@@ -1057,7 +1103,7 @@
     };
     const gap = (explanation, status = "unverifiable") => ({ ...base, status, explanation });
     if (bound?.issue) return gap(bound.issue);
-    if (!bound && ["heat", "hdt", "strength", "lightweight", "impact", "waterproof"].includes(id)) {
+    if (!bound && ["heat", "hdt", "strength", "yieldStrength", "lightweight", "impact", "waterproof"].includes(id)) {
       return gap("The requirement has no explicit threshold. Specify a measurable limit and test conditions.");
     }
     if (id === "electrical" || id === "conductive") {
@@ -1126,6 +1172,7 @@
     const numericEngineeringProperties = new Set([
       "density",
       "tensile_strength",
+      "yield_strength",
       "hdt",
       "continuous_use_temperature",
       "glass_transition_temperature",
@@ -1143,6 +1190,7 @@
       ["manufacturer", "official_datasheet", "academic", "distributor"].includes(source.sourceType) &&
       hasDocumentSource(source);
     if (!sourceVerified) return false;
+    if (propertyKey === "yield_strength" && !validYieldMeasurement(claim)) return false;
     if (numericEngineeringProperties.has(propertyKey)) {
       return Boolean(claim.testStandard && claim.testCondition);
     }
@@ -1382,6 +1430,8 @@
     orderVerified,
     hdtMethod,
     matchesHdtMethod,
+    removeYieldStrengthTerms,
+    validYieldMeasurement,
     parseRequirement,
     describeNumeric,
     scoreMaterial,

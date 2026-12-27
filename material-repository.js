@@ -1987,7 +1987,7 @@ const RECOMMENDATION_PROPERTY_KEYS = Object.freeze([
 const ENGINEERING_PROPERTY_KEYS = Object.freeze([
   ...RECOMMENDATION_PROPERTY_KEYS, "glass_transition_temperature", "melting_temperature",
   "flexural_strength", "thermal_conductivity", "elongation", "electrical_insulation",
-  "electrical_conductivity", "waterproof_sealing"
+  "electrical_conductivity", "waterproof_sealing", "yield_strength"
 ]);
 
 function recommendationCandidateFromMaterial(material) {

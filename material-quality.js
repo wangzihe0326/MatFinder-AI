@@ -1,5 +1,6 @@
 const {
   PROPERTY_DEFINITIONS,
+  canonicalTestStandard,
   comparisonReading,
   numericEvidenceKey,
   normalizeValueType,
@@ -302,7 +303,7 @@ function evidenceConflictIssues(evidence) {
       // Impact energy per unit length cannot be compared with energy per area.
       const key = JSON.stringify([
         numeric && propertyKey !== "impact_strength" ? PROPERTY_UNITS[propertyKey][0] : claim.unit || "unknown",
-        normalizeText(claim.testStandard),
+        normalizeText(canonicalTestStandard(propertyKey, claim.testStandard)),
         normalizeText(claim.testCondition),
         normalizeText(claim.specimen),
         normalizeText(claim.state)

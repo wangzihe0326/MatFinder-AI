@@ -25,20 +25,25 @@ function expectOne(query, propertyKey, op, value, upper) {
   checks++;
   return bound;
 }
-function evaluate(query, propertyKey, value, unit, overrides = {}) {
+function reading(propertyKey, value, unit, overrides = {}) {
   const isHdt = propertyKey === "hdt";
-  const claim = {
+  return {
     propertyKey, value, unit, valueType: "typical", verificationStatus: "verified", confidenceLevel: "high",
     testStandard: isHdt ? "ASTM D648" : "ASTM D638", testCondition: isHdt ? "1.8 MPa" : "23 degC",
     source: { sourceType: "manufacturer", sourceTitle: "Fixture only", sourceUrl: "https://example.invalid/fixture" },
     ...overrides
   };
+}
+function evaluateProperties(query, properties) {
   const fixture = {
     id: "synthetic", name: "Synthetic",
     data_quality: { level: "high", confidence_level: "high", verification_status: "verified", recommendation_eligible: true },
-    evidence: { properties: { [propertyKey]: [claim] } }
+    evidence: { properties }
   };
   return engine.evaluateEvidenceRecommendation(fixture, engine.parseRequirement(query));
+}
+function evaluate(query, propertyKey, value, unit, overrides) {
+  return evaluateProperties(query, { [propertyKey]: [reading(propertyKey, value, unit, overrides)] });
 }
 
 const strength = "tensile_strength";
@@ -263,5 +268,96 @@ for (const [testCondition, state, specimen, expected] of [
 ]) assert.equal(evaluate(wet, strength, 70, "MPa", { testCondition, state, specimen }).bucket, expected);
 for (const [query, reading] of [["TS ≥ 50 MPa, wet and dry", "wet"], ["TS ≥ 50 MPa, 1 mm, 4 mm", "4 mm"]]) {
   assert.notEqual(evaluate(query, strength, 70, "MPa", { testCondition: reading }).bucket, "verified");
+}
+
+// A yield reading is distinct from ordinary tensile strength, including in
+// phrases with a shared prefix. Exercise both sides of the threshold in MPa.
+const yieldKey = "yield_strength";
+assert.equal(engine.removeYieldStrengthTerms("拉伸屈服、拉伸强度、tensile strength at the yield"), " 、拉伸强度、 ");
+for (const strain of ["拉伸屈服应变", "拉伸屈服伸长率", "拉伸屈服延伸率", "tensile strain at yield"]) {
+  assert.equal(engine.removeYieldStrengthTerms(strain), strain);
+}
+for (const name of [
+  "屈服应力", "拉伸屈服", "拉伸屈服强度", "屈服拉伸强度", "拉伸强度（屈服）", "yield stress",
+  "tensile yield strength", "tensile stress at yield", "tensile strength  at  yield", "tensile strength at the yield point"
+]) {
+  const query = name + " ≥ 60 MPa";
+  expectOne(query, yieldKey, ">=", 60);
+  assert.deepEqual(Array.from(engine.parseRequirement(query).criteria, c => c.propertyKey), [yieldKey]);
+  assert.equal(evaluate(query, yieldKey, 0.06, "GPa").bucket, "verified", query);
+  assert.equal(evaluate(query, yieldKey, 59999, "kPa").bucket, "rejected", query);
+  assert.equal(evaluate(query, strength, 95, "MPa").requirementResults[0].status, "unknown", query);
+}
+const yieldQuery = "屈服强度 ≥ 60 MPa";
+const tensileQuery = "拉伸强度 ≥ 80 MPa";
+const both = { [strength]: [reading(strength, 85, "MPa")], [yieldKey]: [reading(yieldKey, 65, "MPa")] };
+assert.equal(evaluate(tensileQuery, yieldKey, 95, "MPa").requirementResults[0].status, "unknown");
+assert.equal(evaluate(yieldQuery, yieldKey, 95, "MPa", { propertyKey: strength }).bucket, "potential");
+for (const value of [0, "0", -1, "-0.002"]) {
+  const result = evaluate("屈服强度不超过 60 MPa", yieldKey, value, "MPa");
+  assert.equal(result.bucket, "potential");
+  assert.equal(result.requirementResults[0].status, "unverifiable");
+}
+assert.equal(evaluate("屈服强度不超过 60 MPa", yieldKey, 55, "MPa").bucket, "verified");
+assert.equal(evaluate("禁用 PC 且屈服应力 ≥ 60 MPa", yieldKey, 55, "MPa").bucket, "rejected");
+for (const query of [yieldQuery + "，" + tensileQuery, "tensile strength ≥ 80 MPa and tensile stress at yield ≥ 60 MPa"]) {
+  assert.equal(evaluateProperties(query, both).bucket, "verified", query);
+  for (const key of [strength, yieldKey]) {
+    const result = evaluateProperties(query, { ...both, [key]: [reading(key, 45, "MPa")] });
+    assert.equal(result.bucket, "rejected", query);
+    assert.equal(result.requirementResults.find(r => r.propertyKey === key).status, "not_satisfied");
+    assert.equal(result.requirementResults.find(r => r.propertyKey !== key).status, "satisfied");
+    assert.equal(evaluateProperties(query, { ...both, [key]: [] }).bucket, "potential", query);
+  }
+}
+for (const query of [yieldQuery + "，拉伸强度", tensileQuery + "，屈服应力", "tensile strength at yield"]) {
+  assert.equal(evaluateProperties(query, both).bucket, "potential", query);
+}
+for (const missing of [{ testStandard: "" }, { testCondition: "" }]) {
+  assert.equal(engine.claimIsVerifiable(reading(yieldKey, 65, "MPa", missing), yieldKey), false);
+  assert.equal(evaluate(yieldQuery, yieldKey, 65, "MPa", missing).bucket, "potential");
+}
+
+// The two parts of ISO 527, test speed, specimen thickness, state and
+// temperature must all be supported by the same reading.
+const qualified = yieldQuery + "，ISO 527-1,-2，干态，试验条件 23°C 4 mm 50 mm/min";
+const yieldBound = expectOne(qualified, yieldKey, ">=", 60);
+assert.equal(yieldBound.testStandard, "ISO 527-1/-2");
+assert.equal(yieldBound.thicknessMm, 4);
+assert.equal(yieldBound.speedMmPerMin, 50);
+assert.match(engine.describeNumeric(yieldBound), /50 mm\/min.*4 mm/);
+const qualifiedReading = reading(yieldKey, 65, "MPa", {
+  testStandard: "ISO 527-1/-2", testCondition: "dry; 50 mm/min; 23 °C", specimen: "4 mm"
+});
+for (const mismatch of [
+  { testStandard: "ISO 527-1" }, { testCondition: "conditioned; 50 mm/min; 23 °C" },
+  { testCondition: "dry; 5 mm/min; 23 °C" }, { testCondition: "dry; 50 mm/min; 123 °C" }, { specimen: "1 mm" }
+]) {
+  const other = { ...qualifiedReading, ...mismatch };
+  assert.equal(evaluateProperties(qualified, { [yieldKey]: [other] }).bucket, "potential");
+  assert.equal(evaluateProperties(qualified, { [yieldKey]: [qualifiedReading, { ...other, value: 45 }] }).bucket, "verified");
+  assert.equal(evaluateProperties(qualified, { [yieldKey]: [{ ...qualifiedReading, value: 45 }, other] }).bucket, "rejected");
+}
+assert.equal(evaluate(yieldQuery + "，50 mm/min", yieldKey, 65, "MPa", { testCondition: "50 mm" }).bucket, "potential");
+assert.equal(evaluate(yieldQuery + "，50 mm", yieldKey, 65, "MPa", { testCondition: "50 mm/min" }).bucket, "potential");
+for (const [requested, recorded] of [
+  ["ISO 527-1,-3", "ISO 527-1"], ["ISO 527-1,-2,-3", "ISO 527-1/-2"]
+]) {
+  assert.equal(evaluate(yieldQuery + "，" + requested, yieldKey, 65, "MPa", { testStandard: recorded }).bucket, "potential");
+}
+const climate = { ...qualifiedReading, testCondition: "23 °C; 50% RH; 50 mm/min" };
+for (const query of [yieldQuery + "，ISO 527-1,-2，23 °C，50% RH，50 mm/min",
+  "Tensile stress at yield ≥ 60 MPa, ISO 527-1 / -2, 23 °C, 50% RH, 50 mm/min"]) {
+  const bound = expectOne(query, yieldKey, ">=", 60);
+  assert.equal(bound.humidityPercent, 50);
+  assert.match(engine.describeNumeric(bound), /50% RH/);
+  assert.equal(evaluateProperties(query, { [yieldKey]: [climate] }).bucket, "verified");
+  for (const condition of ["23 °C; 50 mm/min", "23 °C; 70% RH; 50 mm/min", "23 °C; 50%; 50 mm/min",
+    "23 °C; 50% RH; 70% RH; 50 mm/min", "25 °C; 50% RH; 50 mm/min", "23 °C; 50% RH; 5 mm/min"]) {
+    assert.equal(evaluateProperties(query, { [yieldKey]: [{ ...climate, testCondition: condition }] }).bucket, "potential");
+  }
+}
+for (const qualifier of ["120% RH", "50% RH，70% RH", "40–50% RH"]) {
+  assert.equal(evaluateProperties(yieldQuery + "，试验条件 " + qualifier, { [yieldKey]: [climate] }).bucket, "potential");
 }
 console.log(`Engineering numeric regressions PASS (${checks} boundary, parsing and refusal cases plus context and conversion pairs)`);

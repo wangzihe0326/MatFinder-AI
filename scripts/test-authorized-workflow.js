@@ -141,7 +141,68 @@ function assertAbsent(data, hidden) {
   }
 }
 
-async function runBrowser(origin, rows) {
+// Exercise the actual importer, SQLite, public API and browser together.
+// The first grade has both strengths. The second has no tensile measurement.
+async function checkYieldWorkflow(runtime) {
+  const database = prepareEmptyRuntime(runtime);
+  const materials = structuredClone(fixtures);
+  for (const [index, item] of materials.entries()) {
+    const tensile = item.properties.find(p => p.propertyKey === "tensile_strength");
+    const measurement = { ...tensile.measurements[0], testStandard: "ISO 527-1,-2",
+      testCondition: "23 degC; 50% RH; 50 mm/min", sourceUrl: item.officialTdsLinks[0] + "/yield.pdf#page=2",
+      value: index === 1 ? 0.073 : 54, unit: index === 1 ? "GPa" : "MPa" };
+    if (index === 1) item.properties = item.properties.filter(p => p !== tensile);
+    item.properties.push({ propertyKey: "yield_strength", measurements: [measurement] });
+  }
+  importTestFixtures(runtime, database, materials);
+  const rows = fixtureRows(database);
+  configureTestVisibility(database, rows);
+  buildFixtureStats(runtime, database);
+  await probe(runtime, database, "independent yield evidence", null, async origin => {
+    const list = await request(origin, "/api/materials?minTensileMpa=50", 200);
+    assert.deepEqual(list.items.map(item => item.id), [rows[0].id]);
+    await runBrowser(origin, rows, checkYieldReport);
+  });
+}
+
+async function checkYieldReport(page, response, ids, hidden) {
+  const query = "屈服强度至少 60 MPa，ISO 527-1,-2，23 °C，50% RH，50 mm/min";
+  await page.fill("#requirementInput", query);
+  const [recall] = await Promise.all([response("/api/recommendation-candidates"), page.click("#recommendButton")]);
+  await page.waitForFunction(() => state.recommendationResult && !state.recommendationLoading);
+  const result = await page.evaluate(() => state.recommendationResult);
+  assert.deepEqual(result.totals, { verified: 1, potential: 0, rejected: 1 });
+  const winner = result.groups.verifiedMatches[0];
+  assert.equal(winner.material.id, ids[1]);
+  const first = recall.items.find(item => item.id === ids[0]).evidence.properties;
+  assert.equal(first.tensile_strength[0].value, 82);
+  assert.equal(first.yield_strength[0].value, 54);
+  assert.notEqual(first.yield_strength[0].evidenceId, first.tensile_strength[0].evidenceId);
+  const proof = winner.requirementResults[0].evidenceDetails[0];
+  assert.deepEqual([proof.value, proof.comparisonValue, proof.standard, proof.condition],
+    ["0.073 GPa", 73, "ISO 527-1/-2", "23 degC; 50% RH; 50 mm/min"]);
+  const card = page.locator('.recommendation-card[data-grade-id="' + ids[1] + '"]');
+  const table = await card.locator(".requirement-evidence-table").textContent();
+  assert.match(table, /屈服强度/);
+  assert.match(table, /73 MPa/);
+  assert.match(table, /50% RH/);
+  const [detail] = await Promise.all([response("/api/materials/" + ids[1]), card.locator("[data-detail-id]").click()]);
+  assert.equal(detail.tensile, null);
+  assert.equal(detail.data_quality.level, "medium");
+  assert.equal(detail.externalAiAllowed, false);
+  assert.equal(detail.evidence.properties.yield_strength[0].evidenceId, proof.evidenceId);
+  assert.equal(await page.locator("#detailContent .requirement-evidence-table").textContent(), table);
+  await page.click("#closeDialogButton");
+  const [popup] = await Promise.all([page.waitForEvent("popup"), page.locator("[data-export-report]").click()]);
+  await popup.waitForFunction(() => document.body.dataset.printed === "true");
+  assert.equal(await popup.locator(".material").count(), 1);
+  assert.equal(await popup.locator(".material .requirement-evidence-table").textContent(), table);
+  assertAbsent([recall, detail, result, await popup.content()], hidden);
+  if (output) await popup.screenshot({ path: path.join(output, "yield-report.png"), fullPage: true });
+  summary.yield = { query, totals: result.totals, verifiedId: ids[1], proof, tensileFilterIds: [ids[0]] };
+}
+
+async function runBrowser(origin, rows, extraCheck) {
   const visible = rows.slice(0, 2), hidden = rows.slice(2);
   const ids = visible.map(r => r.id);
   const browser = await chromium.launch({ headless: true, env: runtimeEnvironment(),
@@ -172,9 +233,16 @@ async function runBrowser(origin, rows) {
     ]);
     assert.equal(stats.verifiedCommercialGrades, 2);
     assert.equal(stats.materialsAwaitingVerification, 0);
-    assert.equal(stats.verifiedPropertyDataPoints, 8);
     assert.match(stats.generation.datasetDigest, /^[a-f0-9]{64}$/);
     await page.selectOption("#languageSelect", "zh");
+    if (extraCheck) {
+      assert.equal(stats.verifiedPropertyDataPoints, 9);
+      assertAbsent([stats, catalog], hidden);
+      await extraCheck(page, response, ids, hidden);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    assert.equal(stats.verifiedPropertyDataPoints, 8);
     await page.fill("#requirementInput", query);
     const [recall] = await Promise.all([response("/api/recommendation-candidates"), page.click("#recommendButton")]);
     await page.waitForFunction(() => state.recommendationResult && !state.recommendationLoading);
@@ -297,6 +365,7 @@ async function main() {
       console.log("F14 review, admin_only and mislabeled generated grades excluded from public views and both AI endpoints PASS");
     });
     verifyBatchGrants(database, rows);
+    await checkYieldWorkflow(path.join(runtime, "yield"));
     if (output) fs.writeFileSync(path.join(output, "workflow.json"), JSON.stringify(summary, null, 2));
   } finally {
     const tempPath = path.relative(os.tmpdir(), runtime);

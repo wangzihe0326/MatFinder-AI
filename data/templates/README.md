@@ -42,3 +42,19 @@ These templates are intentionally empty. They contain no manufacturer, commercia
 The pre-import validator and production importer are separate gates. Import is
 transactional, exact-identity based, append-only for evidence, and idempotent by
 input file SHA-256.
+
+## Yield strength
+
+Use `propertyKey: "yield_strength"` for yield stress, tensile stress at yield
+or 屈服应力. Enter a positive finite number and the reported unit. MPa and GPa
+are preserved. The importer converts psi and 兆帕 to MPa and records the
+conversion. Omit the measurement when the document gives no yield point.
+
+Keep a separate `tensile_strength` row only when the source independently
+reports tensile strength. Record the standard (for example `ISO 527-1/-2`),
+specimen, conditioning, test speed such as `50 mm/min`, value type and
+source for each measurement. For yield measurements the importer also accepts
+`ISO 527-1,-2`, stores `ISO 527-1/-2` and records the original spelling and
+evidence fingerprint in `standardNormalizations`. A single part such as
+`ISO 527-1` stays distinct. Any unresolved conditions or usage permissions
+stay in review.

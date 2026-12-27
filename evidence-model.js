@@ -47,6 +47,7 @@ const PROPERTY_DEFINITIONS = Object.freeze([
   { key: "chemical_resistance", label: "Chemical resistance", unit: null, legacyFields: ["chemical_resistance"], textAllowed: true },
   { key: "transparency", label: "Transparency", unit: null, legacyFields: ["transparency"], textAllowed: true },
   // Only explicit evidence rows may establish these properties.
+  { key: "yield_strength", label: "Yield strength", unit: "MPa" },
   { key: "electrical_insulation", label: "Electrical insulation", unit: "1", textAllowed: true },
   { key: "electrical_conductivity", label: "Electrical conductivity", unit: "1", textAllowed: true },
   { key: "waterproof_sealing", label: "Sealing performance", unit: "1", textAllowed: true },
@@ -56,7 +57,8 @@ const PROPERTY_DEFINITIONS = Object.freeze([
 // Persisted units after importer normalisation. Never compare an original
 // reading directly to a family limit expressed in a different unit.
 const PROPERTY_UNITS = {
-  density: ["g/cm3", "kg/m3"], tensile_strength: ["MPa", "GPa", "psi", "兆帕"], flexural_strength: ["MPa", "GPa", "psi", "兆帕"],
+  density: ["g/cm3", "kg/m3"], tensile_strength: ["MPa", "GPa", "psi", "兆帕"],
+  yield_strength: ["MPa", "GPa", "psi", "兆帕"], flexural_strength: ["MPa", "GPa", "psi", "兆帕"],
   impact_strength: ["kJ/m2", "J/m"], elongation: ["%"], water_absorption: ["%"],
   glass_transition_temperature: ["degC", "K", "℃", "°C", "°F"], melting_temperature: ["degC", "K", "℃", "°C", "°F"],
   continuous_use_temperature: ["degC", "K", "℃", "°C", "°F"], hdt: ["degC", "K", "℃", "°C", "°F"],
@@ -67,6 +69,11 @@ const PROPERTY_UNITS = {
 
 function numericEvidenceKey(key) {
   return Array.isArray(PROPERTY_UNITS[key]) && (key === "dielectric_constant" || PROPERTY_UNITS[key][0] !== "1");
+}
+
+function canonicalTestStandard(key, standard) {
+  return key === "yield_strength" && /^ISO\s+527-1\s*[,，/]\s*-2$/i.test(String(standard ?? "").trim())
+    ? "ISO 527-1/-2" : standard;
 }
 
 function comparisonReading(key, claim) {
@@ -86,7 +93,8 @@ function comparisonReading(key, claim) {
     case "K": result = number - 273.15; break;
     case "°F": result = (number - 32) * 5 / 9; break;
   }
-  if (!Number.isFinite(result) || (units[0] === "degC" && result < -273.15)) return null;
+  if (!Number.isFinite(result) || (units[0] === "degC" && result < -273.15) ||
+      (key === "yield_strength" && result <= 0)) return null;
   return Number(result.toPrecision(14));
 }
 
@@ -318,6 +326,7 @@ module.exports = {
   VALID_UNITS,
   PROPERTY_UNITS,
   numericEvidenceKey,
+  canonicalTestStandard,
   comparisonReading,
   normalizeSourceType,
   normalizeVerificationStatus,

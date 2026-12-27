@@ -3467,6 +3467,7 @@ function renderKeyProperties(item) {
 const propertyEvidenceDefinitions = [
   ["density", "Density", "密度"],
   ["tensile_strength", "Tensile strength", "拉伸强度"],
+  ["yield_strength", "Yield strength", "屈服强度"],
   ["flexural_strength", "Flexural strength", "弯曲强度"],
   ["impact_strength", "Impact strength", "冲击强度"],
   ["elongation", "Elongation at break", "断裂伸长率"],
@@ -3483,11 +3484,15 @@ const propertyEvidenceDefinitions = [
   ["flexibility", "Flexibility", "柔韧性"]
 ];
 
+function matchingPropertyClaims(item, key) {
+  const rows = item.evidence?.properties?.[key];
+  return Array.isArray(rows) ? rows.filter(claim => claim && (!claim.propertyKey || claim.propertyKey === key)) : [];
+}
+
 function renderPropertyEvidence(item) {
-  const properties = item.evidence?.properties || {};
   const languageIsZh = state.language === "zh";
   const rows = propertyEvidenceDefinitions.flatMap(([propertyKey, en, zh]) => {
-    const claims = Array.isArray(properties[propertyKey]) ? properties[propertyKey] : [];
+    const claims = matchingPropertyClaims(item, propertyKey);
     const visibleClaims = claims.length ? claims : [null];
     return visibleClaims.map((claim) => {
       const source = claim?.source || claim || {};
@@ -3668,7 +3673,14 @@ function copilotPropertyKeys(text) {
   if (/\btm\b|melting|熔点|熔融/i.test(text)) keys.push("melting_temperature");
   if (/continuous[- ]use|service temperature|连续使用|长期使用/i.test(text) ||
       (!keys.length && /temperature|\btemp\b|温度|耐温|耐热|耐多少度/i.test(text))) keys.push("continuous_use_temperature");
-  if (/tensile|拉伸强度/i.test(text)) keys.push("tensile_strength");
+  // Consume the full yield term first. A separate tensile term can still be asked alongside it.
+  const strengthText = text.normalize("NFKC").replace(/[-_\s]+/g, " ")
+    .replace(/\b(stress|strength) ?\/ ?(?:strength|stress)\b/gi, "$1");
+  const otherTerms = window.MatFinderAI.removeYieldStrengthTerms(strengthText);
+  if (otherTerms !== strengthText) keys.push("yield_strength");
+  if (/\btensile (?:strength|stress)\b|(?:拉伸|抗拉) *(?:应力|强度)|^\s*tensile\s*[?？]?\s*$/i.test(otherTerms)) {
+    keys.push("tensile_strength");
+  }
   if (/density|密度/i.test(text)) keys.push("density");
   return keys;
 }
@@ -3737,14 +3749,18 @@ function copilotHdtLoads(text, evidence = false) {
 function copilotPropertyAnswer(item, key, question) {
   const [, en, zh] = propertyEvidenceDefinitions.find(([id]) => id === key);
   const label = keyedText(en, zh);
+  const { warning, lines } = propertyEvidenceSummary(item, key, question);
+  return warning ? `${label} · ${warning}` : `${label}\n${copilotLineList(lines)}`;
+}
+
+function propertyEvidenceSummary(item, key, question = "") {
   const projection = item.propertyProjections?.[key];
-  const rows = item.evidence?.properties?.[key] || [];
-  let claims = rows.filter(claim => claim && (!claim.propertyKey || claim.propertyKey === key));
+  let claims = matchingPropertyClaims(item, key);
   const named = key === "hdt" && window.MatFinderAI.hdtMethod(question);
   const loads = key === "hdt" ? copilotHdtLoads(question) : [];
   if (!loads || loads.length > 1 || named?.invalid || (named && loads.length && named.loadMpa !== loads[0])) {
-    return [label, keyedText("Specify one exact HDT load with its pressure unit.",
-    "请指定一个准确的 HDT 载荷并注明压力单位。")].join(" · ");
+    return { warning: keyedText("Specify one exact HDT load with its pressure unit.",
+      "请指定一个准确的 HDT 载荷并注明压力单位。") };
   }
   if (named && !loads.length) loads.push(named.loadMpa);
   if (loads.length) {
@@ -3756,16 +3772,17 @@ function copilotPropertyAnswer(item, key, question) {
   }
   if (projection?.projectionState === "conflicting" ||
       claims.some(claim => claim.conflictStatus && claim.conflictStatus !== "none")) {
-    return `${label} · ${keyedText("Conflicting evidence. Check details.", "证据冲突，请核对详情。")}`;
+    return { warning: keyedText("Conflicting evidence. Check details.", "证据冲突，请核对详情。") };
   }
   const missing = keyedText("Insufficient evidence", "证据不足");
-  if (!claims.length || projection?.sourceState === "blocked") {
-    return [label, loads.length ? `${loads[0]} MPa` : null, missing].filter(Boolean).join(" · ");
+  if (!claims.length || projection?.sourceState === "blocked" || item.data_quality?.level === "quarantined") {
+    return { warning: loads.length ? `${loads[0]} MPa · ${missing}` : missing };
   }
   const lines = claims.map(claim => {
     const source = claim.source || {};
     if (claim.verificationStatus === "quarantined" || claim.confidenceLevel === "quarantined" ||
         source.sourceType === "generated" || !String(claim.value ?? "").trim() || !claim.unit) return missing;
+    if (key === "yield_strength" && !window.MatFinderAI.validYieldMeasurement(claim)) return missing;
     const condition = claim.testCondition;
     if (key === "hdt" && copilotHdtLoads(condition, true)?.length !== 1) {
       return keyedText("Load unconfirmed", "载荷待核");
@@ -3774,14 +3791,22 @@ function copilotPropertyAnswer(item, key, question) {
       !claim.testStandard && keyedText("Standard missing", "缺少测试标准"),
       !condition && keyedText("Condition missing", "缺少测试条件")
     ].filter(Boolean);
-    const reference = gaps.length || !window.MatFinderAI.claimIsVerifiable(claim, key) ||
+    const reference = gaps.length || !isVerifiedCatalogGrade(item) || !window.MatFinderAI.claimIsVerifiable(claim, key) ||
       !["high", "medium"].includes(claim.confidenceLevel) ||
       !["typical", "minimum", "maximum"].includes(claim.valueType);
     return [reference ? keyedText("Reference only", "仅供参考") : projectionVerificationLabel(claim.verificationStatus),
       `${claim.value} ${claim.unit}`, claim.valueType && displayStatus(claim.valueType), claim.testStandard, condition, ...gaps,
       claim.evidenceVersion && `v${claim.evidenceVersion}`, copilotSourceLabel(source)].filter(Boolean).join(" · ");
   });
-  return `${label}\n${copilotLineList(lines)}`;
+  if (key === "yield_strength" && claims.length > 1 && !lines.includes(missing)) {
+    const contexts = new Set(claims.map(c => JSON.stringify([c.testStandard, c.testCondition, c.unit, c.valueType])));
+    if (contexts.size > 1) lines.unshift(keyedText(
+      "Multiple test conditions, units or value types. Read each record separately.",
+      "测试条件、单位或数值类型不同，请分别查看各条记录。"));
+    else if (new Set(claims.map(c => c.value)).size > 1) lines.unshift(keyedText(
+      "Multiple reported values. No single value selected.", "存在多个报告值，未选取单一数值。"));
+  }
+  return { lines };
 }
 
 function copilotLineList(items) {
@@ -5286,6 +5311,15 @@ function renderCompareSelection(selectedItems) {
   });
 }
 
+// Yield has no catalog projection or legacy scalar. Keep each test and source intact.
+function renderYieldCompareCell(item) {
+  const { warning, lines } = propertyEvidenceSummary(item, "yield_strength");
+  if (warning) return warning;
+  const cell = document.createElement("div");
+  for (const line of lines) cell.append(renderTextElement("p", line));
+  return cell;
+}
+
 function renderCompare() {
   const selectedItems = getSelectedMaterials();
   renderCompareSelection(selectedItems);
@@ -5308,6 +5342,8 @@ function renderCompare() {
     [t("meltingPoint"), (item) => renderCanonicalCompareCell(item, "melting_temperature", "tm", " deg C")],
     [t("continuousUse"), (item) => renderCanonicalCompareCell(item, "continuous_use_temperature", "maxTemp", " deg C")],
     [t("tensileStrength"), (item) => renderCanonicalCompareCell(item, "tensile_strength", "tensile", " MPa")],
+    ...(selectedItems.some(item => matchingPropertyClaims(item, "yield_strength").length)
+      ? [[keyedText("Yield strength", "屈服强度"), renderYieldCompareCell]] : []),
     ...(selectedItems.some(item => item.propertyProjections) ? [["HDT", (item) => renderCanonicalCompareCell(item, "hdt", "hdt", " deg C")]] : []),
     [t("elongation"), (item) => renderCanonicalCompareCell(item, "elongation", "elongation", "%")],
     [t("dielectricConstant"), (item) => renderCanonicalCompareCell(item, "dielectric_constant", "dielectric")],

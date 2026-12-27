@@ -52,6 +52,7 @@ VALID_UNITS = {
 NUMERIC_UNITS = {
     "density": {"g/cm3", "kg/m3"},
     "tensile_strength": {"MPa", "GPa"},
+    "yield_strength": {"MPa", "GPa"},
     "flexural_strength": {"MPa", "GPa"},
     # A line-based result cannot be converted to an area without the specimen.
     "impact_strength": {"kJ/m2", "J/m"},
@@ -308,13 +309,19 @@ def normalize_record(raw, index):
         for measurement_index, measurement in enumerate(
             group.get("measurements") or []
         ):
+            standard = clean_text(measurement.get("testStandard"))
+            standard_fields = {"testStandard": standard}
+            # One two-part citation, never infer a missing part or change
+            # historical fingerprints for any other measurement.
+            if property_key == "yield_strength" and re.fullmatch(
+                r"ISO\s+527-1\s*[,，/]\s*-2", standard or "", re.IGNORECASE
+            ) and standard != "ISO 527-1/-2":
+                standard_fields = {"testStandard": "ISO 527-1/-2", "_originalStandard": standard}
             measurements.append(
                 {
                     "propertyKey": property_key,
                     **normalize_measurement_value(measurement),
-                    "testStandard": clean_text(
-                        measurement.get("testStandard")
-                    ),
+                    **standard_fields,
                     "testCondition": clean_text(
                         measurement.get("testCondition")
                     ),
@@ -680,7 +687,13 @@ def validate_record(record, allow_test_fixtures=False):
                 numeric *= 1000
             elif unit == "kg/m3":
                 numeric /= 1000
-            if not math.isfinite(numeric) or (unit in {"K", "degC"} and numeric < -273.15):
+            # Yield stress has its own domain, independent of the family's
+            # tensile strength bounds. A missing yield point is not zero.
+            if (
+                not math.isfinite(numeric)
+                or (unit in {"K", "degC"} and numeric < -273.15)
+                or (property_key == "yield_strength" and unit in allowed and numeric <= 0)
+            ):
                 errors.append(issue(
                     "property_value_invalid",
                     "The converted measurement is outside its physical or numeric domain.",
@@ -886,6 +899,7 @@ def plan_import(
     seen_identities = set()
     actions = []
     conversions = []
+    standard_normalizations = []
     entity_counts = CounterLike()
     for record in records:
         error_count_before_record = len(errors)
@@ -934,8 +948,16 @@ def plan_import(
             ):
                 new_entities += 1
                 entity_counts["identityEvidence"] += 1
+        planned_properties = set()
         for measurement in record["measurements"]:
             fingerprint = property_evidence_fingerprint(material_id, measurement)
+            if "_originalStandard" in measurement:
+                standard_normalizations.append({
+                    "propertyKey": measurement["propertyKey"],
+                    "originalStandard": measurement["_originalStandard"],
+                    "testStandard": measurement["testStandard"],
+                    "evidenceFingerprint": fingerprint,
+                })
             if "_original" in measurement:
                 # The property table has no notes column. The persisted import
                 # report ties the source reading to the normalized evidence row.
@@ -948,6 +970,11 @@ def plan_import(
                     "sourceFingerprint": registry_fingerprint(connection, measurement["source"]),
                     "evidenceFingerprint": fingerprint,
                 })
+            # Preserve each conversion receipt, but count the same claim once,
+            # just as insert_property_evidence does during the transaction.
+            if fingerprint in planned_properties:
+                continue
+            planned_properties.add(fingerprint)
             if not fingerprint_exists(
                 connection,
                 "material_property_evidence",
@@ -997,6 +1024,7 @@ def plan_import(
         "entityCounts": dict(entity_counts),
         "actions": actions,
         **({"unitConversions": conversions} if conversions else {}),
+        **({"standardNormalizations": standard_normalizations} if standard_normalizations else {}),
         "errors": errors,
         "warnings": warnings,
     }
@@ -1242,12 +1270,14 @@ def context_group_id(material_id, measurement):
     )
 
 
-def values_conflict(left_numeric, left_text, right_value):
+def values_conflict(left_numeric, left_text, right_value, *, scale=1):
     try:
         right_numeric = float(right_value)
     except (TypeError, ValueError):
         right_numeric = None
     if left_numeric is not None and right_numeric is not None:
+        left_numeric *= scale
+        right_numeric *= scale
         denominator = max(abs(left_numeric), abs(right_numeric), 1.0)
         return abs(left_numeric - right_numeric) / denominator > 0.30
     left_value = clean_text(left_text)
@@ -1299,6 +1329,12 @@ def insert_property_evidence(
             measurement["valueType"],
         ),
     ).fetchall()
+    # Keep the original context and fingerprint, but apply the absolute
+    # comparison floor in MPa. Otherwise even 0.04 vs 0.10 GPa looks close.
+    yield_gpa = (
+        measurement["propertyKey"] == "yield_strength"
+        and measurement["unit"] == "GPa"
+    )
     conflicting_ids = [
         existing["id"]
         for existing in context_rows
@@ -1306,6 +1342,7 @@ def insert_property_evidence(
             existing["value_numeric"],
             existing["value_text"],
             measurement["value"],
+            scale=1000 if yield_gpa else 1,
         )
     ]
     if conflicting_ids:
@@ -1843,8 +1880,10 @@ def rollback_import(database_path, batch_id, operator=None):
             prior_report = json.loads(batch["report_json"] or "{}")
         except (TypeError, ValueError):
             prior_report = {}
-        if isinstance(prior_report, dict) and prior_report.get("unitConversions"):
-            report["unitConversions"] = prior_report["unitConversions"]
+        if isinstance(prior_report, dict):
+            for field in ("unitConversions", "standardNormalizations"):
+                if prior_report.get(field):
+                    report[field] = prior_report[field]
         connection.execute(
             """
             UPDATE import_batches

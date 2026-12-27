@@ -82,7 +82,7 @@ for (const [propertyKey, value, unit, expected] of [
 }
 
 const { assessMaterialQuality } = require("../material-quality");
-const { normalizePropertyEvidence } = require("../evidence-model");
+const { normalizePropertyEvidence, buildLegacyEvidence, comparisonReading } = require("../evidence-model");
 function dimensionFixture(value, unit) {
   const material = clone(valid);
   material.category = "Plastics";
@@ -92,6 +92,38 @@ function dimensionFixture(value, unit) {
     props[propertyKey] = [{ ...props.density[0], propertyKey, value: n, unit: u }];
   }
   return material;
+}
+
+// Only an explicit yield measurement can supply this property. It never
+// changes the four required quality keys, even with the same unit and source.
+assert.equal(buildLegacyEvidence({ tensile: 82, yield_strength: 70 }).properties.yield_strength, undefined);
+{
+  const material = clone(valid);
+  const props = material.evidence.properties;
+  const measurement = { ...props.density[0], propertyKey: "yield_strength", testStandard: "ISO 527-1/-2",
+    testCondition: "23 degC; 50 mm/min", value: 52, unit: "MPa" };
+  for (const [value, unit, mpa] of [[52, "MPa", 52], [0.052, "GPa", 52], [52, "兆帕", 52], [1000, "psi", 6.894757293168]]) {
+    const claim = { ...measurement, value, unit };
+    props.yield_strength = [claim];
+    assert.equal(comparisonReading("yield_strength", claim), mpa);
+    const result = validateMaterialEvidence(material);
+    assert.ok(result.valid);
+    assert.deepEqual(result.warnings, []);
+    assert.equal(assessMaterialQuality(material).level, "low");
+  }
+  for (const [value, unit] of [[null, "MPa"], [0, "MPa"], [-5, "MPa"], [true, "MPa"],
+    ["yield", "MPa"], [Number.MAX_VALUE, "GPa"], [52, "K"], [52, ""]]) {
+    props.yield_strength = [{ ...measurement, value, unit }];
+    assert.ok(errorCodes(validateMaterialEvidence(material)).has("property_value_invalid"));
+  }
+  props.tensile_strength = [{ ...measurement, propertyKey: "tensile_strength", value: 92 }];
+  props.yield_strength = [measurement, { ...measurement, testStandard: "ISO 527-1,-2", value: 0.052, unit: "GPa" }];
+  assert.equal(validateMaterialEvidence(material).valid, true);
+  assert.equal(assessMaterialQuality(material).level, "medium");
+  props.yield_strength[1].value = 0.095;
+  assert.equal(assessMaterialQuality(material).level, "quarantined");
+  props.yield_strength[1].testCondition = "23 degC; 5 mm/min";
+  assert.equal(assessMaterialQuality(material).level, "medium");
 }
 
 for (const [n, unit] of [[999, "K"], ["unknown", "MPa"], [true, "MPa"], [65, ""]]) {
