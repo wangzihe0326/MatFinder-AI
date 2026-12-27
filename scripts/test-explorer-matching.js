@@ -151,12 +151,71 @@ const alloyCodes = query => Array.from(results(query).ranked, x => x.r.code).sor
 const joined = alloyCodes("散热器必须采用铝合金或者钛合金");
 const separated = alloyCodes("散热器必须采用铝合金，或者钛合金");
 assert.ok(joined.includes("Ti-6Al-4V") && joined.includes("Al 6061"));
-if (!process.argv.includes("--strict") && !separated.includes("Ti-6Al-4V")) {
-  assert.deepEqual(separated, ["Al 3003", "Al 6061"]);
-  console.log("XFAIL F40 comma-separated alloy alternatives omit Ti-6Al-4V");
-} else {
-  assert.deepEqual(separated, joined, "F40 comma-separated alloy alternatives");
+assert.deepEqual(separated, joined, "F40 comma-separated alloy alternatives");
+const aluminum = r => r.cat === "Metals" && r.zh.startsWith("铝合金");
+const titanium = r => r.cat === "Metals" && r.zh.startsWith("钛合金");
+const zhChoice = "散热器必须采用铝合金，或者钛合金";
+const enChoice = "heat sink must be aluminum alloy, or titanium alloy";
+function checkAlloyChoice(query, expected) {
+  const { direct, ranked } = results(query);
+  for (const { r } of [...direct, ...ranked]) {
+    assert.ok(aluminum(r) || titanium(r), query + " unexpectedly returned " + r.code);
+  }
+  const top = ranked.slice(0, 3).map(x => x.r.code);
+  assert.ok(top.includes("Al 6061") && top.includes("Ti-6Al-4V"), query + ": " + top);
+  if (expected) assert.deepEqual(ranked.map(x => x.r.code).sort(), expected, query);
 }
+for (const [first, second] of [["铝合金", "钛合金"], ["钛合金", "铝合金"]]) {
+  for (const join of ["或者", "，或者", ", 或", "、或是", "；或者采用", " / "]) {
+    checkAlloyChoice("散热器必须采用" + first + join + second, joined);
+  }
+}
+const english = alloyCodes("heat sink must be aluminum alloy or titanium alloy");
+for (const [first, second] of [["aluminum alloy", "titanium alloy"], ["titanium alloy", "aluminum alloy"]]) {
+  for (const join of [" or ", ", or ", "， OR ", "; or "]) {
+    checkAlloyChoice("heat sink must be " + first + join + second, english);
+  }
+}
+for (const query of [
+  "必须采用铝合金，或者钛合金", "钛合金或者铝合金", "aluminium-alloy or titanium-alloy only",
+  "散热器也考虑过不锈钢，但必须采用铝合金，或者钛合金",
+  "stainless steel considered, heat sink must be either an aluminium alloy, or a titanium alloy"
+]) checkAlloyChoice(query);
+// Strong matches for one family must not occupy all three advisor places.
+for (const scenario of ["aircraft frame", "small bracket", "resist corrosion"]) {
+  const query = scenario + " must be aluminum alloy, or titanium alloy";
+  const { ranked } = results(query);
+  const top = ranked.slice(0, 3);
+  assert.ok(top.some(x => aluminum(x.r)) && top.some(x => titanium(x.r)), query);
+  checkEveryResult(query, r => aluminum(r) || titanium(r));
+  for (const eligible of [aluminum, titanium]) {
+    const rows = ranked.filter(x => eligible(x.r));
+    const ordered = [...rows].sort((a, b) => b.score - a.score || a.r.pop - b.r.pop);
+    assert.deepEqual(rows.map(x => x.r.id), ordered.map(x => x.r.id), query);
+  }
+}
+// A separate constraint or prohibition cannot be widened into an alternative.
+for (const query of [
+  "铝合金或者钛合金，必须采用铝合金", "散热器必须是铝合金，或者减轻重量，钛合金曾被考虑",
+  zhChoice + "，禁用钛合金", zhChoice + "，钛合金禁用", "铝合金或者钛合金，钛合金禁用",
+  enChoice + ", exclude titanium alloy", enChoice + ", titanium alloys are prohibited"
+]) checkEveryResult(query, aluminum);
+for (const query of [
+  "散热器也考虑过铝合金，但必须采用钛合金", "aluminum alloy considered, titanium alloy required",
+  zhChoice + "，禁用铝合金", enChoice + ", exclude aluminium-alloys"
+]) checkEveryResult(query, titanium);
+for (const query of [
+  zhChoice + "，禁止使用铝合金，或者钛合金", enChoice + ", exclude aluminum alloy, or titanium alloy",
+  zhChoice + "，铝合金，钛合金禁用", enChoice + ", aluminum alloy, titanium alloy banned",
+  "散热器必须采用铝合金，同时必须使用钛合金", "heat sink must use titanium alloy, aluminum alloy required"
+]) {
+  const model = match(query);
+  assert.ok(!model.unsupported, query);
+  assert.equal(model.direct.length + model.ranked.length, 0, query);
+}
+blocked(zhChoice + "，禁用钛合金，或者未知料", "exclusion");
+blocked(enChoice + ", density below 4 g/cm³", "numeric");
+checkEveryResult("heatsink must be aluminum alloy or titanium", r => aluminum(r) || (r.cat === "Metals" && /钛/.test(r.zh)));
 assert.ok(results("铝材散热器").ranked.some(x => x.r.code === "Al 1100"));
 checkEveryResult("散热器，禁用铝合金", r => !r.zh.startsWith("铝合金"));
 for (const query of natural.flat()) assert.ok(results(query).ranked.length >= 3, query);

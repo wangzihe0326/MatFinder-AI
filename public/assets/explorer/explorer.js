@@ -250,24 +250,58 @@ function nearby(q){
 // examples separate from commercial catalog queries and verified properties.
 const alloyName=/铝合金|\b(?:aluminum|al)[ -]+alloys?\b/
 const aluminumName=/铝材|\baluminum\b(?![ -]+alloys?\b)/
+const titaniumAlloyName=/钛合金|\b(?:titanium|ti)[ -]+alloys?\b/
+const titaniumName=/\btitanium\b(?![ -]+alloys?\b)/
 function isAluminumAlloy(r){return r.cat==='Metals'&&r.zh.startsWith('铝合金')}
+function isTitaniumAlloy(r){return r.cat==='Metals'&&r.zh.startsWith('钛合金')}
 const families=[
  [/不锈钢|stainless steel|\binox\b/,r=>/stainless/.test(r.title)],
  [alloyName,isAluminumAlloy],
  [aluminumName,r=>/aluminum/.test(r.title)],
- [/钛合金|\btitanium\b/,r=>/titanium/.test(r.title)],
+ [titaniumAlloyName,isTitaniumAlloy],
+ [titaniumName,r=>/titanium/.test(r.title)],
  [/硅胶|硅橡胶|\bsilicone rubber\b/,r=>/silicone/.test(r.title)],
  [/尼龙|\bnylon\b/,r=>/polyamide|nylon/.test(r.title)],
  [/碳纤维|\bcarbon fib(?:er|re)\b/,r=>/carbon[- ]fib|^cf[-/]/.test(r.title)]
 ]
+const familyMentions=new RegExp(families.map(([re])=>re.source).join('|'),'g')
+const requiredBefore=/(?:必须|只能|仅限|要求|限定|指定|只用)\s*(?:是|为|使用|采用|选用|用)?\s*$|\b(?:must (?:be|use)|only|restricted to|required to be)\s+(?:either )?(?:an? )?$/
+const requiredAfter=/^\s*(?:限定|\b(?:only|required)\b)/
+const alternative=/^\s*(?:或者|或是|或|\bor\b|[、/])\s*(?:(?:必须)?(?:使用|采用|选用|是|为)|(?:must (?:be|use)\s+)?(?:an?\s+)?)?\s*$/
+function familyGroups(q){
+ // Only an explicit connector between adjacent names extends a requirement.
+ // A different family mentioned in an earlier clause is not an alternative.
+ const groups=[]
+ let group
+ for(const mention of q.matchAll(familyMentions)){
+  const between=q.slice(group?.end||0,mention.index)
+  if(!group||!alternative.test(between)){
+   group={required:false,items:[]}
+   groups.push(group)
+  }
+  group.end=mention.index+mention[0].length
+  group.items.push(families.find(([re])=>re.test(mention[0])))
+  if(requiredBefore.test(between)||requiredAfter.test(q.slice(group.end)))group.required=true
+ }
+ return groups
+}
 function requestedFamilies(q){
- // The broad word "aluminum" must not undo a narrower alloy requirement.
- // A separate alternative such as "aluminum alloy or titanium" stays valid.
- const alloy=alloyName.test(q)
- const strict=alloy&&/(?:必须|只能|仅限|要求|限定|指定|只用)\s*(?:是|为|使用|采用|选用|用)?\s*铝合金|铝合金限定|\b(?:must (?:be|use)|only|restricted to|required to be)\s+(?:an? )?(?:aluminum|al)[ -]+alloys?\b|\b(?:aluminum|al)[ -]+alloys? (?:only|required)\b/.test(q)
- const alternatives=/铝合金\s*或|\b(?:aluminum|al)[ -]+alloys? or\b/.test(q)
- if(strict&&!alternatives)return [isAluminumAlloy]
- return families.filter(([re])=>!(alloy&&re===aluminumName)&&re.test(q)).map(([,test])=>test)
+ const al=alloyName.test(q),ti=titaniumAlloyName.test(q)
+ // A broad name must not undo a narrower alloy requirement. When offered
+ // alongside an alloy, bare "titanium" means metal, not titanium carbide.
+ function allowed([re]){
+  return !(al&&re===aluminumName)&&!(ti&&re===titaniumName)
+ }
+ function predicate([re,test]){
+  if((al||ti)&&(re===aluminumName||re===titaniumName))return r=>r.cat==='Metals'&&test(r)
+  return test
+ }
+ if(al||ti){
+  const groups=familyGroups(q).filter(g=>g.required).map(g=>g.items.filter(allowed).map(predicate)).filter(group=>group.length)
+  if(groups.length===1)return unique(groups[0])
+  if(groups.length>1)return [r=>groups.every(group=>group.some(test=>test(r)))]
+ }
+ return families.filter(item=>allowed(item)&&item[0].test(q)).map(predicate)
 }
 function categories(q){
  const tokens=words(q)
@@ -280,13 +314,15 @@ function polyethylene(r){
  return /^(?:HDPE|LDPE|LLDPE|MDPE|HMWPE|UHMWPE|PEX|RM-PE|WPC-PE)(?:$|[ -])/.test(r.code)
 }
 const peTerms = ['pe','聚乙烯','polyethylene']
+const alloyTerms=['aluminum','al','titanium','ti'].flatMap(name=>
+ [' alloy',' alloys','-alloy','-alloys'].map(suffix=>name+suffix))
 // Consume complete material names, including lists. Never pass an unresolved
 // negative clause to the positive similarity scorer.
 const exclusionTerms=unique([
  ...identifiers.keys(),...codes.keys(),...commonNames.keys(),...peTerms,
  ...Object.entries(cats).flatMap(([en,zh])=>[zh,en.toLowerCase(),en.toLowerCase().replace(/s$/,'')]),
  '不锈钢','硅橡胶','铝合金','铝材','钛合金','碳纤维','尼龙','硅胶','stainless steel','inox',
- 'aluminum','aluminum alloy','aluminum alloys','titanium','carbon fiber','carbon fibre','silicone rubber','nylon'
+ ...alloyTerms,'aluminum','titanium','carbon fiber','carbon fibre','silicone rubber','nylon'
 ]).sort((a,b)=>b.length-a.length)
 const exclusionCue=/(?:严禁|禁止|禁用|不要|不用|不想用|不考虑|不需要|不允许|不准|不许|不得|不能|不可(?:以)?|不应(?:该)?|不(?=含|采用|使用|选用|添加|包含)|避免|排除|去除|除去|除了)\s*(?:使用|采用|选用|包含|含有|含|添加|加入|掺入|用|是|有|为)?\s*|\b(?:without|exclude|excluding|avoid|except(?: for)?|free (?:of|from)|no|(?:not|cannot|never|(?:ca|do|does|must|should)n['’]t)(?: be)?(?: (?:use|using|contain|include|select|made of|made from))?)\b\s*/
 function exclusionTerm(text){
@@ -297,6 +333,8 @@ function excludes(term){
  // A trade name cannot be used to prove a composition exclusion.
  if(commonNames.has(term))return null
  if(peTerms.includes(term))return polyethylene
+ // The family name 钛合金 is also a catalog label. Exclude its variants too.
+ if(term==='钛合金'||term==='铝合金'||alloyTerms.includes(term))return alloyName.test(term)?isAluminumAlloy:isTitaniumAlloy
  const related=lookup(term)
  if(related)return r=>related.some(base=>{
   // Component boundaries keep PC out of PC/ABS, GF-PC and PC-GF30,
@@ -330,7 +368,13 @@ function stripPostfix(input,forbidden){
    if(!sep)break
    const before=left.slice(0,sep.index).trimEnd()
    // Leave a preceding independent clause to the prefix parser.
-   if(sep[0]===','&&(!trailingTerm(before)||exclusionCue.test(before)))break
+   if(sep[0]===','){
+    if(!trailingTerm(before)||exclusionCue.test(before))break
+    // Stop at the immediately preceding requirement or repeated choice,
+    // without skipping other members of a comma-separated prohibition.
+    if(familyGroups(before).some(g=>g.end===before.length&&
+     (g.required||g.items.length>1&&g.items.some(([,test])=>forbidden.includes(test)))))break
+   }
    left=before
   }
   rest+=left+' '
@@ -340,6 +384,8 @@ function stripPostfix(input,forbidden){
 }
 function parseExclusions(input){
  const forbidden=[]
+ // Read a punctuated "or" the same way in requests and in prohibited lists.
+ input=input.replace(/[,;、]\s*(?=或|\bor\b)/g,' ')
  input=stripPostfix(input,forbidden)
  if(input===null)return null
  let rest=input.replace(/\bnon[ -]?metals?(?:lic)?\b/g,'without metal')
@@ -375,6 +421,21 @@ function parseExclusions(input){
  if(/以外|之外/.test(positive+rest))return null
  return {query:norm(positive+rest),forbidden}
 }
+function balanceAlternatives(ranked,requested){
+ // The advisor displays only three rows. Reserve a place for the highest
+ // scoring eligible row of each choice, retaining order within each family.
+ const top=new Set()
+ for(const test of requested){
+  const first=ranked.find(({r})=>test(r))
+  if(first)top.add(first)
+ }
+ if(top.size<2||top.size>3)return ranked
+ for(const row of ranked){
+  if(top.size===3)break
+  top.add(row)
+ }
+ return ranked.filter(row=>top.has(row)).concat(ranked.filter(row=>!top.has(row)))
+}
 function match(q){
  q=norm(q)
  const exact=lookup(q)
@@ -404,7 +465,18 @@ function match(q){
  const scope=categories(q), requested=requestedFamilies(q)
  const candidates=library.filter(r=>(!scope.length||scope.includes(r.cat))&&(!requested.length||requested.some(test=>test(r)))&&!forbidden.some(f=>f(r)))
  const parts=words(q).filter(t=>/^[a-z0-9]+$/.test(t)&&t.length>=2)
- const explicit=q?unique(library.filter(r=>!r.gen&&((r.zh.length>=2&&q.includes(r.zh))||parts.includes(r.cc)||norm(r.code)===q)).map(r=>r.code)):[]
+ const explicit=q?unique(candidates.filter(r=>!r.gen&&((r.zh.length>=2&&q.includes(r.zh))||parts.includes(r.cc)||norm(r.code)===q)).map(r=>r.code)):[]
+ const alternatives=requested.length>1&&(alloyName.test(q)||titaniumAlloyName.test(q))
+ // A literal family label (e.g. 钛合金) can match just one catalog row.
+ // Keep the normal family fallback for each eligible alternative.
+ const fallback=new Set()
+ if(alternatives&&explicit.length){
+  const popular=candidates.slice().sort((a,b)=>a.pop-b.pop)
+  for(const test of requested){
+   const first=popular.find(test)
+   if(first)fallback.add(first)
+  }
+ }
  for(const r of candidates){
   const literal=r.code===alias?120:scoreSearch(r,q)
   let score=literal>=120?10:literal>=96?2.2:literal>=76?1.55:literal*.012
@@ -423,10 +495,12 @@ function match(q){
   }
   if(literal)direct.push({r,score:literal+(r.gen?0:12)+(parts.includes(r.cc)?20:0)+(r.cat===scope[0]?16:0)})
   if(missing.length&&reasons.length)score*=1-.14*missing.length/cases.length
+  if(!score&&fallback.has(r))score=.15
   if(score>0)ranked.push({r,reasons,missing,score:score*(r.gen?.76:1)})
  }
  const order=(a,b)=>b.score-a.score||a.r.pop-b.r.pop
- return {direct:direct.sort(order),ranked:ranked.sort(order),cases,notices}
+ ranked.sort(order)
+ return {direct:direct.sort(order),ranked:alternatives?balanceAlternatives(ranked,requested):ranked,cases,notices}
 }
 
 // Run exactly the browser matcher in Node without fetching data or mounting a UI.

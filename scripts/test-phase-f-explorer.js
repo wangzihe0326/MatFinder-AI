@@ -184,9 +184,22 @@ async function checkBrowser(browser, width) {
   }
   async function checkScreening(en) {
     const alloys = new Set(data.filter(r => r.cat === "Metals" && r.zh.startsWith("铝合金")).map(r => r.code));
+    const titanium = new Set(data.filter(r => r.cat === "Metals" && r.zh.startsWith("钛合金")).map(r => r.code));
+    const alternatives = en ? [
+      "heat sink must be aluminum alloy or titanium alloy",
+      "heat sink must be aluminum alloy, or titanium alloy",
+      "heat sink must be titanium alloy, or aluminum alloy"
+    ] : [
+      "散热器必须采用铝合金或者钛合金",
+      "散热器必须采用铝合金，或者钛合金",
+      "散热器必须采用钛合金，或者铝合金"
+    ];
+    const baseline = new Map();
     const queries = [
       [en ? "phone case, ABS is not permitted" : "手机外壳，不得使用ABS", "PC", code => !code.includes("ABS")],
       [en ? "Aluminum heat sink, must be an aluminum alloy" : "散热器用铝材，必须是铝合金", "Al 6061", code => alloys.has(code)],
+      ...alternatives.map(query => [query, "Al 6061", code => alloys.has(code) || titanium.has(code)]),
+      [alternatives[1] + (en ? ", exclude titanium alloy" : "，禁用钛合金"), "Al 6061", code => alloys.has(code)],
       [en ? "phone case, XYZ prohibited" : "手机外壳，不得使用XYZ", null]
     ];
     for (const [query, expected, eligible] of queries) {
@@ -214,10 +227,39 @@ async function checkBrowser(browser, width) {
         assert.ok(codes.includes(expected), view + " missing " + expected + " for " + query);
         for (const code of codes) assert.ok(eligible(code), view + " returned " + code + " for " + query);
         await fits();
+        if (alternatives.includes(query)) {
+          // The advisor renders only the first three. A titanium record
+          // present below the fold in the library alone is insufficient.
+          const label = view + " " + width + "px " + query;
+          assert.ok(codes.includes("Ti-6Al-4V"), label + " missing Ti-6Al-4V");
+          if (query === alternatives[0]) baseline.set(view, [...codes].sort());
+          if (query === alternatives[1]) {
+            assert.deepEqual([...codes].sort(), baseline.get(view), label);
+            const target = rows.filter({ has: page.locator(".code", { hasText: /^Ti-6Al-4V$/ }) });
+            await target.locator("[data-go=detail]").click();
+            const detail = page.locator("#detail[open]");
+            assert.equal(await detail.locator("h2").innerText(), "Ti-6Al-4V", label);
+            const record = data.find(r => r.code === "Ti-6Al-4V");
+            assert.equal(await detail.getAttribute("aria-label"), en ? record.en : record.zh, label);
+            await fits();
+            await detail.locator("[data-go=close]").click();
+            assert.equal(await page.inputValue("#q"), query);
+            if (view === "ai") {
+              await page.locator("#content [data-go=all]").click();
+              await page.locator(".compare table").waitFor();
+              assert.deepEqual(await page.locator(".compare table .code").allTextContents(), codes, label);
+              assert.deepEqual(await ids(), codes.map(code => data.find(r => r.code === code).id), label);
+              await fits();
+              await page.locator("#content [data-go=empty]").click();
+              assert.deepEqual(await ids(), [], label);
+            }
+          }
+        }
       }
       await page.locator("#nav [data-go=home]").click();
     }
     console.log("F22 F40 search and advisor exclusions and alloy scope " + (en ? "en" : "zh") + " at " + width + "px PASS");
+    console.log("F40 alloy alternatives, comma, reversed order, detail and comparison " + (en ? "en" : "zh") + " at " + width + "px PASS");
   }
   try {
     await page.goto(origin);

@@ -141,13 +141,53 @@ async function main() {
     const hdtControl = await ask("HDT at 1.8 MPa");
     assert.match(hdtControl, /125 degC.*ISO 75-2.*1\.8 MPa/);
     const withStandard = await ask("HDT ISO 75-2 method A 1.8 MPa");
-    if (!process.argv.includes("--strict") && withStandard.endsWith("Specify one exact HDT load with its pressure unit.")) {
-      assert.doesNotMatch(withStandard, /degC/);
-      console.log("XFAIL F17 ISO 75-2 method A with explicit load asks for the load again");
-    } else {
-      assert.match(withStandard, /125 degC.*ISO 75-2.*1\.8 MPa/);
+    assert.match(withStandard, /Verified.*125 degC.*ISO 75-2.*1\.8 MPa.*GRADE-A TDS/);
+    // Same pressure alone is insufficient when the question specifies a standard or edition.
+    const hdtClaim = a.evidence.properties.hdt[0];
+    const setHdt = rows => page.evaluate(records => {
+      state.activeMaterial.evidence.properties.hdt = records;
+    }, rows.map(row => ({ ...hdtClaim, testStandard: "ISO 75-2", ...row })));
+    await setHdt([{}, { value: 126, testStandard: "ISO 75-2:2013" },
+      { value: 115, testStandard: "ASTM D648" }, { value: 110, testStandard: "ISO 75" },
+      { value: 140, testCondition: "0.45 MPa" }, { value: 118, testCondition: "8 MPa" },
+      { value: 105, testStandard: "ISO 75-1, -2", testCondition: "450 kPa" }]);
+    for (const [question, values] of [
+      ["HDT ISO 75-2 method A 1.8 MPa", [125, 126]], ["ISO 75-2:2013 method A", [126]],
+      ["HDT ISO 75-2:2013 method A at 1800 kPa?", [126]], ["HDT ASTM D648 1.8 MPa", [115]],
+      ["HDT ISO 75-2 method A 1.8 MPa / 1800 kPa", [125, 126]],
+      ["HDT ISO75-2, B, 0,45 MPa", [140, 105]], ["HDT ISO75-2C 8 MPa", [118]],
+      ["HDT ISO 75-1/-2 B 0.00045 GPa", [105]], ["HDT ISO 75-2", [125, 126, 140, 118, 105]]
+    ]) {
+      const answer = await ask(question);
+      assert.deepEqual([...answer.matchAll(/(\d+) degC/g)].map(m => Number(m[1])), values, question + "\n" + answer);
     }
-    await page.evaluate(() => { state.activeMaterial.evidence.properties.hdt[0].testStandard = "ISO 75"; });
+    for (const question of ["HDT ISO 75-2 method A 0.45 MPa", "HDT ISO 75-2, B, 1.8 MPa",
+      "HDT ISO 75-2 A/B", "HDT ISO 75-2 method A, B", "HDT ISO 75-2 method D 1.8 MPa",
+      "HDT ISO 75-3 1.8 MPa", "HDT ISO 527-2 1.8 MPa", "HDT ISO 75-2 1.8",
+      "HDT ISO 75-2 method A 1.8 MPa per second", "HDT ISO 75-2 0.45 MPa / 1.8 MPa",
+      "HDT ISO 75-2 or ASTM D648 1.8 MPa", "HDT ASTM D648 method A 1.8 MPa"]) {
+      const answer = await ask(question);
+      assert.match(answer, /Specify.*load/, question);
+      assert.doesNotMatch(answer, /Verified|degC/);
+    }
+    for (const question of ["HDT ISO 75-2:2020 A", "HDT ISO 75-1/-2 A", "HDT ASTM D648 0.45 MPa"]) {
+      assert.match(await ask(question), /Insufficient evidence/, question);
+    }
+    await setHdt([{ testStandard: "ISO 75-2 B" }, { testCondition: "method B, 1.8 MPa" },
+      { testStandard: "ISO 75‑2 B" }, { testStandard: "ISO 75-2, B" },
+      { specimen: "method B" }, { testCondition: "ISO 75-2 method A" }, { testCondition: "ASTM D648 1.8 MPa" }]);
+    for (const question of ["HDT?", "HDT 1.8 MPa", "HDT ISO 75-2 method A"]) {
+      const answer = await ask(question);
+      assert.match(answer, /Load unconfirmed|Insufficient evidence/);
+      assert.doesNotMatch(answer, /Verified|degC/);
+    }
+    await page.selectOption("#languageSelect", "zh");
+    await setHdt([{ testStandard: "ISO 75‑2" }]);
+    assert.match(await ask("热变形温度 ＩＳＯ ７５－２ 方法Ａ，１．８ 兆帕？"), /已验证.*125 degC.*ISO 75‑2.*1\.8 MPa/);
+    assert.match(await ask("热变形温度 ISO 75‑2 B 法 1.8 MPa？"), /请.*载荷/);
+    await page.selectOption("#languageSelect", "en");
+    await setHdt([hdtClaim]);
+    console.log("F17 ISO 75-2 exact load, standard, edition, methods A/B/C and inconsistent evidence PASS");
 
     // Exercise the same non-projected evidence in both Q&A and the rendered comparison.
     const original = a.evidence.properties.yield_strength[0];

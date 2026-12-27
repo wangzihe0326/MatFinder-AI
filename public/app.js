@@ -3668,8 +3668,9 @@ function detectCopilotIntent(prompt) {
 }
 
 function copilotPropertyKeys(text) {
+  text = text.normalize("NFKC");
   const keys = [];
-  if (/\bhdt(?![a-z])|heat deflection|heat distortion|temperature of deflection under load|热变[形型]|载荷|负荷/i.test(text)) keys.push("hdt");
+  if (/\bhdt(?![a-z])|\biso\s*75\b|\bastm\s*d\s*648\b|heat deflection|heat distortion|temperature of deflection under load|热变[形型]|载荷|负荷/i.test(text)) keys.push("hdt");
   if (/\btg\b|glass transition|玻璃化/i.test(text)) keys.push("glass_transition_temperature");
   if (/\btm\b|melting|熔点|熔融/i.test(text)) keys.push("melting_temperature");
   if (/continuous[- ]use|service temperature|连续使用|长期使用/i.test(text) ||
@@ -3715,24 +3716,37 @@ function buildCopilotEvidenceAnswer(item) {
   ].join("\n");
 }
 
-// Missing load = list documented tests. An attempted but ambiguous load must
-// never fall through to that same list. Use this parser for BOTH sides.
-function copilotHdtLoads(text, evidence = false) {
-  let input = String(text ?? "").normalize("NFKC").toLowerCase()
-    .replace(/\bhdt(?=[\d.])/g, "hdt ")
-    .replace(/(?<![\d.,])0,(\d+)(?![\d.,])/g, "0.$1");
+function normalizeHdtText(text) {
+  return String(text ?? "").normalize("NFKC").toLowerCase()
+    .replace(/[‐‑‒–—−]/g, "-")
+    .replace(/\biso\s*75\s*-\s*1\s*[,/]\s*-\s*2\b/g, "iso 75-1/-2")
+    .replace(/\biso\s*75\s*-\s*2([a-z])?\b/g, (_, method) => method ? "iso 75-2 " + method : "iso 75-2")
+    .replace(/\bhdt(?=[\d.])/g, "hdt ");
+}
+
+// A standard number identifies a test, not a pressure. Retain it as a
+// constraint, and leave unrecognised numbers for the ambiguity check.
+function copilotHdtTest(text, evidence = false) {
+  const normalized = normalizeHdtText(text);
+  const named = window.MatFinderAI.hdtMethod(normalized.replace(/[,;](?=\s*[a-z]\b)/g, " "));
+  const standards = new Set();
+  let input = normalized.replace(/\b(?:iso\s*75(?:-1\/-2|-2)?(?::\d{4})?|astm\s*d\s*648)\b/g, citation => {
+    standards.add(citation.replace(/\s/g, ""));
+    return " ";
+  }).replace(/(?<!\d),(?=\d)/g, " ").replace(/(?<![\d.,])0,(\d+)(?![\d.,])/g, "0.$1");
+  const [standard] = standards;
+  if (standards.size > 1 || named?.invalid || (named && standard === "astmd648") ||
+      /\b[abc]\s*[,;]\s*(?:method\s*)?[abc]\b/.test(normalized)) return null;
   if (evidence) {
-    // Preserve other documented conditions in the answer, without counting
-    // the dimensions of the test bar or method as pressure readings.
-    input = input.replace(/\b(?:iso\s*75(?:-\d+)?|astm\s*d\s*648)\b/g, " ")
-      .replace(/\d+(?:\.\d+)?\s*(?:mm\b|毫米|(?:°|deg)\s*c\b)/g, " ");
+    input = input.replace(/\d+(?:\.\d+)?\s*(?:mm\b|毫米|(?:°|deg)\s*c\b)/g, " ");
   }
   const loads = new Set();
   let invalid = false;
-  const pressure = /(?<![a-z\d.,])(\d+(?:\.\d+)?|\.\d+)\s*(gpa|mpa|kpa|pa|[吉兆千]?帕(?:斯卡)?|n\s*\/\s*mm\^?2|bars?|巴)(?![a-z\d/^])/g;
+  const pressure = /(?<![a-z\d.,])(\d+(?:\.\d+)?|\.\d+)\s*(gpa|mpa|kpa|pa|[吉兆千]?帕(?:斯卡)?|n\s*\/\s*mm\^?2|bars?|巴)(?![a-z\d^])/g;
   const rest = input.replace(pressure, (raw, amount, unit, offset) => {
     const prefix = input.slice(0, offset);
-    if (/[+−–—~±<>=≠≤≥-]\s*$/.test(prefix)) invalid = true;
+    if (/[+~±<>=≠≤≥-]\s*$/.test(prefix) ||
+        /^\s*(?:\/(?!\s*\d)|per\b|每|[·⋅]|(?:s|sec|min|h)\s*\^?-\s*1)/.test(input.slice(offset + raw.length))) invalid = true;
     const exponent = /^(?:gpa|吉)/.test(unit) ? 3 : /^(?:kpa|千)/.test(unit) ? -3
       : /^(?:pa|帕)/.test(unit) ? -6 : /^(?:bar|巴)/.test(unit) ? -1 : 0;
     const load = Number(amount + "e" + exponent);
@@ -3744,7 +3758,36 @@ function copilotHdtLoads(text, evidence = false) {
       /(?:不低于|不高于|不超过|至少|至多|大于|小于|低于|高于|超过|近似|约|非|不是|以上|以下)|\b(?:not|about|approximately|below|above|over|at least|at most|up to|less than|greater than)\b/.test(rest)) {
     return null;
   }
-  return [...loads];
+  const [loadMpa] = loads;
+  if (loads.size > 1 || (named && loadMpa != null && loadMpa !== named.loadMpa)) return null;
+  // A method may specify a requested load, but cannot fill a missing reading.
+  return { standard, named, loadMpa: loadMpa ?? (evidence ? undefined : named?.loadMpa) };
+}
+
+function copilotHdtStandardMatches(actual, requested) {
+  if (!requested || requested === actual) return true;
+  if (!actual) return false;
+  const [part, year] = requested.split(":");
+  const [recorded, edition] = actual.split(":");
+  if (year && year !== edition) return false;
+  return part === recorded || (part === "iso75" && recorded.startsWith("iso75-")) ||
+    (part === "iso75-2" && recorded === "iso75-1/-2");
+}
+
+function copilotHdtMatches(claim, request) {
+  const test = copilotHdtTest(claim.testStandard, true);
+  const reading = copilotHdtTest(claim.testCondition, true);
+  if (!test || !reading?.loadMpa || (test.loadMpa && test.loadMpa !== reading.loadMpa) ||
+      (request.loadMpa && request.loadMpa !== reading.loadMpa) ||
+      !copilotHdtStandardMatches(test.standard, request.standard) ||
+      !copilotHdtStandardMatches(test.standard, reading.standard)) return false;
+  const specimen = window.MatFinderAI.hdtMethod(normalizeHdtText(claim.specimen));
+  const methods = [request.named, test.named, reading.named, specimen].filter(Boolean);
+  if (!methods.length) return true;
+  if (methods.some(m => m.invalid || m.loadMpa !== reading.loadMpa)) return false;
+  return window.MatFinderAI.matchesHdtMethod({
+    ...claim, testStandard: normalizeHdtText(claim.testStandard)
+  }, methods[0].method);
 }
 
 function copilotPropertyAnswer(item, key, question) {
@@ -3757,27 +3800,20 @@ function copilotPropertyAnswer(item, key, question) {
 function propertyEvidenceSummary(item, key, question = "") {
   const projection = item.propertyProjections?.[key];
   let claims = matchingPropertyClaims(item, key);
-  const named = key === "hdt" && window.MatFinderAI.hdtMethod(question);
-  const loads = key === "hdt" ? copilotHdtLoads(question) : [];
-  if (!loads || loads.length > 1 || named?.invalid || (named && loads.length && named.loadMpa !== loads[0])) {
+  const request = key === "hdt" ? copilotHdtTest(question) : {};
+  if (!request) {
     return { warning: keyedText("Specify one exact HDT load with its pressure unit.",
       "请指定一个准确的 HDT 载荷并注明压力单位。") };
   }
-  if (named && !loads.length) loads.push(named.loadMpa);
-  if (loads.length) {
-    claims = claims.filter(claim => {
-      if (named && !window.MatFinderAI.matchesHdtMethod(claim, named.method)) return false;
-      const recorded = copilotHdtLoads(claim.testCondition, true);
-      return recorded?.length === 1 && recorded[0] === loads[0];
-    });
-  }
+  const specified = request.standard || request.loadMpa;
+  if (specified) claims = claims.filter(claim => copilotHdtMatches(claim, request));
   if (projection?.projectionState === "conflicting" ||
       claims.some(claim => claim.conflictStatus && claim.conflictStatus !== "none")) {
     return { warning: keyedText("Conflicting evidence. Check details.", "证据冲突，请核对详情。") };
   }
   const missing = keyedText("Insufficient evidence", "证据不足");
   if (!claims.length || projection?.sourceState === "blocked" || item.data_quality?.level === "quarantined") {
-    return { warning: loads.length ? `${loads[0]} MPa · ${missing}` : missing };
+    return { warning: request.loadMpa ? `${request.loadMpa} MPa · ${missing}` : missing };
   }
   const lines = claims.map(claim => {
     const source = claim.source || {};
@@ -3785,7 +3821,7 @@ function propertyEvidenceSummary(item, key, question = "") {
         source.sourceType === "generated" || !String(claim.value ?? "").trim() || !claim.unit) return missing;
     if (key === "yield_strength" && !window.MatFinderAI.validYieldMeasurement(claim)) return missing;
     const condition = claim.testCondition;
-    if (key === "hdt" && copilotHdtLoads(condition, true)?.length !== 1) {
+    if (key === "hdt" && !specified && !copilotHdtMatches(claim, request)) {
       return keyedText("Load unconfirmed", "载荷待核");
     }
     const gaps = [

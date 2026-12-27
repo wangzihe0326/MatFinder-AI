@@ -261,13 +261,18 @@ The browser also checks mixed candidates, alternatives and print previews in
 both languages. `npm run test:engineering:strict` runs the same mandatory
 engine and service audit in isolation.
 
-For strict browser and explorer checks, run these individually. The workspace
-test also covers conflicting 55/45 MPa evidence in both input orders.
+Run these browser and explorer checks individually for focused diagnostics.
+The checks are mandatory with or without `--strict`. The workspace test covers
+conflicting 55/45 MPa evidence in both input orders. The Q&A test checks the
+HDT standard, method and pressure together (F17). The explorer tests check
+alloy alternatives and exclusions in search, recommendations, details and
+comparison (F40), including the first three results on small screens.
 
 ```sh
 node scripts/test-workspace-recovery.js --strict
 node scripts/test-copilot-evidence.js --strict
 node scripts/test-explorer-matching.js --strict
+node scripts/test-phase-f-explorer.js
 ```
 
 The schema integration suite exercises the full production source inventory
