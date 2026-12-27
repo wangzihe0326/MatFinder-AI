@@ -75,8 +75,9 @@
 
   // Specific tests precede generic service-temperature words. A pressure is not
   // intrinsically a tensile strength, and a temperature is not intrinsically a CUT.
+  const hdtPattern = /热变形(?:温度)?|heat (?:deflection|distortion) temperature|(?<![a-z])hdt(?![a-z])/i;
   const engineeringProperties = [
-    ["hdt", "hdt", "heat deflection temperature", "degC", /热变形(?:温度)?|heat (?:deflection|distortion) temperature|(?<![a-z])hdt(?![a-z])/i],
+    ["hdt", "hdt", "heat deflection temperature", "degC", hdtPattern],
     ["tg", "glass_transition_temperature", "glass transition temperature", "degC", /玻璃化(?:转变)?温度|glass[- ]transition(?: temperature)?|(?<![a-z])tg(?![a-z])/i],
     ["tm", "melting_temperature", "melting temperature", "degC", /熔点|熔融温度|melting (?:point|temperature)|(?<![a-z])tm(?![a-z])/i],
     ["processTemperature", "processing_temperature", "processing temperature", "degC", /(?:注塑|成型|加工|模具|挤出|熔体)(?:加工)?温度|(?:processing|injection(?: molding)?|melt|mould|mold) temperature/i],
@@ -95,7 +96,37 @@
       /(?:长期|连续)(?:连续)?(?:使用|工作|服役|耐受|耐)?(?:温度|高温|温)?|(?:使用|工作|服役|运行)温度|耐温|耐热|高温|\b(?:(?:continuous|long[- ]term)(?:[- ](?:service|use|operating|working))?(?: temperature)?|(?:operating|working|service|use) temperature|operating(?= from)|heat[- ]resistant|cut)\b/i]
   ];
   const propertyPattern = new RegExp(engineeringProperties.map(entry => "(" + entry[4].source + ")").join("|"), "gi");
-  const standardPattern = /(?<![a-z0-9])(?:ASTM|ISO(?!\s*10993)|IEC|DIN|GB\/T|SAE|JIS|EN|UL(?!\s*94))\s*[a-z]?\s*\d+[a-z0-9]*(?:[-./:+]\w+)*/gi;
+  const standardPattern = /(?<![a-z0-9])(?:ASTM|ISO(?!\s*10993)|IEC|DIN|GB\/T|SAE|JIS|EN|UL(?!\s*94))\s*[a-z]?\s*\d+[a-z0-9]*(?:[-./:+]\w+|\/-\d+)*/gi;
+  // ISO 75-2:2013, methods A/B/C. ASTM D648 uses different stresses.
+  // https://www.iso.org/standard/55653.html
+  const hdtStress = { A: 1.8, B: 0.45, C: 8 };
+  function normalizeHdtTerms(value) {
+    // The comma between ISO parts belongs to the citation, not a new clause.
+    return String(value ?? "").replace(/\bISO\s*75-1\s*[,，]\s*-2(?!\d)/gi, "ISO 75-1/-2")
+      .replace(/热变型温度/g, "热变形温度")
+      .replace(/\btemperature of deflection under load\b/gi, "heat deflection temperature");
+  }
+  function hdtMethod(value) {
+    const text = normalizeHdtTerms(value).normalize("NFKC").replace(/\ba\s+(?=(?:minimum|maximum|value|temperature|load)\b)/gi, "");
+    const methods = [...text.matchAll(/(?:(?<![a-z])hdt|heat (?:deflection|distortion) temperature|热变形(?:温度)?|ISO\s*75(?:-1\/-2|-2)?(?::\d{4})?|\bmethod|方法)\s*[-/(:]?\s*([a-z])(?![a-z0-9])|(?<![a-z])([a-z])\s*法/gi)];
+    if (!methods.length) return null;
+    const labels = methods.map(m => (m[1] || m[2]).toUpperCase());
+    if (!Object.hasOwn(hdtStress, labels[0]) || labels.some(label => label !== labels[0]) ||
+        /(?<![a-z])[abc]\s*(?:[\/、和或与及+&]|and|or)\s*[abc](?![a-z])/i.test(text)) return { invalid: true };
+    return { method: labels[0], loadMpa: hdtStress[labels[0]] };
+  }
+
+  function isoHdtStandard(standard) {
+    return /^iso75(?:-1\/-2|-2)?(?::\d{4})?(?:[/-]?(?:method)?[abc])?$/.test(standardKey(standard));
+  }
+
+  function matchesHdtMethod(claim, method) {
+    if (!isoHdtStandard(claim.testStandard)) return false;
+    return [claim.testStandard, claim.testCondition, claim.specimen].every(value => {
+      const recorded = hdtMethod(value);
+      return !recorded || recorded.method === method;
+    });
+  }
   const numberToken = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
   const unitToken = "(?:" + engineeringUnits.map(entry => entry[1].source).join("|") + ")(?![a-z0-9/^])";
   const measurementPattern = new RegExp(
@@ -158,7 +189,7 @@
     return String(value + digit);
   }
 
-  function parseNumericRequirements(query) {
+  function parseNumericRequirements(query, sortRequest) {
     const bounds = [];
     const clarify = "Please specify the property, unit, comparator and test conditions.";
     const service = "A continuous-use rating alone cannot establish a service-temperature range or low-temperature suitability.";
@@ -189,6 +220,7 @@
         (fragment.match(sampleState) || fragment.normalize("NFKC").match(specimenThickness) ||
           /保证|保底|担保|\bguarantee(?:d|s)?\b/i.test(fragment));
       if (contextOnly.test(fragment) || specimenClause || fragment.match(standardPattern) ||
+          (/^(?:(?:test\s+)?method\b|方法|[a-z]\s*法)/i.test(fragment) && hdtMethod(fragment)) ||
           (current?.property[0] === "hdt" && /^[-+.\d]+\s*(?:°|deg|℃|℉|K|C|MPa)/i.test(fragment)) ||
           (current && /^(?:[-+.\d]+\s*(?:°\s*C|degC|℃|C)\s*(?:dry|wet|conditioned|干态|湿态|调湿态)|[-+.\d]+\s*MPa\s*(?:负荷|载荷))/i.test(fragment))) {
         if (current) current.raw += ", " + fragment;
@@ -261,6 +293,14 @@
       // Consume context readings before interpreting the remaining values.
       // A load in HDT is in MPa even if it precedes the temperature.
       if (id === "hdt") {
+        const named = hdtMethod(raw);
+        if (named) {
+          if (named.invalid || (context.testStandard && !isoHdtStandard(context.testStandard))) context.issue = clarify;
+          else {
+            context.hdtMethod = named.method;
+            assign("loadMpa", named.loadMpa);
+          }
+        }
         text = text.replace(measurementPattern, (match, num, sourceUnit, upper, endUnit, suffix, offset, source) => {
           const load = convertEngineeringValue(num, sourceUnit, "MPa");
           if (load === null) return match;
@@ -321,6 +361,21 @@
         local.push(bound);
       }
       bounds.push(...local);
+    }
+    // "HDT ≥ T, sort by HDT A" still names the test. Do not let B-only
+    // readings pass by discarding that qualifier with the ordering clause.
+    const requested = hdtMethod(sortRequest?.by);
+    if (requested) {
+      const hdt = bounds.filter(b => b.id === "hdt");
+      if (hdt.length === 1 && !hdt[0].hdtMethod) {
+        const b = hdt[0];
+        if ((b.loadMpa != null && b.loadMpa !== requested.loadMpa) ||
+            (b.testStandard && !isoHdtStandard(b.testStandard))) b.issue = clarify;
+        else Object.assign(b, { hdtMethod: requested.method, loadMpa: requested.loadMpa });
+      } else if (!hdt.some(b => b.hdtMethod === requested.method)) {
+        bounds.push({ id: "hdt", propertyKey: "hdt", label: "heat deflection temperature",
+          unit: "degC", raw: sortRequest.by, issue: clarify, value: null, op: null });
+      }
     }
     return bounds;
   }
@@ -711,7 +766,9 @@
     const passiveBan = /(?:\b(?:banned|prohibited|forbidden|disallowed|not (?:allowed|permitted|acceptable|be used))|禁用|禁止使用|不可用|不得使用)\s*$/i;
     const banException = /不(?:禁用|禁止|限制)|\bnot (?:banned|prohibited|forbidden|disallowed)\b/i;
     let previous = "";
-    const clauses = query
+    // A trailing ordering instruction is not a second temperature requirement.
+    const sort = query.match(/[,，;；]\s*(?:按\s*|(?:sort|order) by\s+)(超出下限的幅度|余量|margin|HDT\s*[-/]?\s*[ABC]?)\s*(升序|降序|ascending|descending)\s*[。.]?$/i);
+    const clauses = (sort ? query.slice(0, sort.index) : query)
       .replace(/(?:但是?|然而|\bbut\b)/gi, ";")
       .replace(/([，,、;；。]|并且|且|同时|以及|\band\b|和|或)\s*(?=(?:不要求|不需要|无需|禁|排除|不要|不能|不可|不得|不准|必须|需要|要求|优先|avoid|no need|exclude|must|cannot|prefer|without))/gi, ";")
       .split(/([，;；。\n]|,(?!\d)|(?<=\S)\s+(?:but|with)\s+(?=(?:tensile|TS|density|hdt|thermal|must)\b))/i);
@@ -733,7 +790,9 @@
         }
         part = list.join("、");
       }
-      const fam = familyTokens(part);
+      // In a pressure reading Pa is a unit, not the PA material family.
+      const familyPart = part.replace(/(\d)\s*Pa\b/gi, "$1 ");
+      const fam = familyTokens(familyPart);
       const terms = propertyIntent(part);
       const noRequirement = waive.test(part) || banException.test(part);
       const optional = prefer.test(part) && !/必须|严禁|\bmust\b/i.test(part);
@@ -741,9 +800,16 @@
         (fam.length && /@[- ]FREE\b|\b(?:NOT|EXCEPT(?: FOR)?|OTHER THAN)\s+@|除(?:了)?\s*@.{0,60}以外/.test(familyText(terms).replace(familyCode, "@"))) ||
         (previous === "ban" && familyListOnly(part)));
       if (!noRequirement && !isBan && !optional) {
-        if (fam.length && /必须(?:选用|使用|为|是)|只(?:能|限|允许|可)|仅限|指定(?:为|使用)|\b(?:only|must (?:use|be)|restricted to)\b/i.test(part)) {
-          if (fam.length === 1) requiredFamilies.push(fam[0]);
-          else unresolved.push(part);
+        const scope = familyText(familyPart).replace(familyCode, "@").trim();
+        const familySubject = /^(?:请\s*)?(?:初筛|筛选|推荐|只在(?:两款)?|(?:screen|select|recommend)\s+)?\s*@\s*(?:材料|grades?|resins?)?\s*(?:中|的)?\s*[:：]?\s*(?=HDT|热变形|HEAT (?:DEFLECTION|DISTORTION)|$)/i.test(scope)
+          || /(?:HDT|热变形|HEAT (?:DEFLECTION|DISTORTION)).*(?:的|for\s+)\s*@\s*(?:材料|grades?|resins?)?\s*[.?？]?$/i.test(scope);
+        if (fam.length && (familySubject || /必须(?:选用|使用|为|是)|只(?:能|限|允许|可)|仅限|指定(?:为|使用)|\b(?:only|must (?:use|be)|restricted to)\b/i.test(part))) {
+          if (fam.length === 1) {
+            if (!requiredFamilies.includes(fam[0])) requiredFamilies.push(fam[0]);
+          } else unresolved.push(part);
+        } else if (fam.length && hdtPattern.test(query)) {
+          // Ambiguous blends and material references need confirmation.
+          unresolved.push(part);
         }
         required.push(part);
         previous = "";
@@ -772,7 +838,8 @@
         if (other.length || /含氟|含卤|重金属|含铅/.test(part)) unresolved.push(part);
       } else unresolved.push(part);
     }
-    return { required: required.join(", "), exclusions, requiredFamilies, preferences, waived, unresolved };
+    return { required: required.join(", "), exclusions, requiredFamilies, preferences, waived, unresolved,
+      sortRequest: sort && { by: sort[1], ascending: /升序|ascending/i.test(sort[2]) } };
   }
 
   function unsupportedRequirements(intent, certifications, numericConstraints) {
@@ -805,6 +872,7 @@
     const limit = op === "range" ? bound.value + " – " + bound.upper : op + " " + bound.value;
     return [limit + " " + (bound.unit === "degC" ? "°C" : bound.unit),
       bound.loadMpa != null ? "@ " + bound.loadMpa + " MPa" : null,
+      bound.hdtMethod ? "HDT " + bound.hdtMethod : null,
       bound.testStandard, bound.testCondition,
       bound.thicknessMm != null ? bound.thicknessMm + " mm" : null,
       language === "zh" ? ({ dry: "干态", wet: "湿态", conditioned: "调湿态" })[bound.state] : bound.state,
@@ -814,9 +882,9 @@
   function parseRequirement(description) {
     const query = String(description || "").trim();
     if (requirementParseCache.has(query)) return requirementParseCache.get(query);
-    const intent = requirementIntent(query);
+    const intent = requirementIntent(normalizeHdtTerms(query));
     const text = intent.required;
-    const numericConstraints = parseNumericRequirements(text);
+    const numericConstraints = parseNumericRequirements(text, intent.sortRequest);
     const certificationRequirements = extractCertificationRequirements(text);
     const criteria = numericConstraints.map(bound => ({
       id: bound.id, propertyKey: bound.propertyKey, label: bound.label, bound
@@ -913,7 +981,7 @@
 
   function standardKey(text) {
     // Whitespace is insignificant, but a part number or edition is not.
-    return String(text || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+    return normalizeHdtTerms(text).normalize("NFKC").toLowerCase().replace(/\s+/g, "");
   }
 
   function conditionKey(text) {
@@ -926,6 +994,7 @@
   function matchingCondition(claim, bound) {
     if (!bound) return true;
     if (bound.testStandard && standardKey(bound.testStandard) !== standardKey(claim.testStandard)) return false;
+    if (bound.hdtMethod && !matchesHdtMethod(claim, bound.hdtMethod)) return false;
     // Keep all requested qualifiers on a single reading. A missing or
     // contradictory qualifier cannot be supplied by a different specimen.
     const supplied = [claim.testCondition, claim.specimen, claim.state].filter(Boolean).join(" ").normalize("NFKC");
@@ -1165,6 +1234,21 @@
     return margins;
   }
 
+  function requestedTieOrder(parsed) {
+    const sort = parsed.sortRequest;
+    if (!sort) return "id";
+    const byHdt = /^HDT/i.test(sort.by);
+    const method = byHdt && hdtMethod(sort.by);
+    const bounds = parsed.numericConstraints;
+    const eligible = bounds.filter(bound => !bound.issue && (byHdt ?
+      bound.id === "hdt" && (!method || method.method === bound.hdtMethod) :
+      sort.by !== "超出下限的幅度" || bound.op.startsWith(">")));
+    if (eligible.length !== 1 || (byHdt && eligible[0].op === "range")) return "id";
+    // For an upper bound the smallest measurement has the largest margin.
+    const ascending = byHdt && eligible[0].op.startsWith("<") ? !sort.ascending : sort.ascending;
+    return (ascending ? "margin-small-" : "margin-") + bounds.indexOf(eligible[0]);
+  }
+
   function orderVerified(entries, requested = "id") {
     const options = [];
     let order = "id", margins;
@@ -1174,14 +1258,15 @@
         const values = comparableMargins(entries, index);
         if (!values) return;
         options.push(index);
-        if (requested === "margin-" + index) {
+        if (requested === "margin-" + index || requested === "margin-small-" + index) {
           order = requested;
           margins = values;
         }
       });
     }
-    const sorted = margins ? [...entries].sort((a, b) =>
-      b.score - a.score || margins.get(b) - margins.get(a) || compareIds(a, b)) : entries;
+    const direction = order.startsWith("margin-small-") ? -1 : 1;
+    const sorted = [...entries].sort((a, b) => b.score - a.score ||
+      (margins && direction * (margins.get(b) - margins.get(a))) || compareIds(a, b));
     return { sorted, order, options };
   }
 
@@ -1229,8 +1314,11 @@
         const evaluated = gradeMaterials
           .map((item) => evaluateEvidenceRecommendation(item, parsedRequirement))
           .sort((left, right) => right.score - left.score || compareIds(left, right));
+        const tieOrder = requestedTieOrder(parsedRequirement);
         const group = bucket => {
-          const entries = evaluated.filter(entry => entry.bucket === bucket);
+          let entries = evaluated.filter(entry => entry.bucket === bucket);
+          // Compare the entire verified group before applying any display limit.
+          if (bucket === "verified" && tieOrder !== "id") entries = orderVerified(entries, tieOrder).sorted;
           let rank;
           return entries.slice(0, limit).map((entry, index) => {
             if (entry.score !== entries[index - 1]?.score) rank = index + 1;
@@ -1251,6 +1339,7 @@
           query: trimmed,
           criteria: parsedRequirement.requirements,
           parsedRequirement,
+          requestedTieOrder: tieOrder,
           recommendations,
           groups,
           verifiedTotal,
@@ -1291,6 +1380,8 @@
     createLocalRecommendationProvider,
     createRecommendationService,
     orderVerified,
+    hdtMethod,
+    matchesHdtMethod,
     parseRequirement,
     describeNumeric,
     scoreMaterial,

@@ -89,6 +89,10 @@ async function main() {
     assert.match(await ask("熔点？"), /252 degC.*ISO 11357-3/);
     assert.match(await ask("用途？"), /Harnesses/);
     assert.match(await ask("HDT 0.45 MPa？"), /证据不足/);
+    assert.match(await ask("HDT B？"), /证据不足/);
+    for (const invalid of ["HDT A 0.45 MPa？", "HDT A/B？", "HDT D？"]) {
+      assert.match(await ask(invalid), /请.*载荷/);
+    }
     // Equivalent pressures must take the same path even when no claim matches.
     const at045 = ["450 kPa", "450 千帕", "0.45 兆帕", "0.45 兆帕斯卡", "0.00045 GPa",
       "0.00045 吉帕", "450000 Pa", "4.5 bar", "0.45 N/mm²", "０．４５ ＭＰａ", "0,45 MPa"];
@@ -113,6 +117,14 @@ async function main() {
       claims.push({ ...claims[0], value: 140, testCondition: "0.45 MPa" });
     });
     const specified = await ask("HDT 0.45 MPa？");
+    const aOnly = await ask("HDT A？");
+    assert.match(await ask("热变型温度 A 法？"), /125 degC.*1\.8 MPa/);
+    assert.match(await ask("Temperature of deflection under load B?"), /140 degC.*0\.45 MPa/);
+    const bOnly = await ask("热变形温度 B 法？");
+    assert.match(aOnly, /125 degC.*1\.8 MPa/);
+    assert.doesNotMatch(aOnly, /140 degC/);
+    assert.match(bOnly, /140 degC.*0\.45 MPa/);
+    assert.doesNotMatch(bOnly, /125 degC/);
     assert.match(specified, /140 degC.*0\.45 MPa/);
     assert.doesNotMatch(specified, /125 degC/);
     for (const load of at045) {

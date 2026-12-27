@@ -2743,7 +2743,7 @@ function snapshotRecommendation(result, payload) {
     Object.values(value).forEach(freeze);
   }
   freeze(snapshot);
-  return recommendationView(snapshot);
+  return recommendationView(snapshot, snapshot.requestedTieOrder);
 }
 
 const candidatePath = "/api/recommendation-candidates";
@@ -3663,7 +3663,7 @@ function detectCopilotIntent(prompt) {
 
 function copilotPropertyKeys(text) {
   const keys = [];
-  if (/\bhdt(?![a-z])|heat deflection|heat distortion|热变形|载荷|负荷/i.test(text)) keys.push("hdt");
+  if (/\bhdt(?![a-z])|heat deflection|heat distortion|temperature of deflection under load|热变[形型]|载荷|负荷/i.test(text)) keys.push("hdt");
   if (/\btg\b|glass transition|玻璃化/i.test(text)) keys.push("glass_transition_temperature");
   if (/\btm\b|melting|熔点|熔融/i.test(text)) keys.push("melting_temperature");
   if (/continuous[- ]use|service temperature|连续使用|长期使用/i.test(text) ||
@@ -3740,11 +3740,16 @@ function copilotPropertyAnswer(item, key, question) {
   const projection = item.propertyProjections?.[key];
   const rows = item.evidence?.properties?.[key] || [];
   let claims = rows.filter(claim => claim && (!claim.propertyKey || claim.propertyKey === key));
+  const named = key === "hdt" && window.MatFinderAI.hdtMethod(question);
   const loads = key === "hdt" ? copilotHdtLoads(question) : [];
-  if (!loads || loads.length > 1) return [label, keyedText("Specify one exact HDT load with its pressure unit.",
+  if (!loads || loads.length > 1 || named?.invalid || (named && loads.length && named.loadMpa !== loads[0])) {
+    return [label, keyedText("Specify one exact HDT load with its pressure unit.",
     "请指定一个准确的 HDT 载荷并注明压力单位。")].join(" · ");
+  }
+  if (named && !loads.length) loads.push(named.loadMpa);
   if (loads.length) {
     claims = claims.filter(claim => {
+      if (named && !window.MatFinderAI.matchesHdtMethod(claim, named.method)) return false;
       const recorded = copilotHdtLoads(claim.testCondition, true);
       return recorded?.length === 1 && recorded[0] === loads[0];
     });
@@ -4317,7 +4322,10 @@ function rankingExplanation(result) {
     "Evidence scores reflect requirement checks, sources and data quality. Equal scores share a rank. The default tie order uses grade ID.",
     "证据评分综合条件核对结果、来源和数据质量。同分并列，默认按牌号 ID 展示。");
   if (!result?.tieOrder?.startsWith("margin-")) return rule;
-  const label = marginOrderLabel(result, Number(result.tieOrder.slice(7)));
+  const label = marginOrderLabel(result, Number(result.tieOrder.split("-").at(-1)));
+  if (result.tieOrder.startsWith("margin-small-")) return rule + keyedText(
+    " Verified ties show the smallest margin first for " + label + ". The closest limit across comparable measurements is used, then grade ID.",
+    " 已验证组同分时按「" + label + "」余量从小到大展示。多条可比测量取离边界最近的余量，余量相同按牌号 ID 展示。");
   return rule + keyedText(
     " Verified ties show the largest margin first for " + label + ". The closest limit across comparable measurements is used, then grade ID.",
     " 已验证组同分时按「" + label + "」余量从大到小展示。多条可比测量取离边界最近的余量，余量相同按牌号 ID 展示。");
@@ -4334,7 +4342,9 @@ function renderRankingControls(result) {
       <select data-tie-order="verified" aria-describedby="rankingHelp">
         <option value="id">${keyedText("Grade ID", "牌号 ID")}</option>
         ${options.map(i => `<option value="margin-${i}" ${result.tieOrder === "margin-" + i ? "selected" : ""}>${escapeHtml(
-          keyedText("Larger margin · ", "余量较大优先 · ") + marginOrderLabel(result, i))}</option>`).join("")}
+          keyedText("Larger margin · ", "余量较大优先 · ") + marginOrderLabel(result, i))}</option>
+          <option value="margin-small-${i}" ${result.tieOrder === "margin-small-" + i ? "selected" : ""}>${escapeHtml(
+          keyedText("Smaller margin · ", "余量较小优先 · ") + marginOrderLabel(result, i))}</option>`).join("")}
       </select></label>` : ""}`;
 }
 
@@ -4804,7 +4814,7 @@ function renderRequirementEvidenceTable(requirementResults) {
           <article class="requirement-evidence-row is-${escapeAttribute(result.status)}">
             <div>
               <strong>${escapeHtml(requirement || statusLabels.unknown)}</strong>
-              <small>${escapeHtml(detected || statusLabels.unknown)}</small>
+              ${result.propertyKey === "material_family" ? "" : `<small>${escapeHtml(detected || statusLabels.unknown)}</small>`}
             </div>
             <div><span>${languageIsZh ? "材料值" : "Material value"}</span><strong>${escapeHtml(result.materialValue || (languageIsZh ? "缺少物性证据" : "Property data unavailable"))}</strong></div>
             <div><span>${languageIsZh ? "状态" : "Status"}</span><strong>${escapeHtml(statusLabels[result.status] || displayStatus(result.status))}</strong></div>

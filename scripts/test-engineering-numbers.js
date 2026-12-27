@@ -113,6 +113,52 @@ for (const query of [
   assert.equal(evaluate(query, "hdt", 125, "degC", {testCondition: "0.45 MPa"}).bucket, "potential", query);
 }
 assert.equal(expectOne("HDT (1.82 MPa) at least 120 °C", "hdt", ">=", 120).loadMpa, 1.82);
+// F01. A high result at a different load, under a different standard or
+// on a different test bar cannot establish compliance with a named ISO method.
+const hdtDecision = (query, testCondition, testStandard = "ISO 75-1/-2") =>
+  evaluate(query, "hdt", 111, "degC", { testStandard, testCondition }).bucket;
+for (const [q, method, pressure] of [
+  ["HDT A ≥110°C", "A", 1.8], ["HDT/A ≥110°C", "A", 1.8], ["HDT-B ≥110°C", "B", 0.45],
+  ["HDT (C) ≥110°C", "C", 8], ["热变形温度 B 法至少 110℃", "B", 0.45],
+  ["HDT method A ≥110°C at 1800 kPa", "A", 1.8], ["HDT B @ 450 kPa >= 110°C", "B", 0.45],
+  ["HDT ≥110℃，A法", "A", 1.8], ["HDT ≥110℃，Method A", "A", 1.8],
+  ["HDT（方法：A）≥110℃", "A", 1.8], ["HDT ≥110℃，按 HDT A 升序", "A", 1.8]
+]) {
+  const bound = expectOne(q, "hdt", ">=", 110);
+  assert.equal(bound.hdtMethod, method);
+  assert.equal(bound.loadMpa, pressure);
+  for (const load of [1.8, 0.45, 8]) {
+    assert.equal(hdtDecision(q, load + " MPa"), load === pressure ? "verified" : "potential", q);
+  }
+  assert.equal(hdtDecision(q, pressure + " MPa", "ASTM D648"), "potential");
+  assert.equal(hdtDecision(q, pressure + " MPa", "ISO 75-2:2013"), "verified");
+  assert.equal(hdtDecision(q, "dry"), "potential");
+}
+for (const q of ["HDT A/B ≥110°C", "HDT D ≥110°C", "HDT A ≥110°C at 0.45 MPa",
+  "HDT B ≥110°C，负荷 1.8 MPa", "HDT A ≥110°C (ASTM D648)", "HDT B ≥110°C at 0.455 MPa",
+  "HDT A ≥110°C at 1.82 MPa", "HDT A ≥110°C at 1.8 MPa and 0.45 MPa",
+  "HDT A or B ≥110°C", "HDT A ≥110°C，HDT B ≥110°C", "HDT A及B ≥110°C",
+  "HDT A ≥110°C，B法", "HDT A ≥110°C，按 HDT B 降序", "HDT ≥110℃ @ 0.45 MPa，按 HDT A 升序"]) {
+  for (const load of ["0.45 MPa", "1.80 MPa"]) assert.notEqual(hdtDecision(q, load), "verified", q);
+}
+const hdtA = "HDT A ≥110°C";
+assert.equal(hdtDecision(hdtA, "1.80 MPa; method B"), "potential");
+assert.equal(hdtDecision(hdtA, "1.80 MPa，方法 B"), "potential");
+assert.equal(hdtDecision(hdtA, "1.80 MPa; test method: B"), "potential");
+assert.equal(hdtDecision(hdtA, "1.80 MPa", "ISO 75-B"), "potential");
+assert.equal(hdtDecision(hdtA, "1.8 MPa, 0.45 MPa"), "potential");
+assert.equal(hdtDecision(hdtA, "1.8 MPa", "ISO 75-3"), "potential");
+assert.equal(hdtDecision(hdtA + ", ISO 75-1/-2", "1.8 MPa"), "verified");
+assert.equal(hdtDecision(hdtA, "1.8 MPa", "ISO 75-1,-2"), "verified");
+assert.equal(hdtDecision("热变型温度 A 法 ≥ 110 °C，ISO 75-1, -2", "1.8 MPa"), "verified");
+assert.equal(hdtDecision("Temperature of deflection under load B ≥ 110 °C", "1.8 MPa"), "potential");
+assert.equal(hdtDecision("Temperature of deflection under load B ≥ 110 °C", "0.45 MPa", "ISO 75-1, -2"), "verified");
+assert.equal(hdtDecision(hdtA, "1.8 MPa", "ISO 75-1,-3"), "potential");
+assert.equal(hdtDecision(hdtA + ", ISO 75-2:2013", "1.8 MPa", "ISO 75-2:2019"), "potential");
+assert.equal(hdtDecision(hdtA + ", 4 mm", "1.8 MPa, 1.5 mm"), "potential");
+assert.equal(hdtDecision("HDT at least 110 °C", "0.45 MPa", "ASTM D648"), "verified");
+assert.equal(hdtDecision("HDT a minimum of 110 °C", "0.45 MPa", "ASTM D648"), "verified");
+console.log("F01 named ISO HDT methods, pressure conflicts, standards and specimen isolation PASS");
 assert.equal(evaluate("HDT 1.8 MPa ≥150°C", "hdt", 125, "degC").bucket, "rejected");
 assert.equal(evaluate("拉伸强度大于63 MPa", strength, 63, "MPa").bucket, "rejected");
 assert.equal(evaluate("拉伸强度不低于50 MPa", strength, 0.06, "GPa").bucket, "verified");

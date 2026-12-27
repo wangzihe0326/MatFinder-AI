@@ -22,7 +22,45 @@ function grade(claims, family = "PA66") {
 const evaluate = (q, claims) => engine.evaluateEvidenceRecommendation(grade(claims), engine.parseRequirement(q));
 const parse = q => engine.parseRequirement(q);
 const has = (q, id) => parse(q).criteria.some(criterion => criterion.id === id);
+async function checkFamilyHdt() {
+  const specimen = (id, family, high, low) => {
+    const item = { ...grade([], family), id };
+    item.evidence.properties.hdt = [[high, "1.80 MPa"], [low, "0.45 MPa"]]
+      .filter(([value]) => value != null)
+      .map(([value, testCondition]) => claim(value, { propertyKey: "hdt", unit: "degC", testStandard: "ISO 75-2", testCondition }));
+    return item;
+  };
+  const samples = [specimen("Z", "PC", 110, 122), specimen("A", "PC", 111, 123),
+    specimen("B", "PC", null, 121), specimen("X", "ABS", 142, null)];
+  const check = async (q, ids, limit = 10, materials = samples) => {
+    const r = await engine.createRecommendationService({ materials }).recommend(q, { limit });
+    assert.deepEqual(Array.from(r.groups.verifiedMatches, x => x.material.id), ids, q);
+    return r;
+  };
+  for (const q of ["PC材料的HDT A≥110℃", "PC: HDT A≥110℃", "推荐符合HDT A≥110℃的PC材料",
+    "PC grades with HDT A ≥110°C", "聚碳酸酯热变形温度A法至少110℃", "Screen PC, HDT A ≥110℃",
+    "HDT A ≥110℃ for polycarbonate", "请初筛 PC，HDT A ≥110℃", "PC HDT ≥110℃，A法"]) {
+    const result = await check(q, ["A", "Z"]);
+    assert.deepEqual(Array.from(result.rejectedMaterialIds), ["X"], q);
+    assert.deepEqual(Array.from(result.groups.potentialMatches, x => x.material.id), ["B"], q);
+  }
+  await check("PC HDT A ≥110°C, sort by HDT A ascending", ["Z"], 1);
+  await check("PC HDT A ≤111°C, sort by HDT A descending", ["A", "Z"]);
+  await check("PC HDT A ≤111°C, sort by HDT A ascending", ["Z", "A"]);
+  await check("PC HDT ≥110°C at 1.8 MPa，按 HDT A 升序", ["Z", "A"]);
+  await check("PC HDT A ≥110°C, HDT B ≥123°C", ["A"]);
+  await check("PC HDT A ≥112°C", []);
+  await check("PC HDT B ≥122°C，按 HDT B 降序", ["A", "Z"]);
+  await check("PC or ABS, HDT A ≥110°C", []);
+  await check("禁用 PC，HDT A ≥110°C", ["X"]);
+  await check("优先 PC，HDT A ≥110°C", ["A", "X", "Z"]);
+  const mixed = structuredClone(samples);
+  mixed[1].evidence.properties.hdt[0].testCondition += ", 4 mm";
+  await check("PC HDT A ≥110°C，按余量升序", ["A", "Z"], 10, mixed);
+  console.log("F01 synthetic family scope, two HDT methods, comparable tie order and pre-limit sorting PASS");
+}
 async function run() {
+  await checkFamilyHdt();
   const mixed = [claim(55), claim(45), claim(60)];
   for (const claims of [mixed, [mixed[1], mixed[0], mixed[2]], [mixed[2], mixed[1], mixed[0]],
     [mixed[0], mixed[2], mixed[1]], [mixed[1], mixed[2], mixed[0]], [mixed[2], mixed[0], mixed[1]]]) {

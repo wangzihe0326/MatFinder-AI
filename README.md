@@ -273,6 +273,18 @@ typed evidence. Missing conditions, unsupported restrictions and conflicting
 results stay unverified. A preference is optional. Explicitly excluded grades
 cannot be selected as alternatives or printed as matches.
 
+For the workbench, `PC HDT A ≥ 110 °C` asks for polycarbonate and a documented
+ISO 75 measurement at 1.80 MPa. The [ISO 75-2 methods](https://www.iso.org/standard/55653.html)
+A, B and C use 1.80, 0.45 and 8.00 MPa respectively. A method name and a
+contradictory load require clarification. ASTM D648 results cannot substitute
+for a named ISO method. The local detail assistant uses the same method labels.
+
+To order comparable verified ties, try `PC HDT B ≥ 122 °C, sort by HDT B descending`
+or `PC 的 HDT A 至少 110 °C，按超出下限的幅度升序`. These are example thresholds.
+The evidence score stays primary. The selected order applies before the page
+limit and carries through to the printed report. If the measurements have
+different test conditions, the workbench keeps the default grade ID order.
+
 For import, use independent evidence rows for `waterproof_sealing`,
 `electrical_insulation` and `electrical_conductivity` with text results and
 unit `1`. The importer records conversions for °F, °C, ℃, psi and 兆帕 in
