@@ -91,10 +91,22 @@ def check_document(entry, folder, checked):
     require(entry["sha256"] == checked[path], "Proof digest mismatch")
 
 
+def same_review_value(actual, expected):
+    """Compare JSON values without treating true/false as 1/0, even in source units."""
+    if isinstance(expected, dict):
+        return (isinstance(actual, dict) and actual.keys() == expected.keys()
+                and all(same_review_value(actual[k], v) for k, v in expected.items()))
+    if isinstance(expected, list):
+        return (isinstance(actual, list) and len(actual) == len(expected)
+                and all(same_review_value(a, b) for a, b in zip(actual, expected)))
+    return isinstance(actual, bool) == isinstance(expected, bool) and actual == expected
+
+
 def verify_ledger(expected, ledger_path):
     raw = ledger_path.read_bytes()
     ledger = local_json(raw)
-    require(ledger["approved"] is True and ledger["format"] == expected["format"]
+    require(ledger["approved"] is True and type(ledger["format"]) is int
+            and ledger["format"] == expected["format"]
             and ledger["inputSha256"] == expected["inputSha256"]
             and ledger["items"].keys() == expected["items"].keys(), "Pending or mismatched review")
     check_text(ledger, "owner", "decisionDate")
@@ -103,7 +115,7 @@ def verify_ledger(expected, ledger_path):
     folder, checked, ai = ledger_path.resolve().parent, {}, []
     for mid, canonical in expected["items"].items():
         item = ledger["items"][mid]
-        require(item["identity"] == canonical["identity"], "Identity mismatch")
+        require(same_review_value(item["identity"], canonical["identity"]), "Identity mismatch")
         check_text(item, "region", "colorScope", "reviewer", "reviewDate")
         require(date.fromisoformat(item["reviewDate"]) <= decision, "Owner must approve after review")
         rights = item["rights"]
@@ -117,7 +129,8 @@ def verify_ledger(expected, ledger_path):
             ai.append(mid)
         for entry, bound in zip(item["claims"], canonical["claims"], strict=True):
             require(entry["approved"] is True and entry["kind"] == bound["kind"]
-                    and entry["claim"] == bound["claim"], "Pending or mismatched evidence")
+                    and same_review_value(entry["claim"], bound["claim"]),
+                    "Pending or mismatched evidence")
             claim = bound["claim"]
             source = claim.get("source", claim)
             require(source["sourceType"] in OFFICIAL_SOURCE_TYPES
@@ -190,6 +203,7 @@ def build(output, source=None, review=None):
         stats = json.loads(result.stdout)
         require(stats["status"] == "published" and stats["publicMaterialTotal"] == count
                 and stats["aggregates"]["verifiedCommercialGrades"] == count
+                and stats["aggregates"]["materialsAwaitingVerification"] == 0
                 and stats["aggregates"]["verifiedPropertyDataPoints"] == points
                 and stats["datasetDigest"] == sha(db.read_bytes()), "Runtime statistics disagree with review")
         require({f.name for f in staging.iterdir()} == {"matfinder.db", "matfinder.db.catalog-stats.json"},

@@ -445,12 +445,14 @@ function assertNoAuditState(value) {
 // This synthetic batch exists only in the disposable test databases. All
 // provider calls in this suite are intercepted in the child process.
 function assignTestBatch(db, ids) {
+  const receipt = require("./schema-test-fixtures").testReceipt(
+    "b".repeat(64), ids, ids.filter(id => id !== noAiGrade));
   db.prepare(`INSERT INTO import_batches (
     import_batch_id, imported_at, input_file_hash, input_file_name, imported_record_count,
     rejected_record_count, operator, import_source, status, report_json
-  ) VALUES ('fake-ai-batch', '2026-01-01', 'fake-ai-hash', 'test-only.json', ?,
+  ) VALUES ('fake-ai-batch', '2026-01-01', ?, 'test-only.json', ?,
     0, 'TEST ONLY', 'reviewed-release-v1', 'committed', ?)`)
-    .run(ids.length, JSON.stringify({ externalAiIds: ids.filter(id => id !== noAiGrade) }));
+    .run(receipt.inputSha256, ids.length, JSON.stringify(receipt));
   const bind = db.prepare("UPDATE real_material_identities SET created_by_batch_id='fake-ai-batch' WHERE material_id=?");
   for (const id of ids) assert.equal(bind.run(id).changes, 1);
 }

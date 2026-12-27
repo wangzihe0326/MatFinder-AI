@@ -26,7 +26,8 @@ function preflight(image, context) {
   assert.equal(config.WorkingDir, "/app");
   assert.deepEqual(config.Cmd, ["node", "server.js"]);
   assert.ok(!config.Env.some(v => /^(?:OPENAI_API_KEY|MATFINDER_ADMIN_TOKEN)=./.test(v)), "Unexpected image credentials");
-  const script = "(" + isolatedChecks.toString() + ")().catch(error => { console.error(error); process.exitCode = 1; });";
+  const script = `(${isolatedChecks})(${verifyDemoDatabase}, ${verifyDemoContent})
+    .catch(error => { console.error(error); process.exitCode = 1; });`;
   // Exercise the image's actual entrypoint and CMD. No published ports.
   const id = docker(["run", "--pull=never", "--rm", "-d", "--init", "--network", "none",
     "--read-only", "--security-opt", "no-new-privileges", "--cap-drop=ALL", image]);
@@ -65,8 +66,52 @@ function preflight(image, context) {
     releaseMode: "isolated-empty-demo", engineeringReady: false, ...report }, null, 2));
 }
 
+// Keep these functions self-contained for both the host fixtures and docker exec.
+function verifyDemoDatabase(file, inspectConnection) {
+  const assert = require("node:assert/strict");
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec("BEGIN");
+    assert.equal(inspectConnection(db, file).classification, "current", "Invalid demo schema");
+    // Zero public grades cannot rule out a private source or a rollback receipt.
+    // Include internal tables such as sqlite_sequence in the empty runtime check.
+    const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all();
+    for (const { name } of tables) {
+      const table = '"' + name.replaceAll('"', '""') + '"';
+      assert.ok(!db.prepare("SELECT 1 FROM " + table + " LIMIT 1").get(), "Nonempty demo table: " + name);
+    }
+    assert.equal(db.prepare("PRAGMA freelist_count").get().freelist_count, 0, "Unexpected free pages in demo DB");
+    return tables.length;
+  } finally { db.close(); }
+}
+
+function verifyDemoContent(families, examples, familyAsset, explorerAsset) {
+  const assert = require("node:assert/strict");
+  const { isDeepStrictEqual } = require("node:util");
+  assert.equal(families.length, 7);
+  assert.equal(new Set(families.map(f => f.familyId)).size, 7);
+  const properties = families.flatMap(f => {
+    assert.equal(f.recommendationEligible, false, "Learning family entered engineering selection");
+    assert.equal(f.typicalProperties.length, 6);
+    assert.equal(new Set(f.typicalProperties.map(p => p.propertyKey)).size, 6);
+    assert.ok(f.typicalProperties.every(p => p.familyId === f.familyId), "Incorrect family binding");
+    return f.typicalProperties;
+  });
+  assert.ok(properties.every(p => p.verificationStatus === "unverified" && p.range === null && p.source === null),
+    "Unexpected family range in the unreviewed demo");
+  assert.ok(isDeepStrictEqual(families, familyAsset), "Family API differs from the bundled learning data");
+  assert.equal(examples.length, 1197);
+  assert.equal(new Set(examples.map(row => row.id)).size, 1197, "Duplicate explorer IDs");
+  assert.ok(examples.every(row => [row.id, row.code, row.zh, row.en, row.cat]
+    .every(value => typeof value === "string" && value.trim()) &&
+    typeof row.gen === "boolean" && Array.isArray(row.t) && Array.isArray(row.u)), "Malformed explorer item");
+  assert.ok(isDeepStrictEqual(examples, explorerAsset), "Explorer response differs from the bundled examples");
+  return { families: families.length, unverifiedProperties: properties.length, explorerExamples: examples.length };
+}
+
 // This body executes only inside the temporary networkless container.
-async function isolatedChecks() {
+async function isolatedChecks(verifyDemoDatabase, verifyDemoContent) {
   const assert = require("node:assert/strict");
   const fs = require("node:fs");
   const crypto = require("node:crypto");
@@ -76,6 +121,7 @@ async function isolatedChecks() {
   const checksum = f => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
   const before = checksum(file);
   const sidecar = checksum(file + ".catalog-stats.json");
+  const emptyTables = verifyDemoDatabase(file, require("./schema-contract").inspectConnection);
   assert.equal(process.env.MATFINDER_DB_PATH, file);
   assert.equal(process.env.NODE_ENV, "production");
   assert.ok(!process.env.OPENAI_API_KEY && !process.env.MATFINDER_ADMIN_TOKEN);
@@ -143,7 +189,8 @@ async function isolatedChecks() {
     assert.equal(await recheck.text(), "");
   }
   const families = await get("/api/polymer-families");
-  assert.equal((await families.json()).length, 7);
+  assert.equal(families.status, 200);
+  const familyData = await families.json();
   const admin = await get("/api/admin/audit-summary");
   assert.equal(admin.status, 401);
   assert.equal(admin.headers.get("cache-control"), "no-store");
@@ -167,7 +214,8 @@ async function isolatedChecks() {
   const materials = await get("/assets/explorer/materials.json");
   assert.equal(materials.headers.get("content-encoding"), "gzip");
   assert.equal(materials.status, 200);
-  await materials.arrayBuffer();
+  const learning = verifyDemoContent(familyData, await materials.json(),
+    require("./public/polymer-families").families, require("./public/assets/explorer/materials.json"));
   let limited;
   for (let i = 0; i < 12; i++) {
     const res = await get("/api/catalog-stats");
@@ -179,8 +227,10 @@ async function isolatedChecks() {
   assert.equal(checksum(file), before);
   assert.equal(checksum(file + ".catalog-stats.json"), sidecar);
   console.log(JSON.stringify({ node: process.version, generation: catalog.generation, sidecar, health: health.status, files, revalidated: Boolean(tag),
-    readiness, status: ready.status, pages, limited: limited.status, unchanged: true }));
+    readiness, status: ready.status, pages, limited: limited.status, emptyTables, learning, unchanged: true }));
 }
+
+module.exports = { verifyDemoDatabase, verifyDemoContent };
 
 if (require.main === module) {
   preflight(process.argv[2], process.argv[3] || (process.platform === "win32" ? "desktop-linux" : "default"));

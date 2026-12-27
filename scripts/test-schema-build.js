@@ -233,6 +233,10 @@ function dockerPlan(text) {
   contract(/const\s*\[\s*databasePath\s*,\s*proofPath\s*\]\s*=\s*process\.argv\.slice\(\s*2\s*\)/.test(finalize.body), "unsupported finalizer argv binding");
   databaseCalls(finalize, "digestFile"); databaseCalls(finalize, "buildCatalogStats"); databaseCalls(finalize, "MaterialRepository");
   contract(/assert\.equal\(artifact\.publicMaterialTotal, proof\.materialCount,/.test(finalize.body), "missing public record parity gate");
+  contract(/assert\.equal\(artifact\.aggregates\.verifiedCommercialGrades, proof\.materialCount,/.test(finalize.body) &&
+    /assert\.equal\(artifact\.aggregates\.materialsAwaitingVerification, 0,/.test(finalize.body) &&
+    /assert\.equal\(artifact\.aggregates\.verifiedPropertyDataPoints, proof\.propertyCount,/.test(finalize.body),
+    "missing verified grade or property parity gate");
   contract(/readFileSync\(\s*proofPath\s*,/.test(finalize.body), "proof reader must consume the RUN proof argument");
   bodyPaths(finalize, ["./catalog-policy", "./catalog-stats-artifact", "./scripts/build-catalog-stats"]);
   const runtime = stages.at(-1), runtimeCopies = runtime.instructions.filter(item => item.op === "COPY");
@@ -309,7 +313,10 @@ function contractCases(text, plan) {
     ["A14-lifecycle-COPY-removed", changeHeader(text, input("scripts/migrate.py"), "missing-migrate.py ./scripts/migrate.py")],
     ["D1-unpinned-quarantine", text.replace(quarantinedDigest, "0".repeat(64))],
     ["D2-skip-release-validation", text.replace("count = verify_release(conn)", "count = 0")],
-    ["D3-skip-public-parity", text.replace("artifact.publicMaterialTotal, proof.materialCount", "0, 0")]
+    ["D3-skip-public-parity", text.replace("artifact.publicMaterialTotal, proof.materialCount", "0, 0")],
+    ["D4-skip-grade-parity", text.replace("artifact.aggregates.verifiedCommercialGrades, proof.materialCount", "0, 0")],
+    ["D5-skip-pending-check", text.replace("artifact.aggregates.materialsAwaitingVerification, 0", "0, 0")],
+    ["D6-skip-property-parity", text.replace("artifact.aggregates.verifiedPropertyDataPoints, proof.propertyCount", "0, 0")]
   ];
   let renamed = text;
   plan.stages.forEach((name, index) => {
@@ -404,10 +411,14 @@ function reviewedFixture(file, python) {
   const proof = { sourceType: "official_datasheet", sourceTitle: "TEST ONLY - no real data",
     sourceUrl: "https://example.invalid/schema-test", sourceDate: "2026-01-01",
     verificationStatus: "verified", confidenceLevel: "high", lastVerifiedAt: "2026-01-01" };
+  const property = (propertyKey, value, unit, testStandard) => ({ propertyKey, measurements: [
+    { ...proof, value, unit, valueType: "typical", testStandard, testCondition: "23 degC" }
+  ] });
   const sample = { manufacturer: "TEST ONLY", brand: null, commercialGrade: "TEST-ONLY-GRADE",
     materialFamily: "PC", officialTdsLinks: [proof.sourceUrl], identitySources: [proof],
-    properties: [{ propertyKey: "density", measurements: [{ ...proof, value: 1.2, unit: "g/cm3",
-      valueType: "typical", testStandard: "ASTM D792", testCondition: "23 degC" }] }],
+    properties: [property("density", 1.2, "g/cm3", "ASTM D792"),
+      property("tensile_strength", 65, "MPa", "ASTM D638"),
+      property("yield_strength", 40, "MPa", "ASTM D638")],
     certifications: [] };
   fs.writeFileSync(path.join(path.dirname(file), "input.json"), JSON.stringify({ materials: [sample] }), { flag: "wx" });
   successful(execute(python, ["-B", "-", file], `
@@ -473,7 +484,10 @@ async function hostRuntime(file, expectedDigest, cwd) {
     if (loadArtifact(artifactPath(file)).publicMaterialTotal === 0) {
       assert.equal(ready.status, 503);
       assert.equal((await ready.json()).reason, "no_verified_public_grades");
-    } else assert.ok([200, 503].includes(ready.status));
+    } else {
+      assert.equal(ready.status, 200);
+      assert.deepEqual(await ready.json(), { status: "ready" });
+    }
   } finally {
     if (child.exitCode === null) child.kill();
     await ended;
@@ -603,6 +617,37 @@ function requestedDockerfile() {
   return fs.readFileSync(file, "utf8");
 }
 
+function emptyDemoCases(formal, directory) {
+  const { verifyDemoDatabase, verifyDemoContent } = require("./test-release-preflight");
+  const { inspectConnection, loadContract } = require("../schema-contract");
+  assert.ok(verifyDemoDatabase(formal, inspectConnection) >= loadContract().structure.tables.length);
+  for (const [name, sql, expected] of [
+    ["private-source", "INSERT INTO evidence_sources(source_fingerprint,source_type,created_at) VALUES('test','unknown','2026-01-01')", /Nonempty demo table: evidence_sources/],
+    ["receipt", `INSERT INTO import_batches(import_batch_id,imported_at,input_file_hash,input_file_name,
+      imported_record_count,rejected_record_count,status,report_json)
+      VALUES('test','2026-01-01','test','test',0,0,'rolled_back','{}')`, /Nonempty demo table: import_batches/],
+    ["extra-table", "CREATE TABLE private_notes(message TEXT)", /Invalid demo schema/]
+  ]) {
+    const file = path.join(directory, "demo-" + name + ".db");
+    fs.copyFileSync(formal, file);
+    mutation(file, sql);
+    assert.throws(() => verifyDemoDatabase(file, inspectConnection), expected);
+  }
+  const { families } = require("../public/polymer-families");
+  const examples = require("../public/assets/explorer/materials.json");
+  const check = (f, e) => verifyDemoContent(f, e, families, examples);
+  assert.deepEqual(check(structuredClone(families), structuredClone(examples)),
+    { families: 7, unverifiedProperties: 42, explorerExamples: 1197 });
+  const changed = structuredClone(families);
+  changed[0].typicalProperties[0].range = [1, 2];
+  assert.throws(() => check(changed, examples), /Unexpected family range/);
+  changed[0].typicalProperties[0].familyId = changed[1].familyId;
+  assert.throws(() => check(changed, examples), /Incorrect family binding/);
+  assert.throws(() => check(families, [examples[1], ...examples.slice(1)]), /Duplicate explorer IDs/);
+  assert.throws(() => check(families, examples.slice().reverse()), /Explorer response differs/);
+  console.log("Empty demo HOST: physical tables, private source, rollback receipt, schema and learning content PASS");
+}
+
 async function main() {
   const docker = requestedDockerfile();
   const ignore = fs.readFileSync(path.join(root, ".dockerignore"), "utf8");
@@ -664,6 +709,7 @@ async function main() {
 
     const formal = path.join(directory, "formal-source.db");
     bootstrapFixture(formal);
+    emptyDemoCases(formal, directory);
     assert.equal(current.evidence.quarantinedSource, sourceDigest === quarantinedDigest);
     if (sourceDigest === quarantinedDigest) {
       assert.equal(current.evidence.materialCount, 0);
@@ -682,9 +728,15 @@ async function main() {
     const approved = prepare(release, "reviewed");
     assert.equal(approved.evidence.quarantinedSource, false);
     assert.equal(approved.evidence.materialCount, 1);
+    assert.equal(approved.evidence.propertyCount, 3);
     finalize(approved);
     assert.equal(await digestFile(approved.runtimeDB), await digestFile(release));
-    assert.equal(loadArtifact(artifactPath(approved.runtimeDB)).publicMaterialTotal, 1);
+    const reviewedStats = loadArtifact(artifactPath(approved.runtimeDB));
+    assert.equal(reviewedStats.publicMaterialTotal, 1);
+    assert.equal(reviewedStats.aggregates.verifiedCommercialGrades, 1);
+    assert.equal(reviewedStats.aggregates.materialsAwaitingVerification, 0);
+    assert.equal(reviewedStats.aggregates.verifiedPropertyDataPoints, 3);
+    await hostRuntime(approved.runtimeDB, approved.evidence.preparedDigest, approved.runtimeCwd);
     // Change all references together, so the prefix check is the only failure.
     function renameGrade(id) {
       return "PRAGMA foreign_keys=OFF;" +
@@ -705,6 +757,10 @@ async function main() {
       ["wrong-import", "UPDATE import_batches SET import_source='working-copy'"],
       ["rolled-back", "UPDATE import_batches SET status='rolled_back'"],
       ["invalid-report", "UPDATE import_batches SET report_json='not-json'"],
+      ["boolean-format", "UPDATE import_batches SET report_json=json_set(report_json,'$.format',json('true'))"],
+      ["float-format", "UPDATE import_batches SET report_json=json_set(report_json,'$.format',1.0)"],
+      ["duplicate-ai-id", "UPDATE import_batches SET report_json=json_set(report_json,'$.externalAiIds'," +
+        "json_array(json_extract(report_json,'$.approvedIds[0]'),json_extract(report_json,'$.approvedIds[0]')))"],
       ["wrong-ids", "UPDATE import_batches SET report_json=json_set(report_json,'$.approvedIds',json_array('wrong'))"],
       ["string-ids", "UPDATE import_batches SET report_json=json_set(report_json,'$.approvedIds',json_extract(report_json,'$.approvedIds[0]'))"],
       ["orphan-source", "INSERT INTO evidence_sources(source_fingerprint,source_type,created_at) VALUES('extra','unknown','2026-01-01')"],
@@ -715,6 +771,23 @@ async function main() {
       fs.copyFileSync(release, input);
       mutation(input, sql);
       await rejectSource(name, input, /not a reviewed release/, ["copy", "prepare", "validate"]);
+    }
+    // Keep all ownership links and the release receipt valid. Public row count
+    // alone cannot detect a low-quality grade or a wrongly scoped measurement.
+    for (const [name, sql, expected] of [
+      ["density-only", "DELETE FROM import_entity_links WHERE entity_type='property_evidence' AND entity_id IN " +
+        "(SELECT CAST(id AS TEXT) FROM material_property_evidence WHERE property_key <> 'density');" +
+        "DELETE FROM material_property_evidence WHERE property_key <> 'density'", /Unqualified release grade/],
+      ["conflicting-strength", "UPDATE material_property_evidence SET property_key='tensile_strength', " +
+        "position=1, value_numeric=0.11, unit='GPa' WHERE property_key='yield_strength'", /Unqualified release grade/],
+      ["wrong-property-grade", "UPDATE material_property_evidence SET commercial_grade='TEST-ONLY-OTHER' " +
+        "WHERE property_key='yield_strength'", /Unqualified release property/]
+    ]) {
+      const input = path.join(directory, name + ".db");
+      fs.copyFileSync(release, input);
+      mutation(input, sql);
+      await rejectSource(name, input, expected, ["copy", "prepare", "validate", "finalize"]);
+      assert.equal(fs.existsSync(paths(name).runtimeDB), false);
     }
     const detached = path.join(directory, "detached.db");
     fs.copyFileSync(formal, detached);

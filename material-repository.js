@@ -205,20 +205,47 @@ const CATALOG_JOINS = `
     ON identity_row.material_id = m.material_id
    AND identity_row.active = 1
 `;
-// Publication and external processing are separate grants. Read only a boolean
-// from the active identity's own batch. Invalid JSON and scalar IDs fail closed.
-const EXTERNAL_AI_ALLOWED_SQL = `EXISTS (
-  SELECT 1 FROM import_batches ai_batch
-  WHERE ai_batch.import_batch_id = identity_row.created_by_batch_id
-    AND ai_batch.import_source = 'reviewed-release-v1'
-    AND ai_batch.status = 'committed'
-    AND CASE WHEN json_valid(ai_batch.report_json) THEN
-      json_type(ai_batch.report_json, '$.externalAiIds') = 'array'
-      AND EXISTS (
-        SELECT 1 FROM json_each(ai_batch.report_json, '$.externalAiIds') allowed
-        WHERE allowed.type = 'text' AND allowed.value = m.material_id
-      )
-    ELSE 0 END
+// Validate each receipt once per statement, including locally prepared catalogs
+// that never passed through Docker. Expose only the per-identity boolean.
+const EXTERNAL_AI_ALLOWED_SQL = `(identity_row.created_by_batch_id, m.material_id) IN (
+  WITH receipts AS MATERIALIZED (
+    SELECT import_batch_id AS batch, input_file_hash AS digest, imported_record_count AS n,
+           CASE WHEN typeof(report_json) = 'text' AND json_valid(report_json) THEN report_json END AS doc
+    FROM import_batches
+    WHERE import_source = 'reviewed-release-v1' AND status = 'committed'
+      AND rolled_back_at IS NULL AND rejected_record_count = 0 AND imported_record_count > 0
+  ), reviewed AS MATERIALIZED (
+    SELECT batch, doc, n FROM receipts
+    WHERE json_type(doc) = 'object' AND (SELECT COUNT(*) FROM json_each(doc)) = 5
+      AND json_type(doc, '$.format') = 'integer' AND json_extract(doc, '$.format') = 1
+      AND json_type(doc, '$.inputSha256') = 'text' AND json_extract(doc, '$.inputSha256') = digest
+      AND length(CAST(digest AS BLOB)) = 64 AND length(digest) = 64 AND digest NOT GLOB '*[^0-9a-f]*'
+      AND json_type(doc, '$.reviewSha256') = 'text'
+      AND length(CAST(json_extract(doc, '$.reviewSha256') AS BLOB)) = 64
+      AND length(json_extract(doc, '$.reviewSha256')) = 64
+      AND json_extract(doc, '$.reviewSha256') NOT GLOB '*[^0-9a-f]*'
+      AND json_type(doc, '$.approvedIds') = 'array' AND json_array_length(doc, '$.approvedIds') = n
+      AND json_type(doc, '$.externalAiIds') = 'array'
+  ), approved AS MATERIALIZED (
+    SELECT DISTINCT batch, id.material_id AS grade
+    FROM reviewed JOIN json_each(doc, '$.approvedIds') a
+    JOIN real_material_identities id ON id.material_id = a.value AND id.created_by_batch_id = batch
+    JOIN materials g ON g.material_id = id.material_id
+    WHERE a.type = 'text' AND id.active = 1 AND g.catalog_visibility = 'public'
+      AND g.material_id NOT LIKE 'gen-%' AND g.material_id NOT LIKE 'comm-%'
+      AND g.record_type = 'commercial_grade' AND g.record_origin = 'imported' AND g.scope_status = 'in_scope'
+  ), grants AS MATERIALIZED (
+    SELECT DISTINCT r.batch, a.grade FROM reviewed r JOIN json_each(r.doc, '$.externalAiIds') e
+    JOIN approved a ON a.batch = r.batch AND a.grade = e.value WHERE e.type = 'text'
+  ), valid AS MATERIALIZED (
+    -- Distinct, bound IDs must account for every array entry. Reject the whole
+    -- receipt on a duplicate, foreign ID, wrong type or incomplete approval.
+    SELECT batch FROM reviewed r
+    WHERE (SELECT COUNT(*) FROM approved WHERE batch = r.batch) = r.n
+      AND (SELECT COUNT(*) FROM real_material_identities WHERE created_by_batch_id = r.batch) = r.n
+      AND (SELECT COUNT(*) FROM grants WHERE batch = r.batch) = json_array_length(r.doc, '$.externalAiIds')
+  )
+  SELECT batch, grade FROM grants JOIN valid USING (batch)
 ) AS external_ai_allowed`;
 const GRADE_TRIM_CHARACTERS = [
   9, 10, 11, 12, 13, 32, 160, 5760,

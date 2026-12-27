@@ -4045,9 +4045,7 @@ function renderRecommendationDetail(item) {
 }
 
 function familyDisplayName(family) {
-  return state.language === "zh"
-    ? `${family.chineseName} (${family.abbreviations.join(" / ")})`
-    : `${family.canonicalName} (${family.abbreviations.join(" / ")})`;
+  return window.MatFinderPolymerFamilies.familyDisplayName(family, state.language);
 }
 
 function renderFamilySearchResults() {
@@ -4110,7 +4108,7 @@ function renderFamilyStudies(id) {
 
 function renderFamilyLearningPages() {
   if (!elements.familyLearningGrid) return;
-  const { thermalTerms, familyTerm, propertyName, reviewedRange } = window.MatFinderPolymerFamilies;
+  const { thermalTerms, familyTerm, propertyName, familyRanges } = window.MatFinderPolymerFamilies;
   const zh = state.language === "zh";
   const list = (items) => items.map(item => `<li>${escapeHtml(familyTerm(item, state.language))}</li>`).join("");
   const sections = [
@@ -4122,9 +4120,8 @@ function renderFamilyLearningPages() {
   ];
   elements.familyLearningGrid.innerHTML = polymerFamilies.map((family) => {
     const missing = [];
-    const typicalRows = family.typicalProperties.map((property) => {
-      const name = propertyName(property.propertyKey, state.language);
-      const reviewed = reviewedRange(property);
+    const typicalRows = familyRanges(family).map(({ propertyKey, reviewed }) => {
+      const name = propertyName(propertyKey, state.language);
       if (!reviewed) {
         missing.push(name);
         return "";

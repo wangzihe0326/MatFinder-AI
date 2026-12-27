@@ -5,6 +5,7 @@ from datetime import date
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -31,6 +32,9 @@ def verify_release(fixture):
         records = [fixture(name)["materials"][0] for name in ("TEST-ONLY-A", "TEST-ONLY-B")]
         for record in records:
             record["certifications"][0]["scope"] = record["commercialGrade"]
+        # An approved numeric 1 must not compare equal to JSON true.
+        records[0]["properties"][0]["measurements"][0]["value"] = 1
+        records[0]["properties"][3]["measurements"][0].update(value=1, unit="°C")
         source.write_text(json.dumps({"materials": records}), encoding="utf-8")
         pending = release.review_template(*release.load_input(source))
         confirmed = deepcopy(pending)
@@ -62,6 +66,10 @@ def verify_release(fixture):
 
         denied(pending)
         for mutation in (
+            lambda d: d.update(format=True),
+            lambda d: d.update(format=1.0),
+            lambda d: d["items"][ids[0]]["claims"][1]["claim"].update(value=True),
+            lambda d: d["items"][ids[0]]["claims"][4]["claim"]["_original"].update(originalValue=True),
             lambda d: d["items"].pop(ids[1]),
             lambda d: d.update(inputSha256="0" * 64),
             lambda d: d["items"][ids[0]]["claims"][0].update(approved=False),
@@ -97,6 +105,16 @@ def verify_release(fixture):
             assert receipt["approvedIds"] == ids and receipt["externalAiIds"] == [ids[0]]
             assert receipt["reviewSha256"] == release.sha(ledger.read_bytes())
             assert db.execute("SELECT COUNT(*) FROM materials WHERE catalog_visibility='public'").fetchone()[0] == 2
+        # Read the real writer's receipt, independently of mocked browser grants.
+        grants = subprocess.check_output(["node", "-e", """
+            const { MaterialRepository } = require("./catalog-policy").loadCanonicalPolicy().repository;
+            const repo = new MaterialRepository(process.argv[1]);
+            try {
+              const grants = repo.listMaterials().items.map(m => [m.id, m.externalAiAllowed]);
+              console.log(JSON.stringify(Object.fromEntries(grants)));
+            } finally { repo.close(); }
+        """, str(database)], cwd=release.ROOT, text=True)
+        assert json.loads(grants) == {ids[0]: True, ids[1]: False}
         data = database.read_bytes()
         assert str(root).encode() not in data and b"TEST ONLY OWNER" not in data
         rejected(lambda: execute_import(database, source, allow_test_fixtures=True))

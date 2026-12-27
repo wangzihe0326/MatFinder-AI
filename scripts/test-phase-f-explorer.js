@@ -315,6 +315,39 @@ async function checkBrowser(browser, width) {
       await reloadCatalog("", "en");
     }
     console.log("F41 back, refresh, language, forward, clear and invalid history at " + width + "px PASS");
+    for (const code of ["zh", "en"]) {
+      await language.selectOption(code);
+      const cards = await page.locator("#familySearchResults .family-card").evaluateAll(nodes =>
+        nodes.map(node => [node.querySelector("h3").innerText, node.querySelector("button").dataset.familyRoute]));
+      assert.equal(cards.length, families.length);
+      for (const [title, id] of cards) {
+        await page.fill("#searchInput", title);
+        assert.deepEqual(await page.locator("[data-family-route]").evaluateAll(nodes =>
+          nodes.map(node => node.dataset.familyRoute)), [id], title);
+      }
+      await page.fill("#searchInput", "");
+    }
+    // A partial or malformed API response must not erase missing-property notices
+    // or publish a duplicate or misattributed range.
+    const density = { propertyKey: "density", familyId: "PF-PC", verificationStatus: "verified",
+      range: [1, 2], unit: "g/cm³", materialState: "fixture", testStandard: "fixture", testCondition: "fixture",
+      source: { sourceTitle: "TEST ONLY", sourceUrl: "https://example.invalid/fixture" } };
+    await page.route(origin + "/api/polymer-families", route => route.fulfill({ json: families.map(family => ({
+      ...family, typicalProperties: family.familyId === "PF-PC" ? [density, density]
+        : family.familyId === "PF-ABS" ? [density] : null
+    })) }));
+    await page.goto(origin + "/families");
+    await page.locator(".family-ranges-pending").first().waitFor();
+    for (const code of ["zh", "en"]) {
+      await language.selectOption(code);
+      const notices = await page.locator(".family-ranges-pending").allInnerTexts();
+      assert.equal(notices.length, families.length);
+      for (const copy of notices) for (const row of families[0].typicalProperties) {
+        assert.ok(copy.includes(propertyName(row.propertyKey, code)), copy);
+      }
+      assert.equal(await page.locator('#familyLearningGrid a[href*="example.invalid"]').count(), 0);
+    }
+    console.log("F29 copied bilingual titles and incomplete or ambiguous API records at " + width + "px PASS");
     await language.selectOption("zh");
     await page.locator('nav a[href="/"]').click();
     await rows.first().waitFor();

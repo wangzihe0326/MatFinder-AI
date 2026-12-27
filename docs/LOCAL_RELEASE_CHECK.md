@@ -49,6 +49,15 @@ only that container. It never changes a running application.
   public assets. Only line endings are normalized. The runtime database
   and statistics are checked as a pair through the catalog generation.
   Their individual checksums must remain unchanged during the exercise.
+- The preflight opens the image database read-only and checks its schema.
+  Every table must be empty, including internal SQLite tables. A private
+  source, a rollback receipt or free pages disqualify this demo even if all
+  public counts are zero. The report records the table count in `emptyTables`.
+  Use a freshly bootstrapped empty database. Never clear a working ledger.
+- The `learning` section records seven families excluded from selection,
+  42 unverified properties without ranges and 1,197 distinct explorer IDs.
+  Both HTTP responses must match the bundled learning data. A reviewed
+  change to these datasets also requires updating the demo checks.
 - The health endpoint returns 200. Product readiness must return 503 with
   `no_verified_public_grades`. Missing statistics, a populated catalog,
   a different failure reason, or a ready response all fail this demo gate.

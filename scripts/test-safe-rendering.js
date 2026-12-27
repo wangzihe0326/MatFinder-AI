@@ -84,6 +84,15 @@ function buildFixtureStats(runtime, database) {
   command(process.execPath, ["scripts/build-catalog-stats.js", database], { cwd: runtime });
 }
 
+function assignBrowserGrants(db, ids, externalAiIds = ids) {
+  const filter = " WHERE operator='TEST ONLY' AND import_source='SEC-01B browser regression' AND status='committed'";
+  const hash = db.prepare("SELECT input_file_hash FROM import_batches" + filter).get().input_file_hash;
+  const receipt = require("./schema-test-fixtures").testReceipt(hash, ids, externalAiIds);
+  assert.equal(db.prepare("UPDATE import_batches SET import_source='reviewed-release-v1', report_json=?" + filter)
+    .run(JSON.stringify(receipt)).changes, 1);
+  return receipt;
+}
+
 function prepareRuntime(runtime) {
   const database = prepareEmptyRuntime(runtime);
   const materials = [marker, "TEST ONLY 中文 English ' \" & < > &lt;", "TEST ONLY THIRD", "TEST ONLY FOURTH"].map(inputMaterial);
@@ -95,10 +104,7 @@ function prepareRuntime(runtime) {
       "WHERE grade_name=? AND catalog_visibility='review' RETURNING material_id");
     const ids = materials.map(grade => publish.get(grade.commercialGrade).material_id);
     // Exercise the opt-in UI against the intercepted fake transport below.
-    assert.equal(db.prepare("UPDATE import_batches SET import_source='reviewed-release-v1', " +
-      "report_json=json_set(report_json, '$.externalAiIds', json(?)) " +
-      "WHERE operator='TEST ONLY' AND import_source='SEC-01B browser regression' AND status='committed'")
-      .run(JSON.stringify(ids)).changes, 1);
+    assignBrowserGrants(db, ids);
   } finally { db.close(); }
   buildFixtureStats(runtime, database);
   pass("A: production importer committed four TEST ONLY records into canonical empty Temp DB");
@@ -634,5 +640,5 @@ async function main() {
 }
 if (require.main === module) main().catch((error) => { console.error(error.stack); process.exitCode = 1; });
 
-module.exports = { runtimeEnvironment, inputMaterial, prepareEmptyRuntime, importTestFixtures,
+module.exports = { runtimeEnvironment, inputMaterial, prepareEmptyRuntime, importTestFixtures, assignBrowserGrants,
   buildFixtureStats, startServer, stopServer };

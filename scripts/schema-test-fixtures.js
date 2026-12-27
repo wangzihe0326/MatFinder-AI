@@ -34,4 +34,9 @@ function copyPreparedFixture(file, source = path.join(root, "matfinder.db")) {
   fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
   return lifecycle("prepare", target);
 }
-module.exports = { bootstrapFixture, copyPreparedFixture };
+// The production review writer rejects test records. These synthetic receipts
+// are used only in disposable fixtures with an intercepted provider.
+function testReceipt(inputSha256, approvedIds, externalAiIds = approvedIds) {
+  return { format: 1, inputSha256, reviewSha256: "a".repeat(64), approvedIds, externalAiIds };
+}
+module.exports = { bootstrapFixture, copyPreparedFixture, testReceipt };

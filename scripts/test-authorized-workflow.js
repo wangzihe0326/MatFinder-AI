@@ -7,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { chromium } = require("playwright");
-const { runtimeEnvironment, inputMaterial, prepareEmptyRuntime, importTestFixtures,
+const { runtimeEnvironment, inputMaterial, prepareEmptyRuntime, importTestFixtures, assignBrowserGrants,
   buildFixtureStats, startServer, stopServer } = require("./test-safe-rendering");
 
 const output = process.env.MATFINDER_AUTHORIZED_DIR;
@@ -30,13 +30,13 @@ const fixtures = ["TEST-ONLY-D01", "TEST-ONLY-D02", "TEST-ONLY-REVIEW", "TEST-ON
     return item;
   });
 
-function fixtureRows(database) {
+function fixtureRows(database, samples = fixtures) {
   const db = new DatabaseSync(database, { readOnly: true });
   try {
     const rows = db.prepare("SELECT material_id AS id, grade_name AS grade, catalog_visibility AS visibility FROM materials").all();
-    assert.equal(rows.length, fixtures.length);
+    assert.equal(rows.length, samples.length);
     assert.ok(rows.every(row => row.visibility === "review"), "Fresh imports must await review");
-    return fixtures.map(item => {
+    return samples.map(item => {
       const row = rows.find(r => r.grade === item.commercialGrade);
       assert.ok(row?.id, item.commercialGrade);
       return row;
@@ -57,38 +57,79 @@ function configureTestVisibility(database, rows) {
   } finally { db.close(); }
 }
 
-// Run only after all HTTP/browser tests have stopped. Exercise the actual
-// repository against altered approval metadata in the disposable database.
-function verifyBatchGrants(database, rows) {
+// Exercise full receipts separately from the mixed-visibility catalog.
+async function verifyBatchGrants(runtime) {
   const { MaterialRepository } = require("../catalog-policy").loadCanonicalPolicy().repository;
+  const database = prepareEmptyRuntime(runtime);
+  const samples = fixtures.slice(0, 2);
+  importTestFixtures(runtime, database, samples);
+  const rows = fixtureRows(database, samples);
   const db = new DatabaseSync(database);
   const repo = new MaterialRepository(database);
   try {
     const [first, second] = rows.map(row => row.id);
+    assert.equal(db.prepare("UPDATE materials SET catalog_visibility='public' WHERE catalog_visibility='review'").run().changes, 2);
+    const receipt = assignBrowserGrants(db, [first, second], [first]);
     const update = db.prepare("UPDATE import_batches SET import_source=?, status=?, report_json=? " +
       "WHERE operator='TEST ONLY' AND import_batch_id=(SELECT created_by_batch_id FROM real_material_identities WHERE material_id=?)");
     const reviewed = "reviewed-release-v1";
-    const allowFirst = JSON.stringify({ externalAiIds: [first] });
-    for (const [source, status, report] of [
+    const allowFirst = JSON.stringify(receipt);
+    const fragment = JSON.stringify({ externalAiIds: [first] });
+    const invalid = [
       ["manual", "committed", allowFirst],
       [reviewed, "rolled_back", allowFirst],
       [reviewed, "committed", "broken json"],
       [reviewed, "committed", "{}"],
-      [reviewed, "committed", JSON.stringify({ externalAiIds: first })],
-      [reviewed, "committed", JSON.stringify({ externalAiIds: [[first]] })]
-    ]) {
+      [reviewed, "committed", fragment],
+      [reviewed, "committed", allowFirst.replace("{", '{"format":1,')],
+      ...[
+        { format: true }, { format: "1" }, { extra: true }, { reviewSha256: undefined },
+        { reviewSha256: "z".repeat(64) }, { reviewSha256: "a".repeat(64) + "\0" },
+        { inputSha256: "0".repeat(64) }, { approvedIds: [second] }, { approvedIds: [first, first] },
+        { approvedIds: [first, "unknown"] }, { externalAiIds: first }, { externalAiIds: [[first]] },
+        { externalAiIds: [first, null] }, { externalAiIds: [first, "unknown"] }, { externalAiIds: [first, first] }
+      ].map(change => [reviewed, "committed", JSON.stringify({ ...receipt, ...change })])
+    ];
+    for (const [source, status, report] of invalid) {
       assert.equal(update.run(source, status, report, first).changes, 1);
-      assert.equal(repo.getMaterialById(first).externalAiAllowed, false);
+      assert.equal(repo.getMaterialById(first).externalAiAllowed, false, report);
+      for (const items of [repo.listMaterials().items, repo.getRecommendationCandidates()]) {
+        assert.equal(items.length, 2);
+        assert.ok(items.every(item => item.externalAiAllowed === false));
+      }
     }
     assert.equal(update.run(reviewed, "committed", allowFirst, first).changes, 1);
     for (const items of [repo.listMaterials().items, repo.getRecommendationCandidates(),
       [repo.getMaterialById(first), repo.getMaterialById(second)]]) {
       assert.deepEqual(Object.fromEntries(items.map(item => [item.id, item.externalAiAllowed])),
         { [first]: true, [second]: false });
-      assertAbsent(items, rows.slice(2));
+      assertAbsent(items, []);
     }
-    console.log("Independent per-grade AI grants and invalid batch rejection PASS");
+    db.prepare("UPDATE materials SET catalog_visibility='review' WHERE material_id=?").run(second);
+    assert.equal(repo.getMaterialById(first).externalAiAllowed, false, "Mixed batch");
+    db.prepare("UPDATE materials SET catalog_visibility='public' WHERE material_id=?").run(second);
+    for (const [field, bad, original] of [["rolled_back_at", "2026-01-02", null],
+      ["imported_record_count", 1, 2], ["rejected_record_count", 1, 0]]) {
+      db.prepare(`UPDATE import_batches SET ${field}=?`).run(bad);
+      assert.equal(repo.getMaterialById(first).externalAiAllowed, false, field);
+      db.prepare(`UPDATE import_batches SET ${field}=?`).run(original);
+    }
+    const partial = JSON.stringify({ ...receipt, approvedIds: [first] });
+    db.prepare("UPDATE import_batches SET imported_record_count=1, report_json=?").run(partial);
+    assert.equal(repo.getMaterialById(first).externalAiAllowed, false, "Unlisted batch identity");
+    db.prepare("UPDATE import_batches SET imported_record_count=2, report_json=?").run(fragment);
+    console.log("Independent per-grade AI grants and", invalid.length + 5, "invalid batch cases PASS");
   } finally { repo.close(); db.close(); }
+  buildFixtureStats(runtime, database);
+  await probe(runtime, database, "incomplete receipt", null, async origin => {
+    const ids = rows.map(row => row.id);
+    for (const [endpoint, payload] of [["material-analysis", { materialId: ids[0] }],
+      ["material-comparison", { materialIds: ids }]]) {
+      const result = await request(origin, "/api/" + endpoint, 403, payload);
+      assert.equal(result.error, "external_ai_not_authorized");
+      assertAbsent(result, []);
+    }
+  });
 }
 
 async function request(origin, uri, status, body) {
@@ -364,7 +405,7 @@ async function main() {
       }
       console.log("F14 review, admin_only and mislabeled generated grades excluded from public views and both AI endpoints PASS");
     });
-    verifyBatchGrants(database, rows);
+    await verifyBatchGrants(path.join(runtime, "grants"));
     await checkYieldWorkflow(path.join(runtime, "yield"));
     if (output) fs.writeFileSync(path.join(output, "workflow.json"), JSON.stringify(summary, null, 2));
   } finally {

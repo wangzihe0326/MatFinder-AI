@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { MaterialRepository } = require("../catalog-policy").loadCanonicalPolicy().repository;
-const { families, matchesFamily, familyStudies, reviewedRange } = require("../public/polymer-families");
+const { families, matchesFamily, familyStudies, familyDisplayName, familyRanges, reviewedRange } = require("../public/polymer-families");
 const {
   isPolymerFamily,
   partitionSearchResults
@@ -13,6 +13,16 @@ const root = path.resolve(__dirname, "..");
 const properties = families.flatMap(family => family.typicalProperties);
 assert.equal(new Set(properties).size, 42, "Each family must own six independent property records");
 for (const family of families) {
+  for (const lang of ["zh", "en"]) {
+    const name = lang === "zh" ? family.chineseName : family.canonicalName;
+    const title = familyDisplayName(family, lang);
+    assert.equal(title, name + " (" + family.abbreviations.join(" / ") + ")");
+    for (const query of [title, title.replace(" (", "（").replace(")", "）").replace(" / ", "／").toUpperCase()]) {
+      assert.deepEqual(families.filter(item => matchesFamily(item, query)).map(item => item.familyId),
+        [family.familyId], query);
+    }
+  }
+  assert.ok(family.typicalProperties.every(row => row.familyId === family.familyId));
   assert.equal(family.recommendationEligible, false);
   assert.ok(family.learningSources.length > 0);
   assert.ok(family.learningSources.every(source => new URL(source.sourceUrl).hostname === "analyzing-testing.netzsch.com"));
@@ -31,6 +41,10 @@ for (const family of families) {
     assert.equal(JSON.stringify(family).includes(study.doi), false, "Study measurements stay out of the catalog API");
   }
 }
+for (const query of ["Polycarbonate (PP)", "聚酰胺66（PA66／Nylon 6）", "PPX", "absorption"]) {
+  assert.ok(!families.some(item => matchesFamily(item, query)), query);
+}
+assert.deepEqual(families.filter(item => matchesFamily(item, "PP")).map(item => item.familyId), ["PF-PP"]);
 for (const id of ["", "PF-UNKNOWN", "constructor", "__proto__"]) assert.deepEqual(familyStudies(id, "zh"), []);
 const density = { propertyKey: "density", unit: "g/cm³", range: [1, 2], verificationStatus: "verified",
   materialState: "fixture", testStandard: "test", testCondition: "23 °C",
@@ -41,6 +55,20 @@ for (const wrong of [
   { source: { ...density.source, sourceUrl: "https://user@example.invalid" } },
   { propertyKey: "melting_temperature", unit: "°C", range: [-300, 0] }
 ]) assert.equal(reviewedRange({ ...density, ...wrong }), null);
+const pcDensity = { ...density, familyId: "PF-PC" };
+const slots = (typicalProperties, familyId = "PF-PC") => familyRanges({ familyId, typicalProperties });
+const expectedKeys = ["density", "tensile_strength", "glass_transition_temperature", "melting_temperature",
+  "heat_deflection_temperature", "continuous_use_temperature"];
+for (const rows of [undefined, null, {}, [], [null], [density], [pcDensity, pcDensity],
+  [pcDensity, { ...pcDensity, range: [2, 3] }], [{ ...pcDensity, familyId: "PF-ABS" }],
+  [{ ...pcDensity, source: { ...density.source, familyId: "PF-ABS" } }],
+  [{ ...pcDensity, source: { ...density.source, propertyKey: "tensile_strength" } }]]) {
+  assert.deepEqual(slots(rows), expectedKeys.map(propertyKey => ({ propertyKey, reviewed: null })));
+}
+assert.deepEqual(slots([null, { propertyKey: "unknown" }, pcDensity]),
+  expectedKeys.map(propertyKey => ({ propertyKey, reviewed: propertyKey === "density" ? reviewedRange(density) : null })));
+assert.ok(slots([{ ...density, familyId: "PF-UNKNOWN" }], "PF-UNKNOWN").every(item => item.reviewed === null));
+console.log("F29 bilingual family titles, exact aliases and complete, family-bound range slots PASS");
 console.log("F29 independent family properties, citation and study isolation checks PASS");
 const os = require("node:os");
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "matfinder-catalog-layer-"));

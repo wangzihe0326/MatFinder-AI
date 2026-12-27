@@ -101,7 +101,8 @@ def verify_release(conn):
         raise RuntimeError("not a reviewed release: invalid batch report") from None
     require(isinstance(report, dict) and set(report) ==
             {"format", "inputSha256", "reviewSha256", "approvedIds", "externalAiIds"}
-            and report["format"] == 1 and report["inputSha256"] == input_hash,
+            and type(report["format"]) is int and report["format"] == 1
+            and report["inputSha256"] == input_hash,
             "invalid batch report")
     for value in (input_hash, report["reviewSha256"]):
         require(isinstance(value, str) and len(value) == 64 and
@@ -123,6 +124,7 @@ def verify_release(conn):
     external = report["externalAiIds"]
     require(isinstance(external, list) and all(isinstance(key, str) and key in ids for key in external),
             "unknown external AI ID")
+    require(len(set(external)) == len(external), "duplicate external AI ID")
 
     # Polymorphic links and source ownership have no complete FK coverage in v1.
     expected = {(kind, key) for key in ids for kind in ("material", "material_identity")}
@@ -164,10 +166,11 @@ with closing(readonly_connection(output)) as conn:
     if quarantined:
         info = verify_v1(conn)
     count = verify_release(conn)
+    points = conn.execute("SELECT COUNT(*) FROM material_property_evidence").fetchone()[0]
 if quarantined and count:
     raise RuntimeError("quarantined source must produce an empty runtime")
 proof.update({"preparedDigest": digest(output), "userVersion": info["userVersion"],
-              "materialCount": count, "quarantinedSource": quarantined,
+              "materialCount": count, "propertyCount": points, "quarantinedSource": quarantined,
               "classification": info["classification"], "compatible": info["compatible"]})
 proof_path.write_text(json.dumps(proof), encoding="utf-8")
 print(json.dumps({"status": "prepared-v1-verified", **proof}))
@@ -202,6 +205,11 @@ async function main() {
   const policy = loadCanonicalPolicy();
   const artifact = await buildCatalogStats(databasePath);
   assert.equal(artifact.publicMaterialTotal, proof.materialCount, "Runtime policy excluded release rows");
+  // Match catalog_release.build: each reviewed grade and each stored property
+  // must independently qualify under the runtime policy before the final COPY.
+  assert.equal(artifact.aggregates.verifiedCommercialGrades, proof.materialCount, "Unqualified release grade");
+  assert.equal(artifact.aggregates.materialsAwaitingVerification, 0, "Unverified release grade");
+  assert.equal(artifact.aggregates.verifiedPropertyDataPoints, proof.propertyCount, "Unqualified release property");
   assert.equal(await digestFile(databasePath), frozenDigest, "Stats builder changed DB bytes");
   const repository = new policy.repository.MaterialRepository(databasePath);
   try {

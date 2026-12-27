@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { chromium } = require("playwright");
-const { runtimeEnvironment, inputMaterial, prepareEmptyRuntime, importTestFixtures,
+const { runtimeEnvironment, inputMaterial, prepareEmptyRuntime, importTestFixtures, assignBrowserGrants,
   buildFixtureStats, startServer, stopServer } = require("./test-safe-rendering");
 
 const output = process.env.MATFINDER_AI_EVIDENCE_DIR;
@@ -32,10 +32,7 @@ function prepare(runtime) {
     const show = db.prepare("UPDATE materials SET catalog_visibility='public' " +
       "WHERE grade_name=? AND catalog_visibility='review' RETURNING material_id");
     ids = grades.map(item => show.get(item.commercialGrade).material_id);
-    assert.equal(db.prepare("UPDATE import_batches SET import_source='reviewed-release-v1', " +
-      "report_json=json_set(report_json, '$.externalAiIds', json(?)) " +
-      "WHERE operator='TEST ONLY' AND import_source='SEC-01B browser regression' AND status='committed'")
-      .run(JSON.stringify(ids)).changes, 1);
+    assignBrowserGrants(db, ids);
   } finally { db.close(); }
   buildFixtureStats(runtime, database);
   return { database, ids };

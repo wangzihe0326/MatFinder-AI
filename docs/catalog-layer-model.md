@@ -33,8 +33,11 @@ POM, PP, PEEK, and TPU. These are family identities, not commercial grades.
 
 Each family owns six independent property records. The 42 typical ranges
 remain empty. A range needs its own material state, unit, method, test
-conditions, source and review status. The renderer checks the shape and
-units of these fields. It cannot certify that the cited study is representative.
+conditions, source and review status. Each row must carry its parent's
+`familyId`. Missing, duplicated, unbound or contradictory rows stay pending.
+The renderer checks the shape and units of these fields. It cannot certify
+that the cited study is representative. Either language's full family title,
+including its abbreviations, can be copied into the catalog search.
 
 The NETZSCH links in `learningSources` provide background reading. The separate
 `familyStudies(id, language)` function in `public/polymer-families.js` supplies

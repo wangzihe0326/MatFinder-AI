@@ -168,7 +168,7 @@
     ...family,
     entityType: "polymer_family",
     typicalProperties: typicalPropertyKeys.map(propertyKey => ({
-      propertyKey, range: null, unit: null, source: null, verificationStatus: "unverified",
+      familyId: family.familyId, propertyKey, range: null, unit: null, source: null, verificationStatus: "unverified",
       note: { ...RANGE_NOTICE }
     })),
     learningSources: guides[family.familyId],
@@ -376,13 +376,43 @@
     }
   }
 
+  // Project the six expected slots even when the response is incomplete.
+  // Never pick the first of conflicting rows or reuse a different family's data.
+  function familyRanges(family) {
+    const known = families.some(item => item.familyId === family.familyId);
+    const rows = known && Array.isArray(family.typicalProperties) ? family.typicalProperties : [];
+    return typicalPropertyKeys.map(propertyKey => {
+      const matches = rows.filter(row => row?.propertyKey === propertyKey);
+      const row = matches.length === 1 ? matches[0] : null;
+      const source = row?.source;
+      const scoped = row && row.familyId === family.familyId &&
+        (source?.familyId === undefined || source.familyId === family.familyId) &&
+        (source?.propertyKey === undefined || source.propertyKey === propertyKey);
+      return { propertyKey, reviewed: scoped ? reviewedRange(row) : null };
+    });
+  }
+
+  function familyDisplayName(family, language) {
+    const name = language === "zh" ? family.chineseName : family.canonicalName;
+    return name + " (" + (family.abbreviations || []).join(" / ") + ")";
+  }
+
   function normalize(value) {
     return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+  }
+
+  function normalizeTitle(value) {
+    return normalize(value.normalize("NFKC")).replace(/\s*([()/])\s*/g, "$1");
   }
 
   function matchesFamily(family, rawQuery) {
     const query = normalize(rawQuery);
     if (!query) return true;
+    // A copied bilingual card title must match the full identity, aliases included.
+    if (/[()（）]/.test(query)) {
+      const title = normalizeTitle(query);
+      return ["zh", "en"].some(language => normalizeTitle(familyDisplayName(family, language)) === title);
+    }
     const identityTokens = new Set([
       family.canonicalName,
       family.chineseName,
@@ -402,5 +432,6 @@
     return query.split(/\s+/).every((token) => text.includes(token));
   }
 
-  return { families, thermalTerms, matchesFamily, RANGE_NOTICE, familyTerm, propertyName, reviewedRange, familyStudies };
+  return { families, thermalTerms, matchesFamily, RANGE_NOTICE, familyTerm, familyDisplayName,
+    propertyName, reviewedRange, familyRanges, familyStudies };
 });

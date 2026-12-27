@@ -220,9 +220,9 @@ The four stages separate the source database, build tools and runtime files.
 
 | Stage | Input and result |
 | --- | --- |
-| `db-prepare` | Python 3.12 inspects a source database and runs `scripts/migrate.py prepare` on a separate copy. It checks the schema and source identity. For the pinned historical archive it creates a fresh empty formal-v1 database. For populated catalogs it verifies a single reviewed batch, exact IDs, linked identities, evidence and grants. Mixed or pending records fail the build. |
+| `db-prepare` | Python 3.12 inspects a source database and runs `scripts/migrate.py prepare` on a separate copy. It checks the schema and source identity. For the pinned historical archive it creates a fresh empty formal-v1 database. For populated catalogs it verifies a single reviewed batch, exact IDs, linked identities, evidence and grants. It records the grade and property counts for the next stage. Mixed or pending records fail the build. |
 | `node-base` | Node 22 under `/app` with production settings. Runtime imports use Node built-ins and local modules. No dependency install is needed in the image. |
-| `node-finalize` | Copies the approved runtime sources and prepared database. Checks the database digest and generates `/app/matfinder.db.catalog-stats.json` from those final bytes. Verifies the material count, database and policy digests and artifact version, then removes the statistics builder. |
+| `node-finalize` | Generates `/app/matfinder.db.catalog-stats.json` from the final database bytes. Public and verified grade counts must match the prepared count, with zero grades awaiting verification. Verified property points must match the stored measurement count. Verifies the database and policy digests and artifact version, then removes the statistics builder. |
 | `runtime` | Copies the finalized `/app` directory into a clean Node stage. Rechecks both digests and the artifact version after the copy. Starts `node server.js` with `/api/health` as the technical probe. |
 
 The `.dockerignore` allowlist sends the database, schema contract, required

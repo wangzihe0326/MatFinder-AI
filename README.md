@@ -338,7 +338,12 @@ A successful build places only `matfinder.db` and its matching
 `matfinder.db.catalog-stats.json` together. Point `MATFINDER_DB_PATH` at that
 database for local use. The command never changes an existing catalog or
 updates a hosting service. External AI needs a separate per-grade grant in
-addition to the normal quality and request checks. Missing grants return 403.
+addition to the normal quality and request checks. The runtime checks the
+committed batch, approval list, input digest and review digest format before
+using any grant. An incomplete receipt, a duplicate ID or an ID outside the
+approved batch invalidates all grants in that receipt. Eligible grades remain
+available for local use. External processing without a grant returns 403.
+Only the offline reviewer can verify the actual documents and rights.
 
 Run `npm run test:phase-d` with Playwright and a local Chromium browser for
 the isolated two-grade scenario, negative authorization checks, synthetic
