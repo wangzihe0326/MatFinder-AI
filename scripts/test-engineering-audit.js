@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { annotateMaterialQuality } = require("../material-quality");
+const round3 = require("./engineering-audit-round3.json");
 
 const source = {
   sourceType: "manufacturer", sourceTitle: "Synthetic test only",
@@ -14,10 +15,11 @@ const source = {
 };
 const verified = { verificationStatus: "verified", confidenceLevel: "high", source };
 
-function material(id, value) {
-  function claim(propertyKey, value, unit, testStandard = "Fixture", testCondition = "23°C") {
-    return { ...verified, propertyKey, value, unit, valueType: "typical", testStandard, testCondition };
-  }
+function claim(propertyKey, value, unit, testStandard = "Fixture", testCondition = "23°C") {
+  return { ...verified, propertyKey, value, unit, valueType: "typical", testStandard, testCondition };
+}
+
+function material(family, id, value) {
   const tensile = claim("tensile_strength", 70, "MPa", "ASTM D638");
   const properties = {
     tensile_strength: [tensile],
@@ -32,14 +34,14 @@ function material(id, value) {
   if (id === "F06") properties.hdt = [claim("hdt", 160, "degC", "ASTM D648", "1.8 MPa, 1.5 mm")];
   if (id === "F19") Object.assign(tensile, { testCondition: "23°C dry", specimen: "1 mm", state: "dry" });
   if (id === "F20") properties.electrical_conductivity = [claim("electrical_conductivity", "conductive")];
-  return annotateMaterialQuality({
-    id: "PA66", name: "Synthetic PA66", abbr: "PA66", family: "PA66", category: "Plastics",
+  return {
+    id: family, name: "Synthetic " + family, abbr: family, family, category: "Plastics",
     evidence: {
-      identity: { commercialGrade: "T-100", materialFamily: "PA66", manufacturer: "Synthetic example",
+      identity: { commercialGrade: "T-100", materialFamily: family, manufacturer: "Synthetic example",
         sources: [{ ...source, verificationStatus: "verified" }] },
       properties, certifications
     }
-  });
+  };
 }
 
 const cases = [
@@ -62,7 +64,114 @@ const cases = [
   ["F19", "tensile strength ≥ 50 MPa, test condition: 23°C 4 mm"],
   ["F20", "not electrically conductive"],
   ["F20", "不具有导电性"]
-].map(([id, query, value]) => ({ id, query, value, item: material(id, value) }));
+].map(([id, query, value]) => ({ id, query, value, item: annotateMaterialQuality(material("PA66", id, value)) }));
+
+// Rebuild each of the eight audited specimens independently, including the
+// three different specimens queried with identical HDT wording.
+function round3Material(key) {
+  const item = material(key === "base" ? "PA66" : "PC");
+  item.name_en = item.name;
+  const { properties, certifications } = item.evidence;
+  switch (key) {
+    case "base": break;
+    case "clear":
+      properties.transparency = [claim("transparency", "transparent", "1", "ASTM D638")];
+      break;
+    case "conductive":
+      properties.electrical_conductivity = [claim("electrical_conductivity", "conductive", "1", "ASTM D638")];
+      break;
+    case "rohs":
+      certifications.push({ ...verified, certificationName: "RoHS", certificationStatus: "compliant", scope: "T-100" });
+      break;
+    case "longitudinal":
+      properties.tensile_strength[0].testCondition = "23°C, longitudinal (纵向)";
+      break;
+    case "width":
+    case "thick":
+    case "thin": {
+      const dimension = { width: "width 4 mm", thick: "thickness 4 mm", thin: "thickness 1.5 mm" }[key];
+      properties.hdt = [claim("hdt", 160, "degC", "ISO 75-2", "1.8 MPa; " + dimension)];
+      break;
+    }
+    default: assert.fail("Unknown audit specimen: " + key);
+  }
+  return annotateMaterialQuality(item);
+}
+
+function conflictingSpecimen(reverse) {
+  const item = material("PC");
+  item.name_en = item.name;
+  const [tensile] = item.evidence.properties.tensile_strength;
+  const pair = [
+    { ...tensile, value: 55, evidenceId: "test-high" },
+    { ...tensile, value: 45, evidenceId: "test-low", testCondition: "23°C, thickness 4 mm; width 10 mm",
+      source: { ...tensile.source, sourceUrl: "https://example.invalid/second" } }
+  ];
+  item.evidence.properties.tensile_strength = reverse ? pair.reverse() : pair;
+  return annotateMaterialQuality(item);
+}
+
+const round3Cases = round3.cases.map(test => ({ ...test, item: round3Material(test.key) }));
+const groups = { verified: "verifiedMatches", potential: "potentialMatches", rejected: "rejectedMaterials" };
+const checksOf = entry => Array.from(entry.requirementResults, row => row.detectedConstraint + ":" + row.status);
+
+// Only the exact, individually recorded false positives are known failures.
+// Neither exceptions nor a change of evidence, bucket or control are waived.
+function checkOutcome(test, bucket, checks) {
+  const { id, expected, query } = test;
+  const label = id + " " + query;
+  const known = round3.knownFalsePositives[id];
+  assert.ok(checks.length, label + " missing evidence checks");
+  if (known && bucket === "verified") {
+    assert.deepEqual(checks, known, label + " changed failure signature");
+    return false;
+  }
+  assert.equal(bucket, expected, label);
+  assert.ok(!known, "XPASS " + label + " — retire its known failure to guard against recurrence");
+  // A correct overall bucket alone can hide a missing certification or ban.
+  if (test.expectedChecks) assert.deepEqual(checks, test.expectedChecks, label + " constraints");
+  if (expected === "verified") assert.ok(checks.every(s => s.endsWith(":satisfied")), label);
+  if (expected === "rejected") assert.ok(checks.some(s => s.endsWith(":not_satisfied")), label);
+  if (expected === "potential") assert.ok(checks.some(s => /:(unknown|unverifiable)$/.test(s)), label);
+  return true;
+}
+
+async function runRound3(engine, strict) {
+  assert.equal(round3Cases.length, 32);
+  assert.equal(new Set(round3Cases.map(t => t.id)).size, 32);
+  assert.equal(new Set(round3Cases.map(t => t.key + "|" + t.query)).size, 32);
+  assert.equal(new Set(round3Cases.map(t => t.key)).size, 8);
+  for (const id of Object.keys(round3.knownFalsePositives)) {
+    assert.ok(round3Cases.some(t => t.id === id && t.expected !== "verified"), "Invalid known failure " + id);
+  }
+  const outstanding = [];
+  for (const test of round3Cases) {
+    const { id, item, query, expected } = test;
+    assert.equal(item.data_quality.level, "high", id);
+    assert.equal(item.data_quality.recommendation_eligible, true, id);
+    const entry = engine.evaluateEvidenceRecommendation(item, engine.parseRequirement(query));
+    const result = await engine.createRecommendationService({ materials: [item] }).recommend(query);
+    const { bucket } = entry;
+    assert.ok(Object.hasOwn(groups, bucket) && Object.hasOwn(groups, expected), id);
+    assert.equal(result.eligibleMaterialCount, 1, id);
+    for (const [name, key] of Object.entries(groups)) {
+      assert.equal(result.totals[name], Number(name === bucket), id);
+      assert.deepEqual(Array.from(result.groups[key], row => row.material.id), name === bucket ? [item.id] : [], id);
+    }
+    assert.deepEqual(Array.from(result.rejectedMaterialIds), bucket === "rejected" ? [item.id] : [], id);
+    assert.deepEqual(Array.from(result.recommendations, row => row.material.id), bucket === "rejected" ? [] : [item.id], id);
+    const served = result.groups[groups[bucket]][0];
+    assert.equal(served.bucket, bucket, id);
+    assert.deepEqual(checksOf(served), checksOf(entry), id);
+    if (!checkOutcome(test, bucket, checksOf(entry))) {
+      outstanding.push(id);
+      console.log((strict ? "FAIL " : "XFAIL ") + id + " expected " + expected + ", got " + bucket + " — " + query);
+    }
+  }
+  console.log("Round 3 engine + service: 32 executed, " + (32 - outstanding.length) + " passed, " +
+    outstanding.length + " unresolved false positives.");
+  if (strict) assert.equal(outstanding.length, 0, "Unresolved cases: " + outstanding.join(", "));
+}
 
 async function run() {
   const context = { window: {} };
@@ -96,6 +205,7 @@ async function run() {
   }
   assert.equal(failures.length, 0, failures.length + "/23 failed\n" + failures.join("\n"));
   console.log("Engineering audit PASS: 23/23 high-quality synthetic false positives blocked in engine and service.");
+  await runRound3(engine, process.argv.includes("--strict"));
 }
-module.exports = { cases };
+module.exports = { cases, round3Cases, checkOutcome, checksOf, conflictingSpecimen };
 if (require.main === module) run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -252,6 +252,29 @@ Run `npm test` for the full acceptance suite, including database isolation and
 the shared-source, two-grade certification test. Run `npm run test:sec-01`
 for the source guard and browser safety checks.
 
+The 23 original audit cases and the 32 additional cases in
+`scripts/engineering-audit-round3.json` run in both `test:engineering`
+and `test:workspace-recovery` (Chrome cards, export controls and reports).
+Run `npm run test:engineering:strict` to require all 55 engine and service
+cases to meet their targets. The normal suite prints each known false
+positive as `XFAIL` and reports it separately from passes. Only a listed
+case with the same failed checks can be classified this way. A new failure,
+changed signature or unexpected pass fails the run. When fixing a case,
+remove its entry from `knownFalsePositives` and keep the case and target.
+
+For strict browser and explorer checks, run these individually. The workspace
+test also covers conflicting 55/45 MPa evidence in both input orders.
+
+```sh
+node scripts/test-workspace-recovery.js --strict
+node scripts/test-copilot-evidence.js --strict
+node scripts/test-explorer-matching.js --strict
+```
+
+The schema integration suite exercises the full production source inventory
+with LF, CRLF, lone CR and mixed LF/CRLF. It also changes a SQL predicate in
+an isolated fixture to verify that substantive changes still fail review.
+
 Run `npm run test:phase-c` for the report, local rule-based Q&A, responsive
 evidence cards and catalog count checks, followed by the Phase B suite.
 The four browser fixtures intercept all traffic. Set `MATFINDER_REPORT_DIR`

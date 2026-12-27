@@ -113,6 +113,10 @@ function lex(source) {
   scan(); return result;
 }
 function jsInventory(file, source) {
+  // The reviewed JS token hashes were captured in a CRLF checkout. Normalize
+  // physical line endings before lexing (including // comments and templates).
+  // Escaped characters, BOM, spaces and all SQL content stay significant.
+  source = source.replace(/\r\n?|\n/g, '\r\n');
   new vm.Script(source, { filename: file }); // parse only
   const tokens = lex(source), pairs = new Map(), stack = [];
   for (let i = 0; i < tokens.length; i++) {

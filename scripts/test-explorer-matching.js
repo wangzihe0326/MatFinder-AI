@@ -146,6 +146,17 @@ assert.equal(results("工业纯铝").direct[0].r.code, "Al 1100");
 assert.ok(results("铝合金或钛合金支架").ranked.some(x => x.r.code.startsWith("Ti")));
 assert.ok(results("必须是铝合金或钛合金支架").ranked.some(x => x.r.code.startsWith("Ti")));
 assert.ok(results("heatsink must be aluminum alloy or titanium").ranked.some(x => x.r.code.startsWith("Ti")));
+// F40. The punctuation between alternatives must not remove titanium.
+const alloyCodes = query => Array.from(results(query).ranked, x => x.r.code).sort();
+const joined = alloyCodes("散热器必须采用铝合金或者钛合金");
+const separated = alloyCodes("散热器必须采用铝合金，或者钛合金");
+assert.ok(joined.includes("Ti-6Al-4V") && joined.includes("Al 6061"));
+if (!process.argv.includes("--strict") && !separated.includes("Ti-6Al-4V")) {
+  assert.deepEqual(separated, ["Al 3003", "Al 6061"]);
+  console.log("XFAIL F40 comma-separated alloy alternatives omit Ti-6Al-4V");
+} else {
+  assert.deepEqual(separated, joined, "F40 comma-separated alloy alternatives");
+}
 assert.ok(results("铝材散热器").ranked.some(x => x.r.code === "Al 1100"));
 checkEveryResult("散热器，禁用铝合金", r => !r.zh.startsWith("铝合金"));
 for (const query of natural.flat()) assert.ok(results(query).ranked.length >= 3, query);

@@ -193,6 +193,28 @@ function singleAuthority({ sourceOnly = false, bytecodeOnly = false } = {}) {
     assert.notEqual(guard.canonicalSourceDigest(Buffer.from("\ufeff" + sourceLF, "utf8")), expectedDigest,
       "BOM content is not an EOL representation change");
     console.log("Canonical bound source LF/CRLF/lone CR: 3/3 actual authority audits PASS");
+    // A single bound source does not exercise signatures inside multi-line
+    // template literals. Run the closed inventory on whole-checkout variants.
+    const originals = policy.productionFiles.map(file => [
+      file, fs.readFileSync(path.join(root, file), "utf8").replace(/\r\n?/g, "\n")
+    ]);
+    for (const [name, eol] of [["LF", "\n"], ["CRLF", "\r\n"], ["CR", "\r"], ["mixed", null]]) {
+      for (const [file, text] of originals) {
+        let i = 0;
+        // Alternate LF and CRLF. A lone CR followed by LF would erase a blank line.
+        write(eolCopy, file, text.replace(/\n/g, () => eol ?? (i++ % 2 ? "\r\n" : "\n")));
+      }
+      assert.deepEqual(audit(eolCopy), result, name + " inventory and SQL signatures");
+    }
+    console.log("Full production inventory LF/CRLF/CR/mixed: 4/4 actual authority audits PASS");
+    reject("multiline-js-sql-content", c => {
+      const file = "material-repository.js";
+      const sql = fs.readFileSync(path.join(c, file), "utf8").replace(/\r\n?/g, "\n");
+      const modified = sql.replace(/(_appendRecommendationBatch\(ids, candidates\) \{[^]*?AND identity_row.active = )1\b/,
+        (_, prefix) => prefix + "0");
+      assert.notEqual(modified, sql, "expected a multiline SQL predicate in the reviewed owner");
+      write(c, file, modified);
+    }, { message: "Reviewed SQL execution function/callsite changed: material-repository.js:MaterialRepository._appendRecommendationBatch" });
     reject("canonical-source-content-mutation", c => {
       const mutated = sourceLF + "\nmodule.exports.__authorityPortabilityMutation = true;\n";
       new (require("node:vm").Script)(mutated, { filename: sourceFile });

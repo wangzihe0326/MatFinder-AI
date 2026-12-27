@@ -72,7 +72,10 @@ async function main() {
     const ask = async question => {
       await page.fill("#copilotInput", question);
       await page.press("#copilotInput", "Enter");
-      const reply = await conversation.locator(".is-assistant").last().innerText();
+      // The transcript keeps only eight messages. Check the actual last pair
+      // so an unanswered question cannot inherit the preceding control's reply.
+      assert.equal(await conversation.locator(".is-user:nth-last-child(2)").innerText(), question);
+      const reply = await conversation.locator(".is-assistant:last-child").innerText();
       assert.doesNotMatch(reply, /999|GF-ABS|1000°C|undefined/);
       return reply;
     };
@@ -132,6 +135,19 @@ async function main() {
     assert.match(tensile, /91 MPa.*ASTM D638/);
     assert.doesNotMatch(tensile, /68 MPa|Yield/);
     assert.doesNotMatch(await ask("Tensile strain at yield?"), /68 MPa|91 MPa/);
+
+    // F17. ISO part numbers and the method letter must not mask an explicit load.
+    await page.evaluate(() => { state.activeMaterial.evidence.properties.hdt[0].testStandard = "ISO 75-2"; });
+    const hdtControl = await ask("HDT at 1.8 MPa");
+    assert.match(hdtControl, /125 degC.*ISO 75-2.*1\.8 MPa/);
+    const withStandard = await ask("HDT ISO 75-2 method A 1.8 MPa");
+    if (!process.argv.includes("--strict") && withStandard.endsWith("Specify one exact HDT load with its pressure unit.")) {
+      assert.doesNotMatch(withStandard, /degC/);
+      console.log("XFAIL F17 ISO 75-2 method A with explicit load asks for the load again");
+    } else {
+      assert.match(withStandard, /125 degC.*ISO 75-2.*1\.8 MPa/);
+    }
+    await page.evaluate(() => { state.activeMaterial.evidence.properties.hdt[0].testStandard = "ISO 75"; });
 
     // Exercise the same non-projected evidence in both Q&A and the rendered comparison.
     const original = a.evidence.properties.yield_strength[0];

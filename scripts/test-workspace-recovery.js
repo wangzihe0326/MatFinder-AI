@@ -218,6 +218,82 @@ async function main() {
       assert.equal(await exportButton.count(), 0, id + " " + query);
     }
     console.log("Engineering audit browser PASS: 23/23 blocked from verified matches and export.");
+    // Check the rendered card, export button and the actual printable document
+    // independently of the engine's classification. No UI drift is waived.
+    const { round3Cases, checkOutcome, checksOf, conflictingSpecimen } = require("./test-engineering-audit");
+    assert.equal(round3Cases.length, 32);
+    const outstanding = [];
+    for (const test of round3Cases) {
+      const { id, item, query } = test;
+      const data = envelope([null]);
+      Object.assign(data.items[0], item);
+      await runFixture(data, query);
+      const actual = await page.evaluate(() => {
+        const { groups, totals } = state.recommendationResult;
+        const entries = [...groups.verifiedMatches, ...groups.potentialMatches, ...groups.rejectedMaterials];
+        const doc = new DOMParser().parseFromString(buildMaterialSelectionReportHtml(), "text/html");
+        const ids = selector => Array.from(doc.querySelectorAll(selector), node => node.dataset.gradeId);
+        return {
+          totals, entries: entries.map(({ bucket, requirementResults }) => ({ bucket, requirementResults })),
+          verified: ids("section:not(.pending) article[data-grade-id]"),
+          pending: ids("section.pending article[data-grade-id]")
+        };
+      });
+      assert.equal(actual.entries.length, 1, id);
+      const [entry] = actual.entries;
+      const { bucket } = entry;
+      assert.deepEqual(actual.totals, {
+        verified: Number(bucket === "verified"), potential: Number(bucket === "potential"),
+        rejected: Number(bucket === "rejected")
+      }, id);
+      const card = result.locator(".recommendation-card");
+      assert.equal(await card.count(), 1, id);
+      assert.equal(await card.getAttribute("data-grade-id"), item.id, id);
+      assert.ok(await card.evaluate((node, name) => node.classList.contains("is-" + name), bucket), id);
+      assert.equal(await exportButton.count(), Number(bucket === "verified"), id);
+      assert.deepEqual(actual.verified, bucket === "verified" ? [item.id] : [], id);
+      assert.deepEqual(actual.pending, bucket === "potential" ? [item.id] : [], id);
+      // Reproduce the reported PA66 export and keep a valid HDT positive control.
+      if ((id === "F07-11" || id === "F06-27") && bucket === "verified") {
+        await page.evaluate(() => { window.originalOpen = window.open; window.open = () => null; });
+        await exportButton.click();
+        const preview = page.frameLocator("#reportFrame");
+        await preview.locator("article.material").first().waitFor();
+        assert.deepEqual(await preview.locator("article.material").evaluateAll(
+          nodes => nodes.map(n => n.dataset.gradeId)), [item.id], id);
+        assert.ok((await preview.locator(".requirement").innerText()).includes(query), id);
+        await page.click("#closeReport");
+        await page.evaluate(() => { window.open = window.originalOpen; delete window.originalOpen; });
+      }
+      if (!checkOutcome(test, bucket, checksOf(entry))) outstanding.push(id);
+    }
+    console.log("Round 3 browser + report: 32 executed, " + (32 - outstanding.length) + " passed, " +
+      outstanding.length + " unresolved false positives. XFAIL: " + outstanding.join(", "));
+    // Additional two-source reproduction, separate from the 32 single-specimen cases.
+    for (const reverse of [false, true]) {
+      const data = envelope([null]);
+      const grade = Object.assign(data.items[0], conflictingSpecimen(reverse));
+      assert.equal(grade.data_quality.level, "high");
+      await runFixture(data, "拉伸强度≥50 MPa");
+      const observation = await page.evaluate(() => {
+        const r = state.recommendationResult;
+        const entry = r.groups.verifiedMatches[0] || r.groups.potentialMatches[0];
+        return { totals: r.totals, score: entry?.score,
+          evidence: entry?.requirementResults[0].evidenceDetails.map(d => d.evidenceId).sort() };
+      });
+      const label = reverse ? "F19 45/55 MPa" : "F19 55/45 MPa";
+      if (observation.totals.verified) {
+        assert.deepEqual(observation, { totals: { verified: 1, potential: 0, rejected: 0 },
+          score: 100, evidence: ["test-high"] }, label);
+        outstanding.push(label);
+        console.log("XFAIL " + label + " expected review, only test-high used");
+      } else {
+        assert.deepEqual(observation.totals, { verified: 0, potential: 1, rejected: 0 }, label);
+        assert.deepEqual(observation.evidence, ["test-high", "test-low"], label);
+        assert.equal(await exportButton.count(), 0, label);
+      }
+    }
+    if (process.argv.includes("--strict")) assert.deepEqual(outstanding, [], "Unexpected verified exports");
     const oil = "mineral oil; 23°C; 24 h";
     const examples = [
       [proof("flexibility", "flexible"), proof("continuous_use_temperature", 110, "degC")],
