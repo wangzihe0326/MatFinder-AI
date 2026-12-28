@@ -76,6 +76,26 @@ a separate local build. Each draft binds the exact input bytes and lists
 the identity, every measurement and each certificate. Editing the intake
 requires a fresh review. Never copy a test receipt into a real review.
 
+Pages belong to individual claims. Use a positive decimal page in a PDF
+link such as `#page=6`. Optional intake strings `sourcePage` and
+`sourceVersion` must agree with the review's `page` and `version`.
+Different claims can refer to different pages in one registered document.
+The original reading, unit and standard remain available alongside their
+normalized forms. The document revision and the evidence row version have
+separate meanings.
+
+Check every `duplicate_evidence_in_file` warning against the draft's
+`duplicates` list. Equivalent spellings require one approval for the group.
+Removing or editing a duplicate in the draft invalidates approval. Correct
+conflicting metadata in the input and regenerate the draft. All other
+warnings still block a populated release.
+
+The offline builder requires a format 2 receipt for new populated builds.
+It binds the per-claim public fields and stored evidence rows to the review
+digest. Regenerate older snapshots from the original intake and review.
+Do not edit a historical database or fill missing page numbers by guessing.
+An empty demo requires no receipt. The intake ledger stays at format 1.
+
 1. A material reviewer checks manufacturer, grade, family, region and color
    scope against each original. Check the value type, specimen, units, standard,
    conditions, page and version. Resolve unknowns in the intake. For every

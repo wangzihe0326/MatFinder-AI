@@ -100,11 +100,12 @@ def verify_release(conn):
     except ValueError:
         raise RuntimeError("not a reviewed release: invalid batch report") from None
     require(isinstance(report, dict) and set(report) ==
-            {"format", "inputSha256", "reviewSha256", "approvedIds", "externalAiIds"}
-            and type(report["format"]) is int and report["format"] == 1
+            {"format", "inputSha256", "reviewSha256", "approvedIds", "externalAiIds",
+             "claimProvenance", "evidenceSha256"}
+            and type(report["format"]) is int and report["format"] == 2
             and report["inputSha256"] == input_hash,
             "invalid batch report")
-    for value in (input_hash, report["reviewSha256"]):
+    for value in (input_hash, report["reviewSha256"], report["evidenceSha256"]):
         require(isinstance(value, str) and len(value) == 64 and
                 all(ch in "0123456789abcdef" for ch in value), "invalid receipt digest")
     approved = report["approvedIds"]
@@ -129,13 +130,35 @@ def verify_release(conn):
     # Polymorphic links and source ownership have no complete FK coverage in v1.
     expected = {(kind, key) for key in ids for kind in ("material", "material_identity")}
     sources = set()
+    provenance = report["claimProvenance"]
+    require(isinstance(provenance, dict), "missing evidence map")
+    seen = set()
+    payload = [report["reviewSha256"], provenance]
     for table, kind in (("material_evidence", "identity_evidence"),
                         ("material_property_evidence", "property_evidence"),
                         ("material_certifications", "certification")):
-        for key, source_id, owner in conn.execute("SELECT id, source_id, import_batch_id FROM " + table):
+        payload.append([tuple(row) for row in conn.execute("SELECT * FROM " + table + " ORDER BY 1")])
+        for key, source_id, owner, fingerprint in conn.execute(
+                "SELECT id, source_id, import_batch_id, evidence_fingerprint FROM " + table):
             require(source_id is not None and owner == batch, "detached evidence")
+            claim = provenance.get(fingerprint)
+            required = {"sourcePage", "sourceVersion"}
+            optional = {"fragment"}
+            if kind == "property_evidence":
+                required.update(("originalValue", "originalUnit"))
+                optional.add("originalTestStandard")
+            require(fingerprint not in seen and isinstance(claim, dict)
+                    and required <= claim.keys() <= required | optional
+                    and all(isinstance(claim[k], str) and claim[k].strip() for k in claim if k != "originalValue")
+                    and ("originalValue" not in claim or type(claim["originalValue"]) in (str, int, float)),
+                    "incomplete evidence locator")
+            seen.add(fingerprint)
             expected.add((kind, str(key)))
             sources.add(source_id)
+    payload.append([tuple(row) for row in conn.execute("SELECT * FROM evidence_sources ORDER BY 1")])
+    require(seen == provenance.keys() and hashlib.sha256(json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+        == report["evidenceSha256"], "reviewed evidence changed")
     require({(row[0], row[1]) for row in conn.execute("SELECT source_id, created_by_batch_id FROM evidence_sources")}
             == {(key, batch) for key in sources}, "detached source")
     expected.update(("source", str(key)) for key in sources)

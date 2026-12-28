@@ -865,12 +865,149 @@ for order in ("AB", "BA"):
         assert after["import_batches"][0] == baseline["import_batches"][0]
 
 
-# Which pairs conflict is fixed by these synthetic measurements. In particular,
-# the middle tensile reading agrees with both extremes, which disagree with one another.
+def test_conflict_units():
+    # N04: compare persisted flags and a fresh, flag-free JS calculation on
+    # the same evidence. Exercise both insertion orders and both withdrawals.
+    def reading(value, unit="MPa", kind="typical", **extra):
+        return {"value": value, "unit": unit, "valueType": kind, **extra}
+
+    pairs = [
+        (key, reading(65 * a, unit_a), reading(other * b, unit_b), True)
+        for key in ("tensile_strength", "yield_strength", "flexural_strength")
+        for a, unit_a, b, unit_b, other in [
+            (1, "MPa", 1, "MPa", 110), (0.001, "GPa", 0.001, "GPa", 110),
+            (1, "MPa", 0.001, "GPa", 110), (1, "MPa", 1, "MPa", 90),
+        ]
+    ]
+    pairs.extend([
+        ("tensile_strength", reading(65), reading(0.065, "GPa"), False),
+        ("tensile_strength", reading(65), reading(0.0845, "GPa"), False),
+        ("tensile_strength", reading(65), reading(0.084501, "GPa"), True),
+        ("tensile_strength", reading(65), reading(16000, "psi"), True),
+        ("yield_strength", reading(65), reading(110, "兆帕"), True),
+        ("yield_strength", reading(65), reading(110, testCondition="23 DEGC; DRY"), True),
+        ("yield_strength", reading(65), reading(110, testCondition="23 degC; wet"), False),
+        ("yield_strength", reading(65), reading(110, testStandard="ISO 527"), False),
+        ("yield_strength", reading(65, testStandard="ISO 527-1,-2"),
+         reading(0.11, "GPa", testStandard="ISO 527-1/-2"), True),
+        ("yield_strength", reading(65, kind="minimum"), reading(0.065, "GPa", "maximum"), False),
+        ("yield_strength", reading(65, kind="minimum"), reading(0.064, "GPa", "maximum"), True),
+        ("yield_strength", reading(65), reading(0.066, "GPa", "minimum"), True),
+        ("yield_strength", reading(65), reading(0.064, "GPa", "maximum"), True),
+        ("yield_strength", reading(65), reading(0.110, "GPa", "unknown"), False),
+        ("density", reading(1, "g/cm3"), reading(1300, "kg/m3"), False),
+        ("density", reading(1, "g/cm3"), reading(1301, "kg/m3"), True),
+        ("density", reading(0.2, "g/cm3"), reading(400, "kg/m3"), True),
+        ("hdt", reading(100, "degC"), reading(403.15, "K"), False),
+        ("hdt", reading(100, "degC"), reading(404.15, "K"), True),
+        ("hdt", reading(100, "degC"), reading(212, "°F"), False),
+        ("glass_transition_temperature", reading(0, "degC"), reading(273.45, "K"), False),
+        ("glass_transition_temperature", reading(0.3, "degC", "maximum"), reading(273.45, "K"), False),
+        ("glass_transition_temperature", reading(-263.15, "degC"), reading(20, "K"), True),
+        ("impact_strength", reading(10, "kJ/m2"), reading(50, "J/m"), False),
+        ("impact_strength", reading(10, "kJ/m2"), reading(50, "kJ/m2"), True),
+    ])
+    pairs += [(key, right, left, conflict) for key, left, right, conflict in pairs]
+    expected = {f"TEST-ONLY-CONFLICT-{i}": [key, flag]
+                for i, (key, _, _, flag) in enumerate(pairs)}
+
+    def verify(database, count):
+        subprocess.run(["node", "-e", r"""
+const assert = require("node:assert/strict");
+const { readMaterials } = require("./scripts/read-materials-sqlite");
+const { assessMaterialQuality } = require("./material-quality");
+const expected = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const count = Number(process.argv[2]);
+for (const item of readMaterials(process.argv[1])) {
+  const [key, disagree] = expected[item.grade_name];
+  const claims = item.evidence.properties[key];
+  const conflict = count === 2 && disagree;
+  assert.equal(claims.length, count);
+  for (const claim of claims) {
+    assert.equal(claim.conflictStatus, conflict ? "conflicting" : "none", item.grade_name);
+    claim.conflictStatus = "none"; // Never use the stored flag as proof of JS parity.
+  }
+  const quality = assessMaterialQuality(item);
+  assert.equal(quality.issues.some(issue => issue.code === "property_source_conflict:" + key),
+    conflict, item.grade_name);
+  if (conflict) assert.equal(quality.level, "quarantined");
+  delete expected[item.grade_name];
+}
+assert.deepEqual(expected, {});
+""", str(database), str(count)], cwd=ROOT, check=True, input=json.dumps(expected), text=True)
+
+    for removed in (0, 1):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "units.db"
+            database.touch()
+            prepare_database(database)
+            source = Path(directory) / "pairs.json"
+            batches = []
+            for side in (0, 1):
+                records = []
+                for grade, (key, left, right, _) in zip(expected, pairs):
+                    record = fixture(grade)["materials"][0]
+                    record["materialFamily"] = "TEST-ONLY"
+                    base = record["properties"][1]["measurements"][0]
+                    record["properties"] = [{"propertyKey": key, "measurements": [{
+                        **base, **(left, right)[side], "sourceUrl": f"https://example.invalid/{side}",
+                    }]}]
+                    records.append(record)
+                write_fixture(source, {"materials": records})
+                batches.append(execute_import(database, source, allow_test_fixtures=True)["importBatchId"])
+            verify(database, 2)
+            receipt = rollback_import(database, batches[removed])
+            assert receipt["clearedPropertyConflicts"] == sum(flag for _, flag in expected.values())
+            verify(database, 1)
+            rollback_import(database, batches[1 - removed])
+            assert all(n == 0 for table, n in counts(database).items() if table != "import_batches")
+
+
+test_conflict_units()
+
+
+def test_legacy_manual_threshold():
+    # These pairs disagree under the new rule only. On an old database,
+    # matching bare flags on both rows could only have been set manually.
+    with tempfile.TemporaryDirectory() as directory:
+        database = Path(directory) / "manual-threshold.db"
+        database.touch()
+        prepare_database(database)
+        source = Path(directory) / "legacy.json"
+        for mpa, gpa in [(65, 0.065), (90, 0.11)]:
+            records = []
+            for value, unit in [(mpa, "MPa"), (gpa, "GPa")]:
+                record = fixture("TEST-ONLY-MANUAL-" + unit)["materials"][0]
+                record["properties"][1]["measurements"][0].update(value=value, unit=unit)
+                records.append(record)
+            write_fixture(source, {"materials": records})
+            batch = execute_import(database, source, allow_test_fixtures=True)["importBatchId"]
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("""
+                UPDATE material_property_evidence SET conflict_group_id=substr(conflict_group_id,9)
+                 WHERE conflict_group_id LIKE 'auto:v1:%'
+            """).rowcount == 4
+            db.commit()
+        assert rollback_import(database, batch)["clearedPropertyConflicts"] == 0
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("""
+                SELECT COUNT(*) FROM material_property_evidence
+                 WHERE conflict_status='conflicting' AND length(conflict_group_id)=64
+            """).fetchone()[0] == 2
+
+
+test_legacy_manual_threshold()
+
+
+# Keep the original tensile and yield measurements. The stricter JS threshold
+# now catches B/C in both. The new mixed-unit controls retain the earlier
+# one-pair and two-pair rollback cases across all six withdrawal orders.
 triples = {
-    "tensile_strength": ((65, 110, 80), "MPa", ("AB",)),
-    "yield_strength": ((0.04, 0.10, 0.07), "GPa", ("AB", "AC")),
-    "electrical_insulation": (("insulating", "not insulating", "insulating"), "1", ("AB", "BC")),
+    "tensile_strength": ((65, 110, 80), ("MPa",) * 3, ("AB", "BC")),
+    "yield_strength": ((0.04, 0.10, 0.07), ("GPa",) * 3, ("AB", "AC", "BC")),
+    "flexural_strength": ((65, 100, 0.08), ("MPa", "MPa", "GPa"), ("AB",)),
+    "hdt": ((100, 150, 413.15), ("degC", "degC", "K"), ("AB", "AC")),
+    "electrical_insulation": (("insulating", "not insulating", "insulating"), ("1",) * 3, ("AB", "BC")),
 }
 for order in permutations("ABC"):
     with tempfile.TemporaryDirectory() as directory:
@@ -884,9 +1021,9 @@ for order in permutations("ABC"):
             groups = payload["materials"][0]["properties"]
             claim = groups[1]["measurements"][0]
             groups[1]["measurements"] = [{**claim, "testCondition": "conditioned", "value": 30}]
-            for key, (values, unit, _) in triples.items():
+            for key, (values, units, _) in triples.items():
                 groups.append({"propertyKey": key, "measurements": [{
-                    **claim, "value": values[index], "unit": unit,
+                    **claim, "value": values[index], "unit": units[index],
                     "sourceUrl": f"https://example.invalid/{key}-{name}",
                 }]})
             write_fixture(source, payload)
@@ -913,6 +1050,142 @@ for order in permutations("ABC"):
         assert all(n == 0 for table, n in counts(database).items() if table != "import_batches")
 
 print("Shared sources, both rollback orders, atomicity and all six three-batch conflict orders PASS")
+
+
+def check_reimport_versions(directory, withdrawn):
+    database = Path(directory) / "versions.db"
+    database.touch()
+    prepare_database(database)
+    files = [Path(directory) / f"{value}.json" for value in (65, 70)]
+    batches = []
+    for source, value in zip(files, (65, 70)):
+        payload = fixture()
+        payload["materials"][0]["properties"][1]["measurements"][0]["value"] = value
+        write_fixture(source, payload)
+        batches.append(execute_import(database, source, allow_test_fixtures=True)["importBatchId"])
+
+    def versions():
+        with closing(sqlite3.connect(database)) as db:
+            return db.execute("""
+                SELECT id, import_batch_id, value_numeric, evidence_version
+                  FROM material_property_evidence WHERE property_key='tensile_strength'
+                 ORDER BY id
+            """).fetchall()
+
+    before = versions()
+    assert [row[3] for row in before] == [1, 2]
+    rollback_import(database, batches[withdrawn])
+    survivor = before[1 - withdrawn]
+    assert versions() == [survivor]
+    replay = execute_import(database, files[withdrawn], allow_test_fixtures=True)
+    assert replay["status"] == "committed" and replay["importBatchId"] not in batches
+    remaining, restored = versions()
+    assert remaining == survivor
+    assert restored[1:] == (replay["importBatchId"], before[withdrawn][2], survivor[3] + 1)
+    check_source_ownership(database)
+
+
+def check_journal_retry(database, source, batch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from material_import_schema import preflight_database
+    from migrate import LifecycleError
+
+    observed = Event()
+
+    def observe_preflight(path):
+        try:
+            return preflight_database(path)
+        except LifecycleError:
+            observed.set()
+            raise
+
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("UPDATE import_batches SET operator='uncommitted'")
+        journal = Path(f"{database}-journal")
+        original = journal.read_bytes()
+        for dry_run in (True, False):
+            # A dry run or an expired wait may not bypass the sidecar guard.
+            with patch("time.monotonic", side_effect=(0.0, 6.0)):
+                try:
+                    execute_import(database, source, dry_run=dry_run, allow_test_fixtures=True)
+                except LifecycleError as error:
+                    assert "side artifacts" in str(error)
+                else:
+                    raise AssertionError("A persistent rollback journal passed preflight")
+            assert journal.read_bytes() == original
+        with patch("material_import_schema.preflight_database", observe_preflight):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(execute_import, database, source, allow_test_fixtures=True)
+                try:
+                    assert observed.wait(10)
+                finally:
+                    db.rollback()
+                retry = future.result()
+                assert retry["status"] == "already_imported" and retry["importBatchId"] == batch
+
+
+def check_concurrent_imports(directory, same_digest):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    database = Path(directory) / "concurrency.db"
+    database.touch()
+    prepare_database(database)
+    first, second = Path(directory) / "first.json", Path(directory) / "second.json"
+    write_fixture(first, fixture())
+    second.write_bytes(first.read_bytes() + b" ")  # Same evidence, distinct digest.
+    sources = [first] * 3 if same_digest else [first, second]
+    barrier = Barrier(len(sources), timeout=15)
+    connect = sqlite3.connect
+
+    class SynchronizedConnection(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            # Synchronize only the start of SQLite's real write transactions.
+            if sql == "BEGIN IMMEDIATE":
+                barrier.wait()
+            return super().execute(sql, *args, **kwargs)
+
+    def synchronized_connect(*args, **kwargs):
+        return connect(*args, factory=SynchronizedConnection, **kwargs)
+
+    def submit(source):
+        return execute_import(database, source, allow_test_fixtures=True)
+
+    with patch.object(sqlite3, "connect", synchronized_connect):
+        with ThreadPoolExecutor(max_workers=len(sources)) as pool:
+            results = list(pool.map(submit, sources))
+    expected = ["already_imported"] * 2 + ["committed"] if same_digest else ["committed"] * 2
+    assert sorted(result["status"] for result in results) == expected
+    assert sum(result["counts"]["add"] for result in results) == 1
+    assert sum(result["counts"]["skip"] for result in results) == len(sources) - 1
+    batches = {result["importBatchId"] for result in results}
+    assert len(batches) == counts(database)["import_batches"] == len(set(sources))
+    assert counts(database)["material_property_evidence"] == 4
+    check_source_ownership(database)
+    snapshot = rollback_snapshot(database)
+    retry = submit(first)
+    assert retry["status"] == "already_imported" and retry["importBatchId"] == results[0]["importBatchId"]
+    if same_digest:
+        check_journal_retry(database, first, retry["importBatchId"])
+        # A real constraint error for a different file must still reach the caller.
+        with patch("real_material_importer.uuid.uuid4", return_value=retry["importBatchId"][4:]):
+            try:
+                submit(second)
+            except sqlite3.IntegrityError as error:
+                assert "import_batches.import_batch_id" in str(error)
+            else:
+                raise AssertionError("A batch ID collision was treated as a digest retry")
+    assert rollback_snapshot(database) == snapshot
+
+
+for removed in (0, 1):
+    with tempfile.TemporaryDirectory() as directory:
+        check_reimport_versions(directory, removed)
+for same_digest in (True, False):
+    with tempfile.TemporaryDirectory() as directory:
+        check_concurrent_imports(directory, same_digest)
+print("Reimport after either rollback, concurrent digest retries and constraint propagation PASS")
 
 
 def rollback_pair(directory, manual=None):

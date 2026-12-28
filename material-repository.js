@@ -216,8 +216,15 @@ const EXTERNAL_AI_ALLOWED_SQL = `(identity_row.created_by_batch_id, m.material_i
       AND rolled_back_at IS NULL AND rejected_record_count = 0 AND imported_record_count > 0
   ), reviewed AS MATERIALIZED (
     SELECT batch, doc, n FROM receipts
-    WHERE json_type(doc) = 'object' AND (SELECT COUNT(*) FROM json_each(doc)) = 5
-      AND json_type(doc, '$.format') = 'integer' AND json_extract(doc, '$.format') = 1
+    WHERE json_type(doc) = 'object' AND json_type(doc, '$.format') = 'integer'
+      AND ((json_extract(doc, '$.format') = 1 AND (SELECT COUNT(*) FROM json_each(doc)) = 5)
+        OR (json_extract(doc, '$.format') = 2 AND (SELECT COUNT(*) FROM json_each(doc)) = 7
+          AND json_type(doc, '$.claimProvenance') = 'object'
+          AND (SELECT COUNT(*) FROM json_each(doc, '$.claimProvenance')) >= 2 * n
+          AND json_type(doc, '$.evidenceSha256') = 'text'
+          AND length(CAST(json_extract(doc, '$.evidenceSha256') AS BLOB)) = 64
+          AND length(json_extract(doc, '$.evidenceSha256')) = 64
+          AND json_extract(doc, '$.evidenceSha256') NOT GLOB '*[^0-9a-f]*'))
       AND json_type(doc, '$.inputSha256') = 'text' AND json_extract(doc, '$.inputSha256') = digest
       AND length(CAST(digest AS BLOB)) = 64 AND length(digest) = 64 AND digest NOT GLOB '*[^0-9a-f]*'
       AND json_type(doc, '$.reviewSha256') = 'text'
@@ -247,6 +254,38 @@ const EXTERNAL_AI_ALLOWED_SQL = `(identity_row.created_by_batch_id, m.material_i
   )
   SELECT batch, grade FROM grants JOIN valid USING (batch)
 ) AS external_ai_allowed`;
+// Resolve the evidence row's own locator. Only the individual public fields
+// cross the SQL boundary, never a full ledger or a batch of unrelated grades.
+const CLAIM_PROVENANCE_SQL = `
+  CASE WHEN length(evidence_row.evidence_fingerprint) = 64
+    AND evidence_row.evidence_fingerprint NOT GLOB '*[^0-9a-f]*'
+    AND json_valid(claim_batch.report_json)
+  THEN json_extract(claim_batch.report_json,
+    '$.claimProvenance."' || evidence_row.evidence_fingerprint || '"') END AS claim_provenance`;
+const CLAIM_BATCH_JOIN = `
+  LEFT JOIN import_batches claim_batch
+    ON claim_batch.import_batch_id = evidence_row.import_batch_id AND claim_batch.status = 'committed'`;
+
+function resolveClaim(row) {
+  const fields = row.claim_provenance?.startsWith?.("{") ? JSON.parse(row.claim_provenance) : null;
+  const location = {}, original = {};
+  if (fields) {
+    for (const key of ["sourcePage", "sourceVersion"]) {
+      if (typeof fields[key] === "string" && fields[key].length <= 120) location[key] = fields[key];
+    }
+    const page = location.sourcePage;
+    const fragment = typeof fields.fragment === "string" && fields.fragment
+      ? fields.fragment : /^[1-9][0-9]{0,8}$/.test(page) ? "page=" + page : "";
+    if (row.source_url) row.source_url = row.source_url.split("#")[0] + (fragment ? "#" + fragment : "");
+    if (Number.isFinite(fields.originalValue) || typeof fields.originalValue === "string") {
+      original.originalValue = fields.originalValue;
+      if (typeof fields.originalUnit === "string") original.originalUnit = fields.originalUnit;
+      if (typeof fields.originalTestStandard === "string") original.originalTestStandard = fields.originalTestStandard;
+    }
+  }
+  return { location, original };
+}
+
 const GRADE_TRIM_CHARACTERS = [
   9, 10, 11, 12, 13, 32, 160, 5760,
   ...Array.from({ length: 11 }, (_, index) => 8192 + index),
@@ -1429,6 +1468,7 @@ class MaterialRepository {
     // One source document can describe several grades. Its shared metadata
     // must never override the identity on the grade-specific evidence row.
     const sourceFields = `
+      ${CLAIM_PROVENANCE_SQL},
       COALESCE(normalized_source.source_type, evidence_row.source_type) AS source_type,
       COALESCE(normalized_source.source_title, evidence_row.source_title) AS source_title,
       COALESCE(normalized_source.source_url, evidence_row.source_url) AS source_url,
@@ -1453,6 +1493,7 @@ class MaterialRepository {
           FROM material_evidence evidence_row
           LEFT JOIN evidence_sources normalized_source
             ON normalized_source.source_id = evidence_row.source_id
+          ${CLAIM_BATCH_JOIN}
          WHERE evidence_row.material_id IN (${placeholders(ids.length)})
          ORDER BY evidence_row.material_id, evidence_row.id
       `,
@@ -1462,7 +1503,8 @@ class MaterialRepository {
     for (const row of identityRows) {
       const material = byId.get(row.material_id);
       if (!material) continue;
-      const normalized = normalizeMaterialEvidenceRow(row);
+      const { location } = resolveClaim(row);
+      const normalized = { ...normalizeMaterialEvidenceRow(row), ...location };
       const identity = material.evidence.identity;
       identity.manufacturer ??= normalized.manufacturer;
       identity.brand ??= normalized.brand;
@@ -1511,6 +1553,7 @@ class MaterialRepository {
           FROM material_property_evidence evidence_row
           LEFT JOIN evidence_sources normalized_source
             ON normalized_source.source_id = evidence_row.source_id
+          ${CLAIM_BATCH_JOIN}
          WHERE evidence_row.material_id IN (${placeholders(ids.length)})
          ORDER BY evidence_row.material_id, evidence_row.property_key,
                   evidence_row.position, evidence_row.evidence_version
@@ -1521,7 +1564,12 @@ class MaterialRepository {
     for (const row of propertyRows) {
       const material = byId.get(row.material_id);
       if (!material) continue;
-      const claim = normalizePropertyEvidence(row, material.evidence.identity);
+      const { location, original } = resolveClaim(row);
+      const claim = { ...normalizePropertyEvidence(row, material.evidence.identity), ...original };
+      Object.assign(claim.source, location);
+      if (withProjection && row.claim_provenance) {
+        row.reference = { ...location, ...original, sourceUrl: claim.source.sourceUrl, value: claim.value, unit: claim.unit };
+      }
       claim.evidenceId = "P-" + row.id;
       material.evidence.properties[claim.propertyKey] ||= [];
       material.evidence.properties[claim.propertyKey].push(claim);
@@ -1529,7 +1577,11 @@ class MaterialRepository {
 
     if (withProjection) {
       const rowsById = new Map(ids.map(id => [id, []]));
-      for (const row of propertyRows) rowsById.get(row.material_id)?.push(JSON.parse(row.projection_claim));
+      for (const row of propertyRows) {
+        const projection = JSON.parse(row.projection_claim);
+        projection.reference = row.reference;
+        rowsById.get(row.material_id)?.push(projection);
+      }
       for (const [id, material] of byId)
         material.propertyProjections = propertyProjection.projectProperties(id, rowsById.get(id));
     }
@@ -1541,6 +1593,7 @@ class MaterialRepository {
           evidence_row.id,
           evidence_row.certification_name,
           evidence_row.certification_status,
+          ${CLAIM_PROVENANCE_SQL},
           evidence_row.scope,
           evidence_row.verification_status,
           evidence_row.confidence_level,
@@ -1559,6 +1612,7 @@ class MaterialRepository {
           FROM material_certifications evidence_row
           LEFT JOIN evidence_sources normalized_source
             ON normalized_source.source_id = evidence_row.source_id
+          ${CLAIM_BATCH_JOIN}
          WHERE evidence_row.material_id IN (${placeholders(ids.length)})
          ORDER BY evidence_row.material_id, evidence_row.id
       `,
@@ -1568,7 +1622,9 @@ class MaterialRepository {
     for (const row of certificationRows) {
       const material = byId.get(row.material_id);
       if (!material) continue;
+      const { location } = resolveClaim(row);
       material.evidence.certifications.push({
+        ...location,
         evidenceId: "C-" + row.id,
         certificationName: nullableText(row.certification_name),
         certificationStatus: nullableText(row.certification_status) || "unknown",
@@ -1584,6 +1640,7 @@ class MaterialRepository {
         importBatchId: nullableText(row.import_batch_id),
         importedAt: nullableText(row.imported_at),
         source: {
+          ...location,
           sourceType: normalizeSourceType(row.source_type),
           sourceTitle: nullableText(row.source_title),
           sourceUrl: nullableText(row.source_url),
@@ -2053,6 +2110,8 @@ function recommendationCandidateFromMaterial(material) {
     if (!claims) continue;
     properties[key] = claims.map((claim) => ({
       propertyKey: claim.propertyKey,
+      ...(claim.originalValue != null ? { originalValue: claim.originalValue, originalUnit: claim.originalUnit } : {}),
+      ...(claim.originalTestStandard ? { originalTestStandard: claim.originalTestStandard } : {}),
       value: claim.value,
       unit: claim.unit,
       testStandard: claim.testStandard,
@@ -2084,6 +2143,8 @@ function recommendationCandidateFromMaterial(material) {
 
 function recommendationSource(source) {
   return {
+    ...(source.sourcePage ? { sourcePage: source.sourcePage } : {}),
+    ...(source.sourceVersion ? { sourceVersion: source.sourceVersion } : {}),
     sourceType: source.sourceType,
     sourceTitle: source.sourceTitle,
     sourceUrl: source.sourceUrl,

@@ -430,9 +430,12 @@ from real_material_importer import execute_import, deterministic_material_id, lo
 db = Path(sys.argv[1])
 source = db.with_name("input.json")
 batch = execute_import(db, source, allow_test_fixtures=True, import_source=RECEIPT)
-key = deterministic_material_id(load_input(source)[1][0])
-activate_snapshot(db, batch, {"format": 1, "inputSha256": batch["inputFileHash"],
-                             "reviewSha256": "a" * 64, "approvedIds": [key], "externalAiIds": []})
+records = load_input(source)[1]
+key = deterministic_material_id(records[0])
+proof = {k: dict(v, sourceVersion="TEST ONLY", sourcePage=str(i))
+         for i, (k, v) in enumerate(batch["claimProvenance"].items(), 1)}
+activate_snapshot(db, batch, {"format": 2, "inputSha256": batch["inputFileHash"], "claimProvenance": proof,
+                             "reviewSha256": "a" * 64, "approvedIds": [key], "externalAiIds": []}, records)
 `), "reviewed export fixture");
 }
 function tempBoundary(directory) {
@@ -758,7 +761,11 @@ async function main() {
       ["rolled-back", "UPDATE import_batches SET status='rolled_back'"],
       ["invalid-report", "UPDATE import_batches SET report_json='not-json'"],
       ["boolean-format", "UPDATE import_batches SET report_json=json_set(report_json,'$.format',json('true'))"],
-      ["float-format", "UPDATE import_batches SET report_json=json_set(report_json,'$.format',1.0)"],
+      ["float-format", "UPDATE import_batches SET report_json=json_set(report_json,'$.format',2.0)"],
+      ["missing-location", "UPDATE import_batches SET report_json=json_remove(report_json,'$.claimProvenance')"],
+      ["page-drift", "UPDATE import_batches SET report_json=replace(report_json,'\"sourcePage\": \"2\"','\"sourcePage\": \"9\"')"],
+      ["value-drift", "UPDATE material_property_evidence SET value_numeric=68 WHERE property_key='tensile_strength'"],
+      ["url-drift", "UPDATE evidence_sources SET source_url='https://example.invalid/other.pdf'"],
       ["duplicate-ai-id", "UPDATE import_batches SET report_json=json_set(report_json,'$.externalAiIds'," +
         "json_array(json_extract(report_json,'$.approvedIds[0]'),json_extract(report_json,'$.approvedIds[0]')))"],
       ["wrong-ids", "UPDATE import_batches SET report_json=json_set(report_json,'$.approvedIds',json_array('wrong'))"],
@@ -786,6 +793,20 @@ async function main() {
       const input = path.join(directory, name + ".db");
       fs.copyFileSync(release, input);
       mutation(input, sql);
+      // Deliberately rebind only this synthetic fixture so the independent
+      // runtime quality check is exercised *after* evidence integrity passes.
+      successful(execute(python, ["-B", "-", input], `
+import sys, json, sqlite3
+sys.path.insert(0, 'scripts')
+from catalog_release import evidence_digest
+with sqlite3.connect(sys.argv[1]) as db:
+    report = json.loads(db.execute("select report_json from import_batches").fetchone()[0])
+    ids = {r[0] for t in ("material_evidence","material_property_evidence","material_certifications")
+           for r in db.execute("select evidence_fingerprint from " + t)}
+    report["claimProvenance"] = {k: v for k, v in report["claimProvenance"].items() if k in ids}
+    report["evidenceSha256"] = evidence_digest(db, report)
+    db.execute("update import_batches set report_json=?", (json.dumps(report),))
+`), "synthetic finalizer evidence");
       await rejectSource(name, input, expected, ["copy", "prepare", "validate", "finalize"]);
       assert.equal(fs.existsSync(paths(name).runtimeDB), false);
     }

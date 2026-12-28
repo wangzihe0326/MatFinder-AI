@@ -2345,7 +2345,7 @@ function invalidateCatalogEntities() {
 }
 
 // Match the public candidate projection, not the entire detail document.
-// Extra provenance fields and the order of properties/claims are immaterial.
+// Include the displayed provenance, ignoring extra detail-only metadata and row order.
 function decisionEvidence(item) {
   const quality = item.data_quality;
   const claims = list => (list || []).map(claim => {
@@ -2353,8 +2353,9 @@ function decisionEvidence(item) {
     return JSON.stringify([
       claim.evidenceId, claim.evidenceVersion, claim.verificationStatus, claim.confidenceLevel,
       claim.propertyKey, claim.value, claim.unit, claim.valueType, claim.testStandard,
+      claim.originalValue, claim.originalUnit, claim.originalTestStandard,
       claim.testCondition, claim.conflictStatus, claim.certificationName, claim.certificationStatus, claim.scope,
-      source.sourceType, source.sourceTitle, source.sourceUrl, source.sourceDate
+      source.sourceType, source.sourceTitle, source.sourceUrl, source.sourceDate, source.sourceVersion, source.sourcePage
     ]);
   }).sort();
   const properties = item.evidence?.properties || {};
@@ -2899,7 +2900,7 @@ function parseExternalSourceUrl(value) {
   try {
     const parsed = new URL(candidate);
     // Some browser URL implementations preserve invalid host bytes as % escapes.
-    return ["http:", "https:"].includes(parsed.protocol) && parsed.hostname &&
+    return ["http:", "https:"].includes(parsed.protocol) && parsed.hostname && !parsed.username && !parsed.password &&
       !/[%\s\\]/.test(parsed.hostname) ? parsed.href : null;
   } catch {
     return null;
@@ -3287,13 +3288,18 @@ function renderCanonicalCompareCell(item, propertyKey, legacyField, suffix = "")
         `来源引用：已显示 ${shown} / 共 ${total}；另有 ${total - shown} 项可在详情查看。`
       )));
       for (const source of entry.supportingClaimRefs) {
-        const sourceUrl = parseExternalSourceUrl(source.sourceUrl);
-        const label = `${source.sourceTitle || keyedText("Source unavailable", "来源未提供")} · ${projectionVerificationLabel(source.verificationStatus)}`;
+        const sourceUrl = documentSourceUrl(source);
+        const label = `${source.sourceTitle || keyedText("Source unavailable", "来源未提供")} · ${projectionVerificationLabel(sourceUrl && source.verificationStatus)}`;
         if (sourceUrl) {
           const link = renderTextElement("a", label);
           link.href = sourceUrl; link.target = "_blank"; link.rel = "noopener noreferrer";
           cell.append(link);
         } else cell.append(renderTextElement("span", label));
+        const context = [
+          source.value != null && source.unit && evidenceMeasurement(source, `${source.value} ${source.unit}`),
+          evidenceStandard(source), documentReference(source, sourceUrl)
+        ].filter(Boolean).join(" · ");
+        if (context) cell.append(renderTextElement("p", context));
       }
     }
   }
@@ -3490,6 +3496,45 @@ function matchingPropertyClaims(item, key) {
   return Array.isArray(rows) ? rows.filter(claim => claim && (!claim.propertyKey || claim.propertyKey === key)) : [];
 }
 
+function documentSourceUrl(source) {
+  const url = parseExternalSourceUrl(source.sourceUrl);
+  return url && window.MatFinderAI.hasDocumentSource(source) ? url : null;
+}
+
+// Keep the document revision separate from the version of the evidence record.
+function documentReference(source, url, showMissing = false) {
+  const page = source?.sourcePage ?? url?.match(/#page=(\d+)(?:&|$)/i)?.[1];
+  const missing = keyedText("not supplied", "未提供");
+  return [
+    source?.sourceDate || source?.source_date,
+    (source?.sourceVersion || showMissing) && keyedText("Document revision ", "文档版次 ") + (source?.sourceVersion || missing),
+    (page != null || showMissing) && keyedText("Page ", "页码 ") + (page ?? missing)
+  ].filter(Boolean).join(" · ");
+}
+
+function evidenceMeasurement(claim, value) {
+  if (!value || claim?.originalValue == null || String(claim.originalValue).trim() === "") return value;
+  const original = String(claim.originalValue) + (claim.originalUnit ? " " + claim.originalUnit : "");
+  if (original === value) return value;
+  return keyedText("Original ", "原始值 ") + original + " → " + value;
+}
+
+function evidenceStandard(claim, standard) {
+  if (!claim?.originalTestStandard || claim.originalTestStandard === standard) return standard;
+  return [standard, keyedText("Original standard ", "原始标准 ") + claim.originalTestStandard].filter(Boolean).join(" · ");
+}
+
+function evidenceStatus(status, hasSource) {
+  return displayStatus(!hasSource && ["verified", "partially_verified"].includes(status) ? "unverified" : status || "unverified");
+}
+
+function evidenceLink(source, url) {
+  if (!url) return `<span class="property-missing">${escapeHtml(t("sourceUnverified"))}</span>`;
+  const reference = documentReference(source, url);
+  return `<a href="${escapeAttribute(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.sourceTitle)}</a>`
+    + (reference ? " · " + escapeHtml(reference) : "");
+}
+
 function renderPropertyEvidence(item) {
   const languageIsZh = state.language === "zh";
   const rows = propertyEvidenceDefinitions.flatMap(([propertyKey, en, zh]) => {
@@ -3497,31 +3542,27 @@ function renderPropertyEvidence(item) {
     const visibleClaims = claims.length ? claims : [null];
     return visibleClaims.map((claim) => {
       const source = claim?.source || claim || {};
-      const sourceTitle = source.sourceTitle || null;
-      const sourceUrl = parseExternalSourceUrl(source.sourceUrl);
-      const isVerifiedLink = sourceTitle && sourceUrl;
+      const sourceUrl = documentSourceUrl(source);
       const value = claim?.value === null || claim?.value === undefined || claim?.value === ""
         ? keyedText("Property data unavailable", "缺少物性数据")
         : `${claim.value}${claim.unit ? ` ${claim.unit}` : keyedText(" (Unit unavailable)", "（缺少单位）")}`;
-      const sourceMarkup = isVerifiedLink
-        ? `<a href="${escapeAttribute(sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(sourceTitle)}</a>`
-        : `<span class="property-missing">${escapeHtml(t("sourceUnverified"))}</span>`;
+      const verifiable = sourceUrl && claim && window.MatFinderAI.claimIsVerifiable(claim, propertyKey);
 
       return `
         <article class="property-evidence-row" data-property-key="${escapeAttribute(propertyKey)}">
           <div class="property-evidence-value">
             <strong>${escapeHtml(languageIsZh ? zh : en)}</strong>
-            <span>${escapeHtml(value)}</span>
+            <span>${escapeHtml(evidenceMeasurement(claim, value))}</span>
           </div>
           <dl>
-            <div><dt>${languageIsZh ? "测试标准" : "Test standard"}</dt><dd>${escapeHtml(claim?.testStandard || keyedText("Test standard unavailable", "缺少测试标准"))}</dd></div>
+            <div><dt>${languageIsZh ? "测试标准" : "Test standard"}</dt><dd>${escapeHtml(evidenceStandard(claim, claim?.testStandard || keyedText("Test standard unavailable", "缺少测试标准")))}</dd></div>
             <div><dt>${languageIsZh ? "测试条件" : "Test condition"}</dt><dd>${escapeHtml(claim?.testCondition || keyedText("Test condition unavailable", "缺少测试条件"))}</dd></div>
             <div><dt>${languageIsZh ? "数值类型" : "Value type"}</dt><dd>${escapeHtml(displayStatus(claim?.valueType || "unknown"))}</dd></div>
-            <div><dt>${languageIsZh ? "验证状态" : "Verification status"}</dt><dd>${escapeHtml(displayStatus(claim?.verificationStatus || "unverified"))}</dd></div>
+            <div><dt>${languageIsZh ? "验证状态" : "Verification status"}</dt><dd>${escapeHtml(evidenceStatus(claim?.verificationStatus, verifiable))}</dd></div>
             <div><dt>${languageIsZh ? "可信度" : "Confidence"}</dt><dd>${escapeHtml(displayStatus(claim?.confidenceLevel || "low"))}</dd></div>
             <div><dt>${languageIsZh ? "证据版本" : "Evidence version"}</dt><dd>${escapeHtml([claim?.evidenceId, claim?.evidenceVersion ?? t("notSpecified")].filter(Boolean).join(" · "))}</dd></div>
             <div><dt>${languageIsZh ? "冲突状态" : "Conflict status"}</dt><dd>${escapeHtml(displayStatus(claim?.conflictStatus || "none"))}</dd></div>
-            <div><dt>${languageIsZh ? "来源" : "Source"}</dt><dd>${sourceMarkup}</dd></div>
+            <div><dt>${languageIsZh ? "来源" : "Source"}</dt><dd>${evidenceLink(source, sourceUrl)}</dd></div>
           </dl>
         </article>
       `;
@@ -3538,15 +3579,17 @@ function renderIdentityEvidence(item) {
   const sources = Array.isArray(identity.sources) ? identity.sources : [];
   const sourceCards = sources.length
     ? sources.map((source) => {
-        const sourceUrl = parseExternalSourceUrl(source.sourceUrl);
-        const verifiedLink = source.sourceTitle && sourceUrl;
+        const sourceUrl = documentSourceUrl(source);
+        const verifiedLink = sourceUrl && ["manufacturer", "official_datasheet", "academic", "distributor"].includes(source.sourceType);
+        const reference = documentReference(source, sourceUrl);
         return `
           <article class="source-item">
-            <h4>${verifiedLink ? escapeHtml(source.sourceTitle) : escapeHtml(t("sourceUnverified"))}</h4>
+            <h4>${sourceUrl ? escapeHtml(source.sourceTitle) : escapeHtml(t("sourceUnverified"))}</h4>
             <p><strong>${languageIsZh ? "来源类型" : "Source type"}:</strong> ${escapeHtml(displayStatus(source.sourceType || "unknown"))}</p>
-            <p><strong>${languageIsZh ? "验证状态" : "Verification status"}:</strong> ${escapeHtml(displayStatus(source.verificationStatus || "unverified"))}</p>
+            <p><strong>${languageIsZh ? "验证状态" : "Verification status"}:</strong> ${escapeHtml(evidenceStatus(source.verificationStatus, verifiedLink))}</p>
             <p><strong>${languageIsZh ? "可信度" : "Confidence"}:</strong> ${escapeHtml(displayStatus(source.confidenceLevel || "low"))}</p>
-            ${verifiedLink ? `<a href="${escapeAttribute(sourceUrl)}" target="_blank" rel="noopener noreferrer">${languageIsZh ? "查看来源" : "View source"}</a>` : `<p class="property-missing">${escapeHtml(t("sourceUnverified"))}</p>`}
+            ${sourceUrl && reference ? `<p>${escapeHtml(reference)}</p>` : ""}
+            ${sourceUrl ? `<a href="${escapeAttribute(sourceUrl)}" target="_blank" rel="noopener noreferrer">${languageIsZh ? "查看来源" : "View source"}</a>` : `<p class="property-missing">${escapeHtml(t("sourceUnverified"))}</p>`}
           </article>
         `;
       }).join("")
@@ -3577,11 +3620,8 @@ function renderCertificationEvidence(item) {
     <div class="property-evidence-table certification-evidence-table">
       ${certifications.map((certification) => {
         const source = certification.source || certification;
-        const sourceUrl = parseExternalSourceUrl(source.sourceUrl);
-        const verifiedLink = source.sourceTitle && sourceUrl;
-        const sourceMarkup = verifiedLink
-          ? `<a href="${escapeAttribute(sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.sourceTitle)}</a>`
-          : `<span class="property-missing">${escapeHtml(t("sourceUnverified"))}</span>`;
+        const sourceUrl = documentSourceUrl(source);
+        const verifiedLink = sourceUrl && ["manufacturer", "official_datasheet"].includes(source.sourceType);
         return `
           <article class="property-evidence-row certification-evidence-row">
             <div class="property-evidence-value">
@@ -3591,9 +3631,9 @@ function renderCertificationEvidence(item) {
             <dl>
               <div><dt>${languageIsZh ? "证据版本" : "Evidence version"}</dt><dd>${escapeHtml([certification.evidenceId, certification.evidenceVersion ?? t("notSpecified")].filter(Boolean).join(" · "))}</dd></div>
               <div><dt>${languageIsZh ? "范围" : "Scope"}</dt><dd>${escapeHtml(certification.scope || displayStatus("unknown"))}</dd></div>
-              <div><dt>${languageIsZh ? "验证状态" : "Verification status"}</dt><dd>${escapeHtml(displayStatus(certification.verificationStatus || "unverified"))}</dd></div>
+              <div><dt>${languageIsZh ? "验证状态" : "Verification status"}</dt><dd>${escapeHtml(evidenceStatus(certification.verificationStatus, verifiedLink))}</dd></div>
               <div><dt>${languageIsZh ? "可信度" : "Confidence"}</dt><dd>${escapeHtml(displayStatus(certification.confidenceLevel || "low"))}</dd></div>
-              <div><dt>${languageIsZh ? "来源" : "Source"}</dt><dd>${sourceMarkup}</dd></div>
+              <div><dt>${languageIsZh ? "来源" : "Source"}</dt><dd>${evidenceLink(source, sourceUrl)}</dd></div>
             </dl>
           </article>
         `;
@@ -3689,9 +3729,8 @@ function copilotPropertyKeys(text) {
 
 function copilotSourceLabel(source = {}) {
   const title = source.sourceTitle || source.source_title;
-  const url = parseExternalSourceUrl(source.sourceUrl || source.source_url);
-  return [title, url, source.sourceDate || source.source_date, source.sourceVersion,
-    source.sourcePage != null ? keyedText(`p. ${source.sourcePage}`, `第 ${source.sourcePage} 页`) : null,
+  const url = documentSourceUrl({ sourceTitle: title, sourceUrl: source.sourceUrl || source.source_url, sourcePage: source.sourcePage });
+  return [title, url, documentReference(source, url),
     title && url ? null : keyedText("Source incomplete", "来源缺失或不完整")].filter(Boolean).join(" · ");
 }
 
@@ -3832,8 +3871,9 @@ function propertyEvidenceSummary(item, key, question = "") {
       !["high", "medium"].includes(claim.confidenceLevel) ||
       !["typical", "minimum", "maximum"].includes(claim.valueType);
     return [reference ? keyedText("Reference only", "仅供参考") : projectionVerificationLabel(claim.verificationStatus),
-      `${claim.value} ${claim.unit}`, claim.valueType && displayStatus(claim.valueType), claim.testStandard, condition, ...gaps,
-      claim.evidenceVersion && `v${claim.evidenceVersion}`, copilotSourceLabel(source)].filter(Boolean).join(" · ");
+      evidenceMeasurement(claim, `${claim.value} ${claim.unit}`), claim.valueType && displayStatus(claim.valueType),
+      evidenceStandard(claim, claim.testStandard), condition, ...gaps,
+      claim.evidenceId, claim.evidenceVersion && `v${claim.evidenceVersion}`, copilotSourceLabel(source)].filter(Boolean).join(" · ");
   });
   if (key === "yield_strength" && claims.length > 1 && !lines.includes(missing)) {
     const contexts = new Set(claims.map(c => JSON.stringify([c.testStandard, c.testCondition, c.unit, c.valueType])));
@@ -4844,7 +4884,7 @@ function renderRequirementEvidenceTable(requirementResults) {
           (result.evidenceSources?.length ? result.evidenceSources : [result.evidenceSource]).map(source => ({ source }));
         const sourceMarkup = evidence.map(entry => {
           const source = entry.source;
-          const url = parseExternalSourceUrl(source?.sourceUrl);
+          const url = source && documentSourceUrl(source);
           const title = source?.sourceTitle && url
             ? `<a href="${escapeAttribute(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.sourceTitle)}</a>`
             : `<span class="property-missing">${languageIsZh ? "无独立来源链接" : "No independent source link"}</span>`;
@@ -4852,16 +4892,13 @@ function renderRequirementEvidenceTable(requirementResults) {
             measured: "实测值", unknown: "取值类型未提供" })[entry.valueType] || entry.valueType : entry.valueType;
           const normalized = entry.comparisonValue == null ? "" :
             entry.comparisonValue + " " + (entry.comparisonUnit === "degC" ? "°C" : entry.comparisonUnit);
-          const context = [entry.value, normalized && normalized !== entry.value ? "→ " + normalized : null,
-            kind, entry.standard, entry.condition, entry.specimen, entry.orientation, entry.state].filter(Boolean);
-          const page = source?.sourcePage ?? url?.match(/#page=(\d+)(?:&|$)/i)?.[1];
+          const context = [evidenceMeasurement(entry, entry.value), normalized && normalized !== entry.value ? "→ " + normalized : null,
+            kind, evidenceStandard(entry, entry.standard), entry.condition, entry.specimen, entry.orientation, entry.state].filter(Boolean);
           const missing = languageIsZh ? "未提供" : "not supplied";
           const refs = [
             entry.evidenceId,
             (languageIsZh ? "证据版本 " : "Evidence version ") + (entry.evidenceVersion ?? missing),
-            source?.sourceDate,
-            (languageIsZh ? "文档版次 " : "Document revision ") + (source?.sourceVersion || missing),
-            (languageIsZh ? "页码 " : "Page ") + (page ?? missing)
+            documentReference(source, url, true)
           ].filter(Boolean);
           if (result.propertyKey === "material_family") {
             return escapeHtml(languageIsZh ? "材料身份字段" : "Grade identity fields");

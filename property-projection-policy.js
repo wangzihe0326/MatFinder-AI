@@ -83,7 +83,7 @@ function claimReference(row, tier) {
     evidenceVersion: row.evidence_version ?? null, lastVerifiedAt: row.last_verified_at ?? null,
     verificationStatus: row.verification_status, confidenceLevel: row.confidence_level,
     sourceType: row.source_type, sourceTitle: row.source_title, sourceUrl: row.source_url,
-    conflictGroupId: row.conflict_group_id ?? null, tier };
+    ...row.reference, conflictGroupId: row.conflict_group_id ?? null, tier };
 }
 // Count recorded source identities, not publishers, physical measurements or claims.
 // Registered source IDs are authoritative; legacy inline sources use their exact

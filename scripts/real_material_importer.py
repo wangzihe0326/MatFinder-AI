@@ -3,11 +3,12 @@ import json
 import math
 import re
 import sqlite3
+import sys
 import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 
 SOURCE_TYPES = {
@@ -206,10 +207,15 @@ def identity_key(value):
 
 def valid_url(value):
     candidate = clean_text(value)
-    if not candidate:
+    if not candidate or re.search(r"[\s\\\x00-\x1f\x7f]", candidate):
         return False
-    parsed = urlparse(candidate)
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+    try:
+        parsed = urlparse(candidate)
+        return (parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+                and parsed.username is None and "%" not in parsed.netloc
+                and (parsed.port is None or parsed.port > 0))
+    except ValueError:
+        return False
 
 
 def normalized_url(value):
@@ -250,6 +256,7 @@ def normalize_source(raw, identity):
         "sourceTitle": clean_text(raw.get("sourceTitle")),
         "sourceUrl": clean_text(raw.get("sourceUrl")),
         "sourceDate": clean_text(raw.get("sourceDate")),
+        **{k: raw[k] for k in ("sourcePage", "sourceVersion") if k in raw},
         "manufacturer": clean_text(raw.get("manufacturer"))
         or identity["manufacturer"],
         "brand": clean_text(raw.get("brand")) or identity["brand"],
@@ -268,6 +275,16 @@ def finite_value(value):
     except (ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
+
+
+def measurement_in_base_units(number, unit):
+    if unit == "K":
+        return number - 273.15
+    if unit == "GPa":
+        return number * 1000
+    if unit == "kg/m3":
+        return number / 1000
+    return number
 
 
 def normalize_measurement_value(measurement):
@@ -385,7 +402,46 @@ def normalize_record(raw, index):
     }
 
 
+def source_locator(source, review=None):
+    """Keep document identity separate from the location of each assertion."""
+    parsed = urlparse(source["sourceUrl"] or "")
+    fragment = parsed.fragment
+    pages = [v for k, v in parse_qsl(fragment, keep_blank_values=True) if k.casefold() == "page"]
+    if pages and (len(pages) != 1 or not re.fullmatch(r"[1-9][0-9]{0,8}", pages[0])):
+        raise ValueError("Invalid or ambiguous document page")
+    result = {}
+    if fragment:
+        result["fragment"] = fragment
+    for key, field in (("sourcePage", "page"), ("sourceVersion", "version")):
+        values = pages.copy() if field == "page" else []
+        if key in source:
+            values.append(source[key])
+        if review is not None:
+            values.append(review[field])
+        for value in values:
+            if (not isinstance(value, str) or not value or value != value.strip() or len(value) > 120
+                    or re.search(r"[\x00-\x1f\x7f]", value)
+                    or value.casefold() in {"unknown", "pending", "待确认", "待审核", "待定", "tbd", "?"}
+                    or (field == "page" and re.fullmatch(r"[+-]?[0-9.]+", value)
+                        and not re.fullmatch(r"[1-9][0-9]{0,8}", value))):
+                raise ValueError("Invalid document " + field)
+            if key in result and result[key] != value:
+                raise ValueError("Inconsistent document " + field)
+            result[key] = value
+    page = result.get("sourcePage", "")
+    if (fragment and not pages and re.fullmatch(r"[1-9][0-9]{0,8}", page)
+            and parsed.path.casefold().endswith(".pdf")):
+        # Retain the viewer settings without letting a zoom or view parameter
+        # replace the reviewed page. Leave ordinary HTML anchors alone.
+        result["fragment"] = "page=" + page + "&" + fragment
+    return result
+
+
 def validate_source(source, path, errors, allow_test_fixtures=False):
+    try:
+        source_locator(source)
+    except ValueError as exc:
+        errors.append(issue("source_locator_invalid", str(exc), path))
     source_type = source["sourceType"]
     if source_type not in SOURCE_TYPES:
         errors.append(
@@ -681,12 +737,7 @@ def validate_record(record, allow_test_fixtures=False):
         # Family limits use g/cm3, MPa and degC. Preserve the original K, GPa
         # and kg/m3 in storage and their existing evidence fingerprints.
         if numeric is not None:
-            if unit == "K":
-                numeric -= 273.15
-            elif unit == "GPa":
-                numeric *= 1000
-            elif unit == "kg/m3":
-                numeric /= 1000
+            numeric = measurement_in_base_units(numeric, unit)
             # Yield stress has its own domain, independent of the family's
             # tensile strength bounds. A missing yield point is not zero.
             if (
@@ -777,6 +828,12 @@ def source_fingerprint(source):
     )
 
 
+def claim_source_fingerprint(source):
+    document = source_fingerprint(source)
+    locator = source_locator(source)
+    return hash_payload([document, locator]) if locator else document
+
+
 def identity_evidence_fingerprint(material_id, source):
     return hash_payload(
         {
@@ -786,7 +843,7 @@ def identity_evidence_fingerprint(material_id, source):
             "brand": source["brand"],
             "commercialGrade": source["commercialGrade"],
             "materialFamily": source["materialFamily"],
-            "source": source_fingerprint(source),
+            "source": claim_source_fingerprint(source),
             "verificationStatus": source["verificationStatus"],
             "confidenceLevel": source["confidenceLevel"],
             "lastVerifiedAt": source["lastVerifiedAt"],
@@ -805,7 +862,7 @@ def property_evidence_fingerprint(material_id, measurement):
             "testStandard": measurement["testStandard"],
             "testCondition": measurement["testCondition"],
             "valueType": measurement["valueType"],
-            "source": source_fingerprint(measurement["source"]),
+            "source": claim_source_fingerprint(measurement["source"]),
             "verificationStatus": measurement["verificationStatus"],
             "confidenceLevel": measurement["confidenceLevel"],
             "lastVerifiedAt": measurement["lastVerifiedAt"],
@@ -821,12 +878,61 @@ def certification_fingerprint(material_id, certification):
             "certificationName": certification["certificationName"],
             "certificationStatus": certification["certificationStatus"],
             "scope": certification["scope"],
-            "source": source_fingerprint(certification["source"]),
+            "source": claim_source_fingerprint(certification["source"]),
             "verificationStatus": certification["verificationStatus"],
             "confidenceLevel": certification["confidenceLevel"],
             "lastVerifiedAt": certification["lastVerifiedAt"],
         }
     )
+
+
+CLAIMS = {
+    "identitySources": identity_evidence_fingerprint,
+    "measurements": property_evidence_fingerprint,
+    "certifications": certification_fingerprint,
+}
+
+
+def grouped_evidence(record, material_id):
+    """The planner, writer and reviewer agree on one row per fingerprint.
+
+    Retain every input spelling (including unit aliases) for the reviewer.
+    Never merge evidence whose source metadata or identity notes disagree.
+    """
+    groups, numeric_keys = {}, {}
+    for kind, fingerprint in CLAIMS.items():
+        for i, claim in enumerate(record[kind]):
+            key = fingerprint(material_id, claim)
+            # SQLite stores the numeric value, so 65, 65.0 and "65" in the
+            # same intake are one fact. Keep the first row's historic key and
+            # retain every original spelling in the review.
+            numeric = (finite_value(claim["value"])
+                       if kind == "measurements" and claim["propertyKey"] in NUMERIC_UNITS else None)
+            if numeric is not None:
+                equivalent = fingerprint(material_id, {**claim, "value": numeric or 0.0})
+                key = numeric_keys.setdefault(equivalent, key)
+            path = claim.get("_path", f"{record['_path']}.{kind}[{i}]")
+            if key not in groups:
+                groups[key] = (kind, claim, [])
+            else:
+                _, first, duplicates = groups[key]
+                ignore = {"_path", "_original", "_originalStandard"}
+                if numeric is not None:
+                    ignore.add("value")  # Already matched by the numeric fingerprint.
+                if ({k: v for k, v in claim.items() if k not in ignore}
+                        != {k: v for k, v in first.items() if k not in ignore}):
+                    raise ValueError("Inconsistent metadata on repeated evidence at " + path)
+                duplicates.append({"path": path, "claim": claim})
+    return groups
+
+
+def claim_provenance(kind, claim, review=None):
+    fields = source_locator(claim.get("source", claim), review)
+    if kind == "measurements":
+        fields.update(claim.get("_original", {"originalValue": claim["value"], "originalUnit": claim["unit"]}))
+        if "_originalStandard" in claim:
+            fields["originalTestStandard"] = claim["_originalStandard"]
+    return fields
 
 
 def deterministic_material_id(record):
@@ -900,6 +1006,7 @@ def plan_import(
     actions = []
     conversions = []
     standard_normalizations = []
+    provenance = {}
     entity_counts = CounterLike()
     for record in records:
         error_count_before_record = len(errors)
@@ -925,6 +1032,11 @@ def plan_import(
         material_id = find_material(connection, record)
         if not material_id:
             material_id = deterministic_material_id(record)
+        if len(errors) == error_count_before_record:
+            try:
+                grouped = grouped_evidence(record, material_id)
+            except ValueError as exc:
+                errors.append(issue("ambiguous_evidence", str(exc), record["_path"]))
         if len(errors) > error_count_before_record:
             actions.append(
                 {
@@ -940,17 +1052,28 @@ def plan_import(
             )
             continue
         new_entities = 0
-        for source in record["identitySources"]:
-            if not fingerprint_exists(
-                connection,
-                "material_evidence",
-                identity_evidence_fingerprint(material_id, source),
-            ):
+        measurement_keys = {}
+        for fingerprint, (kind, claim, duplicates) in grouped.items():
+            if kind == "measurements":
+                measurement_keys[claim["_path"]] = fingerprint
+                for duplicate in duplicates:
+                    measurement_keys[duplicate["path"]] = fingerprint
+            for duplicate in duplicates:
+                warnings.append(issue("duplicate_evidence_in_file",
+                                      "Repeated normalized evidence; one row and one approval required.",
+                                      duplicate["path"], "warning"))
+            provenance[fingerprint] = claim_provenance(kind, claim)
+            if kind == "identitySources" and not fingerprint_exists(connection, "material_evidence", fingerprint):
                 new_entities += 1
                 entity_counts["identityEvidence"] += 1
-        planned_properties = set()
+            if kind == "measurements" and not fingerprint_exists(connection, "material_property_evidence", fingerprint):
+                new_entities += 1
+                entity_counts["propertyEvidence"] += 1
+            if kind == "certifications" and not fingerprint_exists(connection, "material_certifications", fingerprint):
+                new_entities += 1
+                entity_counts["certifications"] += 1
         for measurement in record["measurements"]:
-            fingerprint = property_evidence_fingerprint(material_id, measurement)
+            fingerprint = measurement_keys[measurement["_path"]]
             if "_originalStandard" in measurement:
                 standard_normalizations.append({
                     "propertyKey": measurement["propertyKey"],
@@ -970,26 +1093,6 @@ def plan_import(
                     "sourceFingerprint": registry_fingerprint(connection, measurement["source"]),
                     "evidenceFingerprint": fingerprint,
                 })
-            # Preserve each conversion receipt, but count the same claim once,
-            # just as insert_property_evidence does during the transaction.
-            if fingerprint in planned_properties:
-                continue
-            planned_properties.add(fingerprint)
-            if not fingerprint_exists(
-                connection,
-                "material_property_evidence",
-                fingerprint,
-            ):
-                new_entities += 1
-                entity_counts["propertyEvidence"] += 1
-        for certification in record["certifications"]:
-            if not fingerprint_exists(
-                connection,
-                "material_certifications",
-                certification_fingerprint(material_id, certification),
-            ):
-                new_entities += 1
-                entity_counts["certifications"] += 1
 
         if prior_batch:
             action = "skip"
@@ -1022,6 +1125,7 @@ def plan_import(
         "priorBatchId": prior_batch[0] if prior_batch else None,
         "counts": counts,
         "entityCounts": dict(entity_counts),
+        "claimProvenance": provenance,
         "actions": actions,
         **({"unitConversions": conversions} if conversions else {}),
         **({"standardNormalizations": standard_normalizations} if standard_normalizations else {}),
@@ -1092,7 +1196,7 @@ def get_or_create_source(connection, batch_id, source, imported_at):
                 fingerprint,
                 source["sourceType"],
                 source["sourceTitle"],
-                source["sourceUrl"],
+                normalized_url(source["sourceUrl"]),
                 source["sourceDate"],
                 source["manufacturer"],
                 source["brand"],
@@ -1278,23 +1382,59 @@ def context_group_id(material_id, measurement):
     )
 
 
-def values_conflict(left_numeric, left_text, right_value, *, scale=1):
-    try:
-        right_numeric = float(right_value)
-    except (TypeError, ValueError):
-        right_numeric = None
-    if left_numeric is not None and right_numeric is not None:
-        left_numeric *= scale
-        right_numeric *= scale
-        denominator = max(abs(left_numeric), abs(right_numeric), 1.0)
-        return abs(left_numeric - right_numeric) / denominator > 0.30
-    left_value = clean_text(left_text)
-    right_text = clean_text(right_value)
-    return bool(
-        left_value
-        and right_text
-        and identity_key(left_value) != identity_key(right_text)
-    )
+def comparison_context(measurement):
+    # Group comparable readings without changing the source or marker hash.
+    key, unit = measurement["propertyKey"], measurement["unit"]
+    standard = (measurement["testStandard"] or "").strip().lower()
+    if key == "yield_strength" and re.fullmatch(r"iso\s+527-1\s*[,，/]\s*-2", standard):
+        standard = "iso 527-1/-2"
+    condition = (measurement["testCondition"] or "").strip().lower()
+    value_type = measurement["valueType"]
+    if key in NUMERIC_UNITS:
+        if unit in IMPORT_ALIASES:
+            unit = IMPORT_ALIASES[unit][0]
+        if key == "dielectric_constant" and not unit:
+            unit = "1"
+        # Never compare line and area impact measurements, or invalid units.
+        if unit in NUMERIC_UNITS[key] and key != "impact_strength":
+            unit = "base"
+        if value_type in {"minimum", "maximum", "typical"}:
+            value_type = "interval"
+    return key, unit, standard, condition, value_type
+
+
+def comparison_reading(value, unit):
+    if unit in IMPORT_ALIASES:
+        value = normalize_measurement_value({"value": value, "unit": unit})["value"]
+    number = finite_value(value)
+    if number is None:
+        return None
+    result = measurement_in_base_units(number, unit)
+    # Same precision as evidence-model.js comparisonReading.
+    return float(format(result, ".14g")) if math.isfinite(result) else None
+
+
+def values_conflict(key, left, left_type, right, right_type):
+    # Keep aligned with material-quality.js conflictingReadings. Apply 30%
+    # only to like types. A bound is a hard constraint on a typical value.
+    temperature = "degC" in NUMERIC_UNITS[key]
+    # Allow for cancellation when converting Kelvin near zero Celsius.
+    rounding = 4 * sys.float_info.epsilon * 273.15 if temperature else 0
+    if left_type != right_type:
+        pair = {left_type: left, right_type: right}
+        lower = pair.get("minimum", pair.get("typical"))
+        upper = pair.get("maximum", pair.get("typical"))
+        return lower is not None and upper is not None and lower - upper > rounding
+
+    low, high = sorted((left, right))
+    scale = max(abs(low), 1.0)
+    # Retain the old kg/m3 and K protections for low densities and cryogenic
+    # temperatures, independent of which unit the source happened to use.
+    if key == "density":
+        scale = min(scale, max(abs(low), abs(high), 0.001))
+    elif temperature:
+        scale = min(scale, max(abs(low + 273.15), abs(high + 273.15), 1.0))
+    return high - low > 0.30 * scale + max(rounding, 4 * sys.float_info.epsilon * scale)
 
 
 # Only this prefix denotes a flag set by the automated comparison. A bare
@@ -1303,25 +1443,31 @@ AUTO_CONFLICT = "auto:v1:"
 
 
 def property_context(connection, material_id, measurement):
-    return connection.execute(
+    context = comparison_context(measurement)
+    rows = connection.execute(
         """
         SELECT id, value_numeric, value_text, conflict_group_id, conflict_status,
-               evidence_fingerprint, import_batch_id
+               evidence_fingerprint, import_batch_id, property_key AS propertyKey,
+               test_standard AS testStandard, test_condition AS testCondition,
+               unit, value_type AS valueType, evidence_version
           FROM material_property_evidence
          WHERE material_id = ? AND property_key = ?
-           AND test_standard IS ? AND test_condition IS ?
-           AND unit IS ? AND value_type = ?
         """,
-        (material_id, measurement["propertyKey"], measurement["testStandard"],
-         measurement["testCondition"], measurement["unit"], measurement["valueType"]),
-    ).fetchall()
+        (material_id, measurement["propertyKey"]),
+    )
+    return [row for row in rows if comparison_context(row) == context]
 
 
 def property_conflict(existing, value, context):
-    # Use the same absolute comparison floor for import and rollback.
-    yield_gpa = context["propertyKey"] == "yield_strength" and context["unit"] == "GPa"
-    return values_conflict(existing["value_numeric"], existing["value_text"],
-                           value, scale=1000 if yield_gpa else 1)
+    key = context["propertyKey"]
+    if key not in NUMERIC_UNITS:
+        left, right = identity_key(existing["value_text"]), identity_key(value)
+        return bool(left and right and left != right)
+    left = comparison_reading(existing["value_numeric"], existing["unit"])
+    right = comparison_reading(value, context["unit"])
+    return left is not None and right is not None and values_conflict(
+        key, left, existing["valueType"], right, context["valueType"]
+    )
 
 
 def insert_property_evidence(
@@ -1346,7 +1492,7 @@ def insert_property_evidence(
     group_id = context_group_id(material_id, measurement)
     context_rows = property_context(connection, material_id, measurement)
     conflicting_ids = [
-        existing["id"]
+        (existing["id"], context_group_id(material_id, existing))
         for existing in context_rows
         if property_conflict(existing, measurement["value"], measurement)
     ]
@@ -1358,7 +1504,7 @@ def insert_property_evidence(
              WHERE id = ? AND conflict_status = 'none' AND conflict_group_id = ?
                AND import_batch_id IS NOT NULL AND evidence_fingerprint IS NOT NULL
             """,
-            ((AUTO_CONFLICT + group_id, row_id, group_id) for row_id in conflicting_ids),
+            ((AUTO_CONFLICT + group, row_id, group) for row_id, group in conflicting_ids),
         )
     try:
         value_numeric = float(measurement["value"])
@@ -1374,7 +1520,8 @@ def insert_property_evidence(
         """,
         (material_id, measurement["propertyKey"]),
     ).fetchone()[0]
-    version = len(context_rows) + 1
+    # Withdrawing an older batch leaves gaps. Never reuse a surviving version.
+    version = max((row["evidence_version"] for row in context_rows), default=0) + 1
     cursor = connection.execute(
         """
         INSERT INTO material_property_evidence (
@@ -1495,19 +1642,46 @@ def execute_import(
     allow_test_fixtures=False,
 ):
     from material_import_schema import preflight_database
-    preflight_database(database_path)
+    from migrate import LifecycleError
+    from time import monotonic, sleep
+
+    # A previous writer can already have created its rollback journal by the
+    # time we arrive. Wait for its removal, then repeat the full read-only
+    # preflight. Never open a writer on an unchecked target or remove sidecars.
+    deadline = monotonic() + 5.0
+    while True:
+        try:
+            preflight_database(database_path)
+            break
+        except LifecycleError as error:
+            if (dry_run or "side artifacts" not in str(error)
+                    or any(Path(f"{database_path}{suffix}").exists() for suffix in ("-wal", "-shm"))
+                    or monotonic() >= deadline):
+                raise
+            while Path(f"{database_path}-journal").exists():
+                if monotonic() >= deadline:
+                    raise
+                sleep(0.05)
+
     raw_bytes, records = load_input(file_path)
     input_hash = hashlib.sha256(raw_bytes).hexdigest()
     uri = f"{database_path.resolve().as_uri()}?mode=ro"
     if dry_run:
         connection = sqlite3.connect(uri, uri=True)
     else:
-        connection = sqlite3.connect(database_path.resolve().as_uri() + "?mode=rw", uri=True)
+        connection = sqlite3.connect(database_path.resolve().as_uri() + "?mode=rw", uri=True,
+                                     timeout=max(0.0, deadline - monotonic()))
     connection.row_factory = sqlite3.Row
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         require_schema(connection)
         require_editable_catalog(connection)
+        if not dry_run:
+            # Resolve the digest and all evidence actions against the same
+            # locked snapshot. A waiting writer must see the winner's batch.
+            connection.execute("BEGIN IMMEDIATE")
+            require_schema(connection)
+            require_editable_catalog(connection)
         plan = plan_import(
             connection, records, input_hash, allow_test_fixtures
         )
@@ -1532,13 +1706,11 @@ def execute_import(
         if plan["priorBatchId"]:
             report["status"] = "already_imported"
             report["importBatchId"] = plan["priorBatchId"]
+            connection.rollback()
             return report
 
         imported_at = now_iso()
         batch_id = f"IMP-{uuid.uuid4()}"
-        connection.execute("BEGIN IMMEDIATE")
-        require_schema(connection)
-        require_editable_catalog(connection)
         connection.execute(
             """
             INSERT INTO import_batches (
@@ -1577,47 +1749,15 @@ def execute_import(
                     material_id,
                     False,
                 )
-            for source in record["identitySources"]:
-                entity_insertions += int(
-                    insert_identity_evidence(
-                        connection, batch_id, material_id, source, imported_at
-                    )
-                )
-                if (
-                    fail_after_entities is not None
-                    and entity_insertions >= fail_after_entities
-                ):
-                    raise RuntimeError("Injected importer rollback test failure.")
-            for measurement in record["measurements"]:
-                entity_insertions += int(
-                    insert_property_evidence(
-                        connection,
-                        batch_id,
-                        material_id,
-                        record,
-                        measurement,
-                        imported_at,
-                    )
-                )
-                if (
-                    fail_after_entities is not None
-                    and entity_insertions >= fail_after_entities
-                ):
-                    raise RuntimeError("Injected importer rollback test failure.")
-            for certification in record["certifications"]:
-                entity_insertions += int(
-                    insert_certification(
-                        connection,
-                        batch_id,
-                        material_id,
-                        certification,
-                        imported_at,
-                    )
-                )
-                if (
-                    fail_after_entities is not None
-                    and entity_insertions >= fail_after_entities
-                ):
+            for kind, claim, _ in grouped_evidence(record, material_id).values():
+                if kind == "identitySources":
+                    created = insert_identity_evidence(connection, batch_id, material_id, claim, imported_at)
+                elif kind == "measurements":
+                    created = insert_property_evidence(connection, batch_id, material_id, record, claim, imported_at)
+                else:
+                    created = insert_certification(connection, batch_id, material_id, claim, imported_at)
+                entity_insertions += int(created)
+                if fail_after_entities is not None and entity_insertions >= fail_after_entities:
                     raise RuntimeError("Injected importer rollback test failure.")
 
         report.update(
@@ -1736,11 +1876,11 @@ def reconcile_conflicts(connection, removed):
     # infer a conflict across conditions or clear a whole group at once.
     contexts = {}
     for row in removed:
-        group = context_group_id(row["material_id"], row)
-        contexts.setdefault(group, []).append(row)
+        key = row["material_id"], comparison_context(row)
+        contexts.setdefault(key, []).append(row)
 
     cleared = 0
-    for group, dropped in contexts.items():
+    for dropped in contexts.values():
         context = dropped[0]
         remaining = property_context(connection, context["material_id"], context)
         for row in remaining:
@@ -1748,14 +1888,29 @@ def reconcile_conflicts(connection, removed):
                     not row["import_batch_id"] or not row["evidence_fingerprint"]):
                 continue
 
+            # Each participant keeps its own original unit and value type.
+            group = context_group_id(context["material_id"], row)
+
             def disagrees(other):
                 value = other["value_numeric"]
-                return property_conflict(row, other["value_text"] if value is None else value, context)
+                return property_conflict(row, other["value_text"] if value is None else value, other)
 
             def legacy_peer(other):
-                return (other["conflict_group_id"] == group
-                        and other["conflict_status"] == "conflicting"
-                        and other["evidence_fingerprint"] and disagrees(other))
+                if (other["conflict_group_id"] != group
+                        or other["conflict_status"] != "conflicting"
+                        or not other["evidence_fingerprint"]
+                        or context_group_id(context["material_id"], other) != group):
+                    return False
+                # Only the old writer's exact rule can justify taking ownership
+                # of a bare flag. New disagreements (e.g. 65/90 MPa) cannot.
+                if row["propertyKey"] not in NUMERIC_UNITS:
+                    return disagrees(other)
+                a, b = row["value_numeric"], other["value_numeric"]
+                if a is None or b is None:
+                    return False
+                if row["propertyKey"] == "yield_strength" and row["unit"] == "GPa":
+                    a, b = a * 1000, b * 1000
+                return abs(a - b) / max(abs(a), abs(b), 1.0) > 0.30
 
             # Prior imports stored a bare context hash on every measurement.
             # Require a matching, equally flagged imported counterpart and

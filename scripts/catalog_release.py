@@ -11,8 +11,9 @@ import subprocess
 import tempfile
 
 from migrate import bootstrap_database
-from real_material_importer import (OFFICIAL_SOURCE_TYPES, deterministic_material_id,
-                                    execute_import, load_input)
+from real_material_importer import (CLAIMS, OFFICIAL_SOURCE_TYPES, claim_provenance,
+                                    deterministic_material_id, execute_import, grouped_evidence,
+                                    load_input, normalized_url, valid_url)
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = ("internalDatabase", "publicValues", "publicLinks", "recommendation", "printedReport")
@@ -58,10 +59,11 @@ def review_template(raw, records):
                 and not re.match(r"(?i)^(comm-|gen-|synthetic fixture|合成测试样本)",
                                  record["commercialGrade"] or ""), "Non-intake or quarantined record")
         claims = []
-        for kind in ("identitySources", "measurements", "certifications"):
-            for claim in record[kind]:
-                claims.append({"kind": kind, "claim": claim, "approved": False,
-                               "document": "", "sha256": "", "page": "", "version": ""})
+        for kind, claim, duplicates in grouped_evidence(record, mid).values():
+            require(valid_url(claim.get("source", claim)["sourceUrl"]), "Invalid evidence link")
+            claims.append({"kind": kind, "claim": claim, "approved": False,
+                           **({"duplicates": duplicates} if duplicates else {}),
+                           "document": "", "sha256": "", "page": "", "version": ""})
         items[mid] = {
             "identity": {k: record[k] for k in ("manufacturer", "brand", "commercialGrade", "materialFamily")},
             "region": "", "colorScope": "", "reviewer": "", "reviewDate": "",
@@ -113,6 +115,7 @@ def verify_ledger(expected, ledger_path):
     decision = date.fromisoformat(ledger["decisionDate"])
     require(decision <= date.today(), "Owner decision is in the future")
     folder, checked, ai = ledger_path.resolve().parent, {}, []
+    provenance = {}
     for mid, canonical in expected["items"].items():
         item = ledger["items"][mid]
         require(same_review_value(item["identity"], canonical["identity"]), "Identity mismatch")
@@ -129,7 +132,8 @@ def verify_ledger(expected, ledger_path):
             ai.append(mid)
         for entry, bound in zip(item["claims"], canonical["claims"], strict=True):
             require(entry["approved"] is True and entry["kind"] == bound["kind"]
-                    and same_review_value(entry["claim"], bound["claim"]),
+                    and same_review_value(entry["claim"], bound["claim"])
+                    and same_review_value(entry.get("duplicates", []), bound.get("duplicates", [])),
                     "Pending or mismatched evidence")
             claim = bound["claim"]
             source = claim.get("source", claim)
@@ -144,22 +148,92 @@ def verify_ledger(expected, ledger_path):
                     <= date.fromisoformat(item["reviewDate"]), "Inconsistent evidence dates")
             check_text(entry, "version", "page")
             check_document(entry, folder, checked)
+            fingerprint = CLAIMS[entry["kind"]](mid, claim)
+            require(fingerprint not in provenance, "Duplicate approval")
+            provenance[fingerprint] = claim_provenance(entry["kind"], claim, entry)
             if entry["kind"] == "measurements":
                 check_text(claim, "testStandard", "testCondition", "unit")
                 require(claim["valueType"] in ("typical", "minimum", "maximum"), "Unsupported value type")
             if entry["kind"] == "certifications":
                 check_text(claim, "scope", "certificationStatus")
-    return {"format": 1, "inputSha256": expected["inputSha256"], "reviewSha256": sha(raw),
+    return {"format": 2, "inputSha256": expected["inputSha256"], "reviewSha256": sha(raw),
+            "claimProvenance": provenance,
             "approvedIds": list(expected["items"]), "externalAiIds": ai}
 
 
-def activate_snapshot(database, batch, receipt):
+EVIDENCE_TABLES = {"identitySources": "material_evidence", "measurements": "material_property_evidence",
+                   "certifications": "material_certifications"}
+
+
+def verify_stored_evidence(db, batch, records, receipt):
+    """Compare actual values, ownership and registered documents, not just totals or stored hashes."""
+    expected = {}
+    for record in records:
+        mid = deterministic_material_id(record)
+        for key, (kind, claim, _) in grouped_evidence(record, mid).items():
+            expected[key] = (mid, kind, claim)
+    provenance = receipt["claimProvenance"]
+    require(expected.keys() == provenance.keys() == batch["claimProvenance"].keys(), "Evidence set mismatch")
+    documents = {s["source_id"]: s for s in db.execute("SELECT * FROM evidence_sources")}
+    for kind, table in EVIDENCE_TABLES.items():
+        for row in db.execute("SELECT * FROM " + table):
+            key = row["evidence_fingerprint"]
+            require(key in expected and row["source_id"] in documents, "Unbound evidence")
+            mid, approved_kind, claim = expected.pop(key)
+            source = claim.get("source", claim)
+            document = documents[row["source_id"]]
+            signed = provenance[key]
+            require(same_review_value(signed, claim_provenance(kind, claim, {
+                "page": signed["sourcePage"], "version": signed["sourceVersion"]}))
+                and same_review_value(batch["claimProvenance"][key], claim_provenance(kind, claim)),
+                "Inconsistent evidence locator")
+            scope = {"manufacturer": source["manufacturer"], "brand": source["brand"],
+                     "commercial_grade": source["commercialGrade"], "material_family": source["materialFamily"]}
+            doc = {**scope, "source_title": source["sourceTitle"], "source_type": source["sourceType"],
+                   "source_url": normalized_url(source["sourceUrl"]), "source_date": source["sourceDate"],
+                   "created_by_batch_id": batch["importBatchId"]}
+            require(all(document[k] == v for k, v in doc.items()), "Source document mismatch")
+            fields = {"material_id": mid, "source_type": source["sourceType"], "source_url": None,
+                      "source_title": None, "source_date": None, "import_batch_id": batch["importBatchId"],
+                      "verification_status": claim["verificationStatus"], "confidence_level": claim["confidenceLevel"],
+                      "last_verified_at": claim["lastVerifiedAt"]}
+            if kind == "identitySources":
+                fields.update(scope, notes=claim["notes"])
+            elif kind == "measurements":
+                try:
+                    number, text = float(claim["value"]), None
+                except (TypeError, ValueError):
+                    number, text = None, str(claim["value"]).strip()
+                fields.update(scope, property_key=claim["propertyKey"], value_numeric=number, value_text=text,
+                              unit=claim["unit"], test_standard=claim["testStandard"],
+                              test_condition=claim["testCondition"], value_type=claim["valueType"],
+                              conflict_status="none")
+            else:
+                fields.update(certification_name=claim["certificationName"],
+                              certification_status=claim["certificationStatus"], scope=claim["scope"])
+            require(approved_kind == kind and all(row[k] == v for k, v in fields.items()), "Evidence row mismatch")
+    require(not expected, "Missing approved evidence")
+
+
+def evidence_digest(db, receipt):
+    # Independently recomputed in the isolated image preparation stage.
+    payload = [receipt["reviewSha256"], receipt["claimProvenance"]]
+    for table in (*EVIDENCE_TABLES.values(), "evidence_sources"):
+        payload.append([tuple(row) for row in db.execute("SELECT * FROM " + table + " ORDER BY 1")])
+    return sha(json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def activate_snapshot(database, batch, receipt, records):
     """Called only on a new disposable staging copy, after whole-batch review."""
     require(batch["status"] == "committed" and batch["inputFileHash"] == receipt["inputSha256"]
-            and not batch["warnings"], "Intake incomplete or has unresolved warnings")
+            and all(w["code"] == "duplicate_evidence_in_file" for w in batch["warnings"]),
+            "Intake incomplete or has unresolved warnings")
     with closing(sqlite3.connect(database)) as db, db:
+        db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("BEGIN IMMEDIATE")
+        verify_stored_evidence(db, batch, records, receipt)
+        receipt = {**receipt, "evidenceSha256": evidence_digest(db, receipt)}
         for mid in receipt["approvedIds"]:
             changed = db.execute("""
                 UPDATE materials SET catalog_visibility='public'
@@ -177,6 +251,10 @@ def activate_snapshot(database, batch, receipt):
             (json.dumps(receipt, sort_keys=True), batch["importBatchId"], RECEIPT,
              receipt["inputSha256"], len(receipt["approvedIds"])))
         require(updated.rowcount == 1, "Inconsistent review receipt")
+        saved = db.execute("SELECT report_json FROM import_batches WHERE import_batch_id=?",
+                           (batch["importBatchId"],)).fetchone()
+        require(saved and same_review_value(json.loads(saved[0], object_pairs_hook=unique_keys), receipt)
+                and evidence_digest(db, receipt) == receipt["evidenceSha256"], "Stored release evidence drift")
 
 
 def build(output, source=None, review=None):
@@ -189,15 +267,17 @@ def build(output, source=None, review=None):
         db = staging / "matfinder.db"
         if source is not None:
             raw, records = load_input(source)
-            receipt = verify_ledger(review_template(raw, records), review)
+            template = review_template(raw, records)
+            receipt = verify_ledger(template, review)
             count = len(records)
-            points = sum(len(r["measurements"]) for r in records)
+            points = sum(entry["kind"] == "measurements" for item in template["items"].values()
+                         for entry in item["claims"])
             pinned = Path(tmp) / "input.json"
             pinned.write_bytes(raw)
         bootstrap_database(db)
         if source is not None:
             batch = execute_import(db, pinned, import_source=RECEIPT)
-            activate_snapshot(db, batch, receipt)
+            activate_snapshot(db, batch, receipt, records)
         result = subprocess.run(["node", "scripts/build-catalog-stats.js", str(db.resolve())],
                                 cwd=ROOT, capture_output=True, text=True, check=True)
         stats = json.loads(result.stdout)

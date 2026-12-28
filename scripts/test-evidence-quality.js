@@ -182,6 +182,18 @@ assertTensileQuality("high", [{ value: 35, state: "dry" }, { value: 65, state: "
 assertTensileQuality("high", [{ value: 35, specimen: "1 mm" }, { value: 65, specimen: "4 mm" }]);
 assertTensileQuality("quarantined", [{ value: 35, state: "DRY" }, { value: 65, state: "dry" }]);
 
+// N04: 30% is inclusive, measured from the lower value in MPa. The importer
+// exercises the same rule with stored flags removed before the JS calculation.
+for (const [unit, scale] of [["MPa", 1], ["GPa", 0.001]]) {
+  const at = value => ({ value: value * scale, unit });
+  assertTensileQuality("high", [at(65), at(84.5)]);
+  assertTensileQuality("quarantined", [at(65), at(84.501)]);
+  assertTensileQuality("quarantined", [at(65), at(90)]);
+  assertTensileQuality("quarantined", [{ value: 65, unit: "MPa" }, at(110)]);
+}
+assertTensileQuality("high", [lower, { value: 0.055, unit: "GPa" }]);
+assertTensileQuality("quarantined", [upper, { value: 0.075001, unit: "GPa" }]);
+
 const testRow = { property_key: "tensile_strength", value_numeric: 60, unit: "MPa",
   test_standard: "ASTM D638", test_condition: "23°C", value_type: "typical" };
 for (const [state, specimen] of [["dry", "1 mm"], ["wet", "4 mm"]]) {

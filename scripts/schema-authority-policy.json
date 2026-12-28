@@ -110,19 +110,19 @@
     "data/materials.js": "aa2fe3253ca2343a37311d6254b65f9147e8cea70e2d6c2e10e0530f7ba66b7f",
     "evidence-model.js": "896753f69cd8d6bb928601b706710920772629b765b504bd42f8159dc9866925",
     "evidence-validator.js": "61040cae1906cc8962607157d90973d490c5b82b7912be936c9c01a4f90206d3",
-    "material-quality.js": "f3be155053119442253e925d8ad4c244a106b8431729c08c391df668af72a194",
-    "material-repository.js": "08cd6160a364b8be01327218fd4ecd01d668d3b2be15817e9702b6ea548a4ee1",
+    "material-quality.js": "da402f0f98446b6172b9dae06f185353cdaadcfcf4d4cd858e0f8ac3c8d210fe",
+    "material-repository.js": "32027efb4989e278efe99d5615e9f4e7ca5da542f956e7b08e9ca7a4b4d335ca",
     "openai-responses.js": "5135fb5f74e9d12cd844075db8318c0aae2bd11c95d1a480a259d651b3d2bf49",
     "pilot-status.js": "f3d28b23ce34d750484da477da9d18d26d85035169c8de282bffe21b7ae0ebc5",
-    "property-projection-policy.js": "48a2be4743249037d86885d37e63fd7250660c2b8ab68b770e2c726472096c3f",
-    "public/app.js": "c5a8d5cff148753903dbeebcf86f846296e78ab86a184615c294e320f53a1409",
+    "property-projection-policy.js": "b7553b951f1beef934df9bf42334be1f3bf1e6caca23c25bd9f376ed845d3160",
+    "public/app.js": "d9859e336c42c85cf631131e842d794380e778acfdf203c644b7909c4767be69",
     "public/assets/explorer/explorer.js": "080feec6fb2996f59a8ebfdf0cb88d2b901ee8e86dfa13ffdb0bbeb8786ff8fa",
     "public/assets/explorer/samples.js": "b1f90f9071f4cb7cd392ab6763e1b81f6c3d39ca59fd879909f2cc60b560f62f",
     "public/catalog-layer.js": "933b580b5a1695caf90816c1ea53e12879c02e6831ae25152761621d88454a08",
     "public/catalog-search.js": "3aa192ef608f264096e66a76066199e33b353d23c7e6afe64efdd2fbc3052cf5",
     "public/config.js": "ca0ccabb8f0605989cc36f5b57e64aa32d482f95bd3d82336dae9146c5a36a36",
     "public/polymer-families.js": "725af263145b4eb5271fa6792d0ca1977b79f061ff5fd5f265a12c12184298ee",
-    "public/recommendation-engine.js": "484aa277bb554f87cf61d5a9fe5fdf2850a15d9e702a903b722108e0e79ec539",
+    "public/recommendation-engine.js": "74079fda89de935cf74dd3ed6a014cb1c917e9ab27fb92071a130cd04473938d",
     "schema-contract.js": "7febf91aaf81cab477c1f5f521da8edb9265455aff8e1af26ff753d0e414e8c3",
     "scripts/additional-materials.js": "ce099c5de919255196f23982d3ef58d2454f9759448f6defcdfbd23703b007dd",
     "scripts/analyze-database-storage.py": "47633ad999f25c070273db6c978fbe57d3c9591f0eabc2bdf65438e58b43a137",
@@ -145,7 +145,7 @@
     "scripts/optimize-database-indexes.py": "14dcd101d4731bc8a2fe935d0d70f34b6ae256cdef6c16ebb0741187a8bdfec5",
     "scripts/read-materials-sqlite.js": "9b3b73ed3a98c485d28daf5989133174415e2ea4673348f3cff35c8b27e32dcb",
     "scripts/read-materials-sqlite.py": "99b0aa19c33e1351dab5a7eb601a056847a6375ccfe4287678a9733160f248f6",
-    "scripts/real_material_importer.py": "32a36eb417319a5857555d520b2688927a39b318793782ee2f488c0e8b4f8707",
+    "scripts/real_material_importer.py": "5525a2c135141dca4070f2d86e89ba2274d5915a3efd6036144504b7cee0c172",
     "scripts/report-pilot-status.js": "ea6b23b76e1a71183a54be359b57a5ce579b316fd27485b4763190875ac5f69f",
     "scripts/smoke-openai-analysis.js": "1ff133cde2e594f6cdae85dd33c17f22e3292db6fd51800b517878f41007f2cc",
     "scripts/start-production.js": "36232734ad8fa786968cb535b721cab1ca0c03f87575ea6092bcbf659f2a407e",
@@ -154,7 +154,7 @@
     "scripts/validate-real-material-import.js": "046a4a341abb5de3537355fae78634da819f8a95fe04c55188e0ff3572d5a24e",
     "scripts/write-materials-sqlite.py": "bc52f72f554965a2e8b8d6ee827c8982456666412b8e269453445aecd0b0ff2a",
     "server.js": "a660376de9ac95a7c3afbdb4a901e0bf6be5719d52b02c882506d0ce9d776909",
-    "scripts/catalog_release.py": "a1a27a677b0c83ad18e8b53be136dacfe26db0727c9cdf9a6871b9909a486f9a"
+    "scripts/catalog_release.py": "c8b394da23a4dd6efa76f5d9d092f785f9500f2ef3fb781c3936ab7028f8c8b3"
   },
   "owners": [
     {
@@ -279,7 +279,7 @@
     {
       "file": "material-quality.js",
       "owner": "evidenceConflictIssues",
-      "bodySHA256": "990e38ee435ff9fcb302dcb23ac523b6a10f3f9b2a905bade9ad873762636ed8",
+      "bodySHA256": "bdbe041656d42af37cf629f69d4b36535461a6f3d8f08557dfc97a73216039f6",
       "sites": [
         {
           "api": "get",
@@ -407,7 +407,7 @@
     {
       "file": "material-repository.js",
       "owner": "MaterialRepository._attachEvidence",
-      "bodySHA256": "f2a31167380d31b0e5d9605899920525273f256daf590f9a9ddb75eaf1dd9f7b",
+      "bodySHA256": "4b5a872ba259f9d5b184612c0fec22fb188896ec9613176d4b630e1523f7dc68",
       "sites": [
         {
           "api": "_all",
@@ -415,7 +415,7 @@
         },
         {
           "api": "read",
-          "expressionSHA256": "5072f5764a94f2ccdc52e629636c89943c3eead451fd3c164a51a4a588125111"
+          "expressionSHA256": "a28b507c8222d45918b58c7f7ccd2c6be989a60846181f5558c610a7fb100247"
         },
         {
           "api": "get",
@@ -423,7 +423,7 @@
         },
         {
           "api": "read",
-          "expressionSHA256": "9b0870e32c059f9613405d4d655d07c2807ac6407397a6ba7b74bc6d298d015a"
+          "expressionSHA256": "eee76b603a56b90ed0f2eac9418944fca371c727e488927357781ba9eb861d77"
         },
         {
           "api": "get",
@@ -439,7 +439,7 @@
         },
         {
           "api": "read",
-          "expressionSHA256": "b7d15ac84fb3edb68b95dbcb9f69a496fbc4d570b452f0a7e828b5aa02df870a"
+          "expressionSHA256": "c294096ada1e05a866130a4f3e09f530d723727c600cd173c216af298be9fcc2"
         },
         {
           "api": "get",
@@ -1963,7 +1963,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "execute_import",
-      "bodySHA256": "ab41a727810635afbeb7d1c8877f2c19a396e53bf32581b98a614252af7c2eb3",
+      "bodySHA256": "9080996298ecf5c32df758a1f9f4a53578ba5ea15241fdbdfaa6986dc17c231c",
       "sites": [
         {
           "api": "connect",
@@ -2022,7 +2022,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "get_or_create_source",
-      "bodySHA256": "b3ff64f3067301a8b8bddd5ba4435a1daa9dffa5f498bf544284839cd7fca1c6",
+      "bodySHA256": "2347d0c3561b8acd4e188f77c8ed8f4cb93344de973f4227b883d9f572355a14",
       "sites": [
         {
           "api": "execute",
@@ -2081,7 +2081,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "insert_property_evidence",
-      "bodySHA256": "9ba3b6834a4a4f996dd2afce4452094c394a8dcfabbcb58d7a2743afbb699087",
+      "bodySHA256": "b283e6beb7445ea3e9ac14f1616548ac114007abd6c34e5ae59865230a4672a1",
       "sites": [
         {
           "api": "execute",
@@ -2119,7 +2119,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "plan_import",
-      "bodySHA256": "51fde4bb8998f1b78cc0efb5a897f5347181c2b9178f872d8b0dce9f8b432021",
+      "bodySHA256": "93a3498e3eff13356ce61ac3f263c9e0a0444edf8ce8af61e2fc572619f7015c",
       "sites": [
         {
           "api": "execute",
@@ -2132,7 +2132,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "property_context",
-      "bodySHA256": "9092008dd045acf12d9c3a710dcaa522407f46e797d1a025f8d0c660b0f137cc",
+      "bodySHA256": "00e2609430b81c5ca6c2dcd2e79fbdcfb617da4af439b4f660bd29767c4184b2",
       "sites": [
         {
           "api": "execute",
@@ -2145,7 +2145,7 @@
     {
       "file": "scripts/real_material_importer.py",
       "owner": "reconcile_conflicts",
-      "bodySHA256": "249b65e4913bee89dca8a6e751a5f32a0effebb3894d3b28e8c7d6ab413e853f",
+      "bodySHA256": "018cd8fd406436d411379c848c729e15cbbcfbdc00750f8eb8d17b0084592835",
       "sites": [
         {
           "api": "execute",
@@ -2455,7 +2455,7 @@
     {
       "file": "scripts/catalog_release.py",
       "owner": "activate_snapshot",
-      "bodySHA256": "22904ea70cba969ece41a24dca05d3ce522a227d90aa9e399e8338b0c78cdb2a",
+      "bodySHA256": "a7c03002dc287a64beb22ffdb7c73949d0c145c89b29994dd9060100e0fee1d0",
       "sites": [
         {
           "api": "connect",
@@ -2476,10 +2476,44 @@
         {
           "api": "execute",
           "expressionSHA256": "64d8752f557b2f0cada3074bba71f3246f0f2e98dbef806f05f6d861ad96d733"
+        },
+        {
+          "api": "execute",
+          "expressionSHA256": "64d8752f557b2f0cada3074bba71f3246f0f2e98dbef806f05f6d861ad96d733"
         }
       ],
       "classification": "business-DML",
       "purpose": "Atomically label reviewed material IDs and record use grants in a new database."
+    },
+    {
+      "file": "scripts/catalog_release.py",
+      "owner": "verify_stored_evidence",
+      "classification": "read-only",
+      "purpose": "Compare normalized claims and registered documents against an approved intake on an isolated database.",
+      "bodySHA256": "8412e136321e405d1ceb52c654eb226eff2ff1995b8b809418c031852254d6c5",
+      "sites": [
+        {
+          "api": "execute",
+          "expressionSHA256": "64d8752f557b2f0cada3074bba71f3246f0f2e98dbef806f05f6d861ad96d733"
+        },
+        {
+          "api": "execute",
+          "expressionSHA256": "64d8752f557b2f0cada3074bba71f3246f0f2e98dbef806f05f6d861ad96d733"
+        }
+      ]
+    },
+    {
+      "file": "scripts/catalog_release.py",
+      "owner": "evidence_digest",
+      "classification": "read-only",
+      "purpose": "Read only the three evidence tables and source registry in primary key order for offline snapshot consistency.",
+      "bodySHA256": "b449bdb733f7f5a0a108fe0bc30e2d0515174e00816b1c2e1634337eb3a209c3",
+      "sites": [
+        {
+          "api": "execute",
+          "expressionSHA256": "64d8752f557b2f0cada3074bba71f3246f0f2e98dbef806f05f6d861ad96d733"
+        }
+      ]
     },
     {
       "file": "scripts/real_material_importer.py",

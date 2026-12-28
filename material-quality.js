@@ -246,16 +246,27 @@ function physicalConflictIssues(material, evidence) {
   return issues;
 }
 
-function conflictingReadings(byType) {
+function conflictingReadings(propertyKey, byType) {
+  // Mirrors values_conflict in the importer. Measurements are in the base
+  // unit, and the Kelvin offset can leave rounding noise near zero Celsius.
+  const temperature = PROPERTY_UNITS[propertyKey]?.[0] === "degC";
+  const rounding = temperature ? 4 * Number.EPSILON * 273.15 : 0;
   // The spread tolerance applies to like-for-like readings only. Opposite
   // bounds describe an interval, whose tightest limits must still agree.
   for (const { min, max } of Object.values(byType)) {
-    if ((max - min) / Math.max(Math.abs(min), 1) > 0.3) return true;
+    let scale = Math.max(Math.abs(min), 1);
+    // Preserve the original kg/m3 and K safeguards, regardless of input unit.
+    if (propertyKey === "density") {
+      scale = Math.min(scale, Math.max(Math.abs(min), Math.abs(max), 0.001));
+    } else if (temperature) {
+      scale = Math.min(scale, Math.max(Math.abs(min + 273.15), Math.abs(max + 273.15), 1));
+    }
+    if (max - min > 0.30 * scale + Math.max(rounding, 4 * Number.EPSILON * scale)) return true;
   }
   const lower = byType.minimum?.max ?? -Infinity;
   const upper = byType.maximum?.min ?? Infinity;
-  if (lower > upper) return true;
-  return Boolean(byType.typical && (byType.typical.min < lower || byType.typical.max > upper));
+  if (lower - upper > rounding) return true;
+  return Boolean(byType.typical && (lower - byType.typical.min > rounding || byType.typical.max - upper > rounding));
 }
 
 function evidenceConflictIssues(evidence) {
@@ -316,7 +327,7 @@ function evidenceConflictIssues(evidence) {
       range.max = Math.max(range.max, number);
     });
     for (const byType of grouped.values()) {
-      if (conflictingReadings(byType)) {
+      if (conflictingReadings(propertyKey, byType)) {
         issues.push(issue(
           `property_source_conflict:${propertyKey}`,
           `${propertyLabel(propertyKey)} has materially conflicting values under the same stated conditions.`,

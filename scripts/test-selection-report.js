@@ -317,6 +317,11 @@ async function main() {
     await page.keyboard.press("Escape");
     for (const change of [
       detail => { detail.evidence.properties.tensile_strength[0].source.sourceDate = "2026-01-01"; },
+      detail => { detail.evidence.properties.tensile_strength[0].source.sourcePage = "4"; },
+      detail => { detail.evidence.properties.tensile_strength[0].source.sourceVersion = "stale"; },
+      detail => { detail.evidence.properties.tensile_strength[0].originalValue = 73000; },
+      detail => { detail.evidence.properties.tensile_strength[0].originalUnit = "kPa"; },
+      detail => { detail.evidence.properties.tensile_strength[0].originalTestStandard = "ISO 527"; },
       detail => { detail.evidence.properties.tensile_strength[0].testCondition = "wet"; },
       detail => { detail.evidence.certifications.push({ certificationName: "TEST", scope: "unconfirmed" }); }
     ]) {
@@ -331,6 +336,90 @@ async function main() {
       await card(id).waitFor();
     }
     console.log("F10 null generations v7-v10, detail/answers/comparison/report, evidence drift and late response PASS");
+
+    // One document, two measurements and two distinct pages. The document
+    // revision is independent of both evidence versions and the identity page.
+    const sheet = "https://example.invalid/same.pdf#page=";
+    const properties = items[3].evidence.properties;
+    const tensile = properties.tensile_strength[0];
+    const sourcePage = n => ({ ...tensile.source, sourceVersion: "R-4", sourcePage: String(n), sourceUrl: sheet + n });
+    items[3].evidence.identity = { sources: [sourcePage(1)] };
+    Object.assign(tensile, { value: 65, unit: "MPa", originalValue: 0.065, originalUnit: "GPa", source: sourcePage(3) });
+    properties.yield_strength = [{
+      ...tensile, propertyKey: "yield_strength", evidenceId: id + "-yield_strength", evidenceVersion: 11,
+      testStandard: "ISO 527-1/-2", originalTestStandard: "ISO 527-1,-2",
+      value: 41.36854, originalValue: 6000, originalUnit: "psi", source: sourcePage(6)
+    }];
+    const projected = { ...tensile.source, value: 65, unit: "MPa", originalValue: 0.065,
+      originalUnit: "GPa", verificationStatus: "verified" };
+    const contextInfo = { valueType: "typical", standard: "ASTM D638", condition: "dry, 23 °C", sourceState: "verified", unit: "MPa" };
+    items[3].propertyProjections = { tensile_strength: {
+      ...contextInfo, projectionState: "single", complete: true, value: 65,
+      entries: [{ ...contextInfo, values: [65], claimCount: 1, distinctValueCount: 1, sourceCount: 1,
+        sourceReferenceCount: 1, supportingClaimRefs: [projected] }]
+    } };
+    const misplaced = items[2].evidence.properties.tensile_strength[0];
+    misplaced.source = { ...sourcePage(3), sourcePage: "6", sourceVersion: "<mark>review</mark>" };
+    misplaced.originalTestStandard = "<mark>draft</mark>";
+    items[4].evidence.properties.tensile_strength[0].source.sourceUrl = "https://test-user@example.invalid/sheet.pdf";
+    const checkPages = async (container, detail = false) => {
+      for (const [key, n, conversion] of [["tensile_strength", 3, /0\.065 GPa → 65 MPa/],
+        ["yield_strength", 6, /6000 psi → 41\.36854 MPa/]]) {
+        const selector = detail ? '.property-evidence-row[data-property-key="' + key + '"]'
+          : '.evidence-reference[data-evidence-id="' + id + "-" + key + '"]';
+        const row = container.locator(selector);
+        const text = await row.textContent();
+        assert.match(text, conversion);
+        assert.match(text, new RegExp("Document revision R-4 · Page " + n));
+        if (n === 6) assert.match(text, /ISO 527-1\/-2 · Original standard ISO 527-1,-2/);
+        assert.equal(await row.locator("a").getAttribute("href"), sheet + n);
+      }
+    };
+    await page.fill("#requirementInput", "Tensile strength ≥ 50 MPa, yield strength ≥ 40 MPa");
+    await page.click("#recommendButton");
+    await card(id).locator('[data-evidence-id="' + id + '-yield_strength"]').waitFor();
+    await checkPages(card(id));
+    for (const invalidId of ["PENDING", "BAD-SOURCE"]) {
+      const rejected = card(invalidId).locator('.is-unverifiable [data-evidence-id="' + invalidId + '-tensile_strength"]');
+      assert.match(await rejected.textContent(), /No independent source link/);
+      assert.equal(await rejected.locator("a, mark").count(), 0);
+    }
+    await card("PENDING").locator("[data-detail-id]").click();
+    const badRow = dialog.locator('.property-evidence-row[data-property-key="tensile_strength"]');
+    assert.match(await badRow.textContent(), /<mark>draft<\/mark>[\s\S]*Unverified[\s\S]*Source not verified/);
+    assert.equal(await badRow.locator("a, mark").count(), 0);
+    await page.keyboard.press("Escape");
+    await openGrade();
+    await checkPages(dialog);
+    await checkPages(dialog, true);
+    assert.equal(await dialog.locator('.source-item a[href="' + sheet + '1"]').count(), 1);
+    const reply = await page.evaluate(() => buildCopilotAnswer("Yield strength?"));
+    assert.match(reply, /6000 psi → 41\.36854 MPa.*ISO 527-1,-2.*v11.*same.pdf#page=6.*Document revision R-4 · Page 6/);
+    assert.doesNotMatch(reply, /0\.065 GPa|Page 1|Page 3/);
+    await page.keyboard.press("Escape");
+    const printWait = page.waitForEvent("popup");
+    await page.locator("[data-export-report]").click();
+    const printed = await printWait;
+    await printed.waitForFunction(() => document.body.dataset.printed === "true");
+    await checkPages(printed);
+    assert.match(await printed.locator('[data-evidence-id="PENDING-tensile_strength"]').textContent(), /<mark>review<\/mark>/);
+    assert.equal(await printed.locator(".evidence-reference mark").count(), 0);
+    assert.doesNotMatch(await printed.content(), /test-user@/);
+    await printed.close();
+    await page.selectOption("#languageSelect", "zh");
+    const localized = await generate();
+    assert.match(localized, /原始值 6000 psi → 41\.36854 MPa.*原始标准 ISO 527-1,-2[^<]*<\/small>\s*<small>[^<]*文档版次 R-4 · 页码 6/);
+    await page.selectOption("#languageSelect", "en");
+    await card(id).locator("[data-compare-id]").click();
+    await page.waitForFunction(value => state.selected.has(value), id);
+    await routeTo("compare");
+    await checkPages(page.locator(".comparison-evidence"));
+    await page.evaluate(() => { invalidateRecommendations(); renderCompare(); });
+    const table = page.locator("#compareTableWrap");
+    assert.match(await table.innerText(), /0\.065 GPa → 65 MPa.*Document revision R-4 · Page 3/);
+    assert.equal(await table.locator('a[href="' + sheet + '3"]').count(), 1);
+    assert.match(await table.innerText(), /6000 psi → 41\.36854 MPa.*Document revision R-4 · Page 6/);
+    console.log("F10 distinct same-document pages, original values, standards and revisions across all views PASS");
     assert.deepEqual(errors, []);
     console.log("F09 version mismatch blocked, no unexpected network, AI or page errors PASS");
   } finally {

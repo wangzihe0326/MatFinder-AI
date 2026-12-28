@@ -175,11 +175,40 @@ async function expectUnavailableStats(origin) {
 
 function assertAbsent(data, hidden) {
   const text = JSON.stringify(data);
-  assert.doesNotMatch(text, /importBatchId|importedAt|created_by_batch_id|import_source|report_json|externalAiIds/);
+  assert.doesNotMatch(text, /importBatchId|importedAt|created_by_batch_id|import_source|report_json|externalAiIds|claimProvenance/);
   for (const { id, grade } of hidden) {
     assert.equal(text.includes(id), false, id);
     assert.equal(text.includes(grade), false, grade);
   }
+}
+
+const revision = "TEST REV 7";
+const sheetUrl = (grade, page) => `https://example.invalid/${grade}.pdf#page=${page}`;
+const firstGradeUrl = n => sheetUrl(fixtures[0].commercialGrade, n);
+const convertedYield = 6000 * 0.006894757293168;
+
+function assertSourcePage(source, page) {
+  assert.deepEqual([source.sourceUrl, source.sourcePage, source.sourceVersion],
+    [firstGradeUrl(page), String(page), revision]);
+}
+
+function assertTensileProjection(item) {
+  const refs = item.propertyProjections.tensile_strength.entries[0].supportingClaimRefs;
+  assert.equal(refs.length, 1);
+  assertSourcePage(refs[0], 3);
+  assert.deepEqual([refs[0].originalValue, refs[0].originalUnit], [82, "MPa"]);
+}
+
+function assertStrengthClaims(properties) {
+  const [tensile] = properties.tensile_strength, [yieldClaim] = properties.yield_strength;
+  assert.notEqual(yieldClaim.evidenceId, tensile.evidenceId);
+  assertSourcePage(tensile.source, 3);
+  assertSourcePage(yieldClaim.source, 6);
+  assert.deepEqual([tensile.value, tensile.unit, tensile.originalValue, tensile.originalUnit],
+    [82, "MPa", 82, "MPa"]);
+  assert.deepEqual([yieldClaim.value, yieldClaim.unit, yieldClaim.originalValue, yieldClaim.originalUnit,
+    yieldClaim.testStandard, yieldClaim.originalTestStandard],
+    [convertedYield, "MPa", 6000, "psi", "ISO 527-1/-2", "ISO 527-1,-2"]);
 }
 
 // Exercise the actual importer, SQLite, public API and browser together.
@@ -188,20 +217,35 @@ async function checkYieldWorkflow(runtime) {
   const database = prepareEmptyRuntime(runtime);
   const materials = structuredClone(fixtures);
   for (const [index, item] of materials.entries()) {
+    const location = n => ({ sourceUrl: sheetUrl(item.commercialGrade, n), sourceVersion: revision });
+    Object.assign(item.identitySources[0], location(1));
+    item.officialTdsLinks = [item.identitySources[0].sourceUrl];
+    const pages = { density: 2, tensile_strength: 3, hdt: 4, continuous_use_temperature: 5 };
+    for (const { measurements, propertyKey } of item.properties) Object.assign(measurements[0], location(pages[propertyKey]));
     const tensile = item.properties.find(p => p.propertyKey === "tensile_strength");
-    const measurement = { ...tensile.measurements[0], testStandard: "ISO 527-1,-2",
-      testCondition: "23 degC; 50% RH; 50 mm/min", sourceUrl: item.officialTdsLinks[0] + "/yield.pdf#page=2",
-      value: index === 1 ? 0.073 : 54, unit: index === 1 ? "GPa" : "MPa" };
+    const measurement = { ...tensile.measurements[0], ...location(6), testStandard: "ISO 527-1,-2",
+      testCondition: "23 degC; 50% RH; 50 mm/min",
+      value: index === 1 ? 0.073 : 6000, unit: index === 1 ? "GPa" : "psi" };
     if (index === 1) item.properties = item.properties.filter(p => p !== tensile);
     item.properties.push({ propertyKey: "yield_strength", measurements: [measurement] });
   }
   importTestFixtures(runtime, database, materials);
   const rows = fixtureRows(database);
+  const db = new DatabaseSync(database, { readOnly: true });
+  try {
+    const registry = db.prepare(`SELECT source_id FROM material_evidence WHERE material_id=?
+      UNION ALL SELECT source_id FROM material_property_evidence WHERE material_id=?`).all(rows[0].id, rows[0].id);
+    assert.equal(registry.length, 6);
+    assert.ok(registry.every(row => row.source_id != null && row.source_id === registry[0].source_id),
+      "Identity and measurements must reference a single registered document");
+  } finally { db.close(); }
   configureTestVisibility(database, rows);
   buildFixtureStats(runtime, database);
   await probe(runtime, database, "independent yield evidence", null, async origin => {
     const list = await request(origin, "/api/materials?minTensileMpa=50", 200);
     assert.deepEqual(list.items.map(item => item.id), [rows[0].id]);
+    assertTensileProjection(list.items[0]);
+    assertAbsent(list, rows.slice(2));
     await runBrowser(origin, rows, checkYieldReport);
   });
 }
@@ -216,9 +260,7 @@ async function checkYieldReport(page, response, ids, hidden) {
   const winner = result.groups.verifiedMatches[0];
   assert.equal(winner.material.id, ids[1]);
   const first = recall.items.find(item => item.id === ids[0]).evidence.properties;
-  assert.equal(first.tensile_strength[0].value, 82);
-  assert.equal(first.yield_strength[0].value, 54);
-  assert.notEqual(first.yield_strength[0].evidenceId, first.tensile_strength[0].evidenceId);
+  assertStrengthClaims(first);
   const proof = winner.requirementResults[0].evidenceDetails[0];
   assert.deepEqual([proof.value, proof.comparisonValue, proof.standard, proof.condition],
     ["0.073 GPa", 73, "ISO 527-1/-2", "23 degC; 50% RH; 50 mm/min"]);
@@ -241,6 +283,68 @@ async function checkYieldReport(page, response, ids, hidden) {
   assertAbsent([recall, detail, result, await popup.content()], hidden);
   if (output) await popup.screenshot({ path: path.join(output, "yield-report.png"), fullPage: true });
   summary.yield = { query, totals: result.totals, verifiedId: ids[1], proof, tensileFilterIds: [ids[0]] };
+  await popup.close();
+  await checkDocumentPages(page, response, ids[0], first, hidden);
+}
+
+async function checkDocumentPages(page, response, id, claims, hidden) {
+  const card = page.locator('.recommendation-card[data-grade-id="' + id + '"]');
+  const query = "拉伸强度至少 50 MPa，屈服强度至少 40 MPa";
+  await page.fill("#requirementInput", query);
+  await page.click("#recommendButton");
+  const checkRows = async (container, fullClaims = false) => {
+    for (const [key, n] of [["tensile_strength", 3], ["yield_strength", 6]]) {
+      const selector = fullClaims ? '.property-evidence-row[data-property-key="' + key + '"]'
+        : '.evidence-reference[data-evidence-id="' + claims[key][0].evidenceId + '"]';
+      const row = container.locator(selector);
+      const text = await row.textContent();
+      assert.ok(text.includes("文档版次 " + revision + " · 页码 " + n), text);
+      assert.equal(await row.locator("a").getAttribute("href"), firstGradeUrl(n));
+      if (n === 6) {
+        assert.ok(text.includes("原始值 6000 psi → " + convertedYield + " MPa"), text);
+        assert.match(text, /ISO 527-1\/-2 · 原始标准 ISO 527-1,-2/);
+      } else {
+        assert.match(text, /82 MPa/);
+        assert.doesNotMatch(text, /6000 psi/);
+      }
+    }
+  };
+  await checkRows(card);
+  const [detail] = await Promise.all([response("/api/materials/" + id), card.locator("[data-detail-id]").click()]);
+  assertSourcePage(detail.evidence.identity.sources[0], 1);
+  assertTensileProjection(detail);
+  assertStrengthClaims(detail.evidence.properties);
+  const content = page.locator("#detailContent");
+  const source = content.locator(".source-item");
+  assert.equal(await source.locator("a").getAttribute("href"), firstGradeUrl(1));
+  assert.match(await source.textContent(), /文档版次 TEST REV 7 · 页码 1/);
+  await checkRows(content);
+  await checkRows(content, true);
+  await page.click("#closeDialogButton");
+  await card.locator("[data-compare-id]").click();
+  await page.waitForFunction(value => state.selected.has(value), id);
+  await page.locator('a[data-route-link="compare"]').click();
+  await checkRows(page.locator(".comparison-evidence"));
+  assertAbsent(await page.locator("#comparePanel").textContent(), hidden);
+  await page.locator('a[data-route-link="home"]').click();
+  const [popup] = await Promise.all([page.waitForEvent("popup"), page.locator("[data-export-report]").click()]);
+  await popup.waitForFunction(() => document.body.dataset.printed === "true");
+  await checkRows(popup.locator('.material[data-grade-id="' + id + '"]'));
+  assertAbsent([detail, await popup.content()], hidden);
+  if (output) await popup.screenshot({ path: path.join(output, "document-pages.png"), fullPage: true });
+  await popup.close();
+  // Clear the request so ordinary comparison reads the projection and yield claims directly.
+  await page.locator("#clearRecommendationButton").click();
+  await page.locator('a[data-route-link="compare"]').click();
+  assert.equal(await page.locator(".comparison-evidence").count(), 0);
+  const cells = page.locator("#compareTableWrap td");
+  const tensile = cells.filter({ has: page.locator('a[href="' + firstGradeUrl(3) + '"]') });
+  assert.match(await tensile.textContent(), /82 MPa.*文档版次 TEST REV 7 · 页码 3/s);
+  const yieldCell = cells.filter({ hasText: "6000 psi" });
+  assert.match(await yieldCell.textContent(), /6000 psi → 41\.368543759008 MPa.*#page=6.*文档版次 TEST REV 7 · 页码 6/s);
+  assertAbsent(await page.locator("#comparePanel").textContent(), hidden);
+  summary.document = { query, id, revision, claims: [claims.tensile_strength[0], claims.yield_strength[0]] };
+  console.log("F10 same PDF pages, revision and original measurements in actual API, detail, comparison and print PASS");
 }
 
 async function runBrowser(origin, rows, extraCheck) {

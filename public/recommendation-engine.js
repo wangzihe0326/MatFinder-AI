@@ -665,7 +665,10 @@
 
   function hasDocumentSource(source) {
     const url = String(source?.sourceUrl || "").trim();
-    if (!String(source?.sourceTitle || "").trim() || !/^https?:\/\/[^\s/\\?#%]+(?:[/?#][^\s\\]*)?$/i.test(url)) return false;
+    if (typeof source?.sourceTitle !== "string" || !source.sourceTitle.trim() ||
+        !/^https?:\/\/[^\s/\\?#%@]+(?:[/?#][^\s\\]*)?$/i.test(url)) return false;
+    const linkedPage = url.match(/#page=(\d+)(?:&|$)/i)?.[1];
+    if (linkedPage && source.sourcePage != null && String(source.sourcePage) !== linkedPage) return false;
     if (typeof URL === "undefined") return true; // Sandboxed rule evaluators have no browser URL parser.
     try { return Boolean(new URL(url).hostname); } catch { return false; }
   }
@@ -876,10 +879,7 @@
       materialValue: evidence.map(formatClaimValue).join(" / "),
       evidenceSource: evidence.length === 1 ? evidenceSourceFor(evidence[0]) : null,
       evidenceSources: evidence.map(evidenceSourceFor).filter(Boolean),
-      evidenceDetails: evidence.map(c => ({
-        value: formatClaimValue(c), standard: c.testStandard, condition: c.testCondition,
-        valueType: c.valueType, source: evidenceSourceFor(c), evidenceId: c.evidenceId, evidenceVersion: c.evidenceVersion
-      }))
+      evidenceDetails: evidence.map(propertyEvidenceDetail)
     };
   }
 
@@ -1338,12 +1338,7 @@
     if (!applicable.length) return gap("No evidence matches the requested standard, load and test conditions.");
     base.evidenceSources = applicable.map(evidenceSourceFor).filter(Boolean);
     base.materialValue = applicable.map(formatClaimValue).filter(Boolean).join(" / ") || null;
-    base.evidenceDetails = applicable.map(c => ({
-      value: formatClaimValue(c), standard: c.testStandard, condition: c.testCondition,
-      valueType: c.valueType, source: evidenceSourceFor(c),
-      evidenceId: c.evidenceId, evidenceVersion: c.evidenceVersion,
-      specimen: c.specimen, state: c.state, orientation: c.orientation
-    }));
+    base.evidenceDetails = applicable.map(propertyEvidenceDetail);
     if (applicable.length === 1) base.evidenceSource = evidenceSourceFor(applicable[0]);
     if (applicable.some(c => c.conflictStatus && c.conflictStatus !== "none")) return gap("Source evidence is marked conflicting.");
     if (uncertain) return gap("Incomplete or ambiguous test conditions. Check the specimen dimensions, orientation and test conditions.");
@@ -1425,6 +1420,17 @@
     if (!claim.testStandard) return "Test standard unavailable.";
     if (!claim.testCondition && propertyKey) return "Test condition unavailable.";
     return "Property evidence is unverifiable.";
+  }
+
+  function propertyEvidenceDetail(claim) {
+    return {
+      value: formatClaimValue(claim), standard: claim.testStandard, condition: claim.testCondition,
+      valueType: claim.valueType, source: evidenceSourceFor(claim),
+      evidenceId: claim.evidenceId, evidenceVersion: claim.evidenceVersion,
+      originalValue: claim.originalValue, originalUnit: claim.originalUnit,
+      originalTestStandard: claim.originalTestStandard,
+      specimen: claim.specimen, state: claim.state, orientation: claim.orientation
+    };
   }
 
   function evidenceSourceFor(claim) {
@@ -1658,6 +1664,7 @@
     describeNumeric,
     scoreMaterial,
     extractCriteria,
+    hasDocumentSource,
     claimIsVerifiable,
     evaluateEvidenceRecommendation
   };
