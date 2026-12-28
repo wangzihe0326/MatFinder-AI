@@ -316,15 +316,49 @@ function polyethylene(r){
 const peTerms = ['pe','聚乙烯','polyethylene']
 const alloyTerms=['aluminum','al','titanium','ti'].flatMap(name=>
  [' alloy',' alloys','-alloy','-alloys'].map(suffix=>name+suffix))
+// Resolve aliases only when consuming a material in an exclusion. In
+// particular, "nylon 6/6" is PA66, not a list or the whole nylon family.
+const nylonTerms=['尼龙','聚酰胺','nylon','polyamide','pa']
+const exclusionAliases=Object.create(null)
+for(const name of nylonTerms){
+ for(const join of ['',' ','-']){
+  for(const number of ['66','6/6','6,6','6.6'])exclusionAliases[name+join+number]='pa66'
+  exclusionAliases[name+join+'6']='pa6'
+ }
+}
+exclusionAliases['尼龙六六']='pa66'
+exclusionAliases['聚酰胺六六']='pa66'
+for(const name of ['丙烯腈-丁二烯-苯乙烯','丙烯腈丁二烯苯乙烯','acrylonitrile-butadiene-styrene'])exclusionAliases[name]='abs'
 // Consume complete material names, including lists. Never pass an unresolved
 // negative clause to the positive similarity scorer.
 const exclusionTerms=unique([
- ...identifiers.keys(),...codes.keys(),...commonNames.keys(),...peTerms,
+ ...identifiers.keys(),...codes.keys(),...commonNames.keys(),...peTerms,...nylonTerms,...Object.keys(exclusionAliases),
  ...Object.entries(cats).flatMap(([en,zh])=>[zh,en.toLowerCase(),en.toLowerCase().replace(/s$/,'')]),
  '不锈钢','硅橡胶','铝合金','铝材','钛合金','碳纤维','尼龙','硅胶','stainless steel','inox',
  ...alloyTerms,'aluminum','titanium','carbon fiber','carbon fibre','silicone rubber','nylon'
 ]).sort((a,b)=>b.length-a.length)
-const exclusionCue=/(?:严禁|禁止|禁用|不要|不用|不想用|不考虑|不需要|不允许|不准|不许|不得|不能|不可(?:以)?|不应(?:该)?|不(?=含|采用|使用|选用|添加|包含)|避免|排除|去除|除去|除了)\s*(?:使用|采用|选用|包含|含有|含|添加|加入|掺入|用|是|有|为)?\s*|\b(?:without|exclude|excluding|avoid|except(?: for)?|free (?:of|from)|no|(?:not|cannot|never|(?:ca|do|does|must|should)n['’]t)(?: be)?(?: (?:use|using|contain|include|select|made of|made from))?)\b\s*/
+const exclusionCue=new RegExp([
+ /(?:严禁|禁止|禁用|拒绝|勿|不接受|不要|不用|不想用|不考虑|不需要|不允许|不准|不许|不得|不能|不可(?:以)?|不应(?:该)?|不(?=含|采用|使用|选|添加|包含|是)|避免|排除|去除|除去|除了)\s*(?:接受|使用|采用|选用|选|添加|加入|掺入|用|是|有|为)?\s*(?:包含|含有|含)?\s*/.source,
+ /\b(?:(?:without|exclude|excluding|avoid|ban|prohibit|forbid|disallow|reject)(?: using)?|neither|except(?: for)?|(?:(?:must|should|shall) be )?free (?:of|from)|no)\b\s*/.source,
+ /\b(?:(?:(?:do|does|will|would|can|may|must|shall|should) )?not|cannot|never|(?:ca|do|does|must|should|wo)n['’]t)(?: be)?(?: (?:use|using|contain|include|select|accept(?:ing)?|allow|made of|made from))?\b\s*/.source
+].join('|'))
+const postfixCue=new RegExp([
+ /\b(?:(?:is|are|was|were|(?:must|shall|should) be) (?:both )?)?(?:prohibited|banned|forbidden|disallowed|avoided|excluded|unacceptable|not (?:allowed|permitted|acceptable|accepted|to be used))\b/.source,
+ /\b(?:(?:must|shall|should|may|can) (?:not|never)|cannot|(?:ca|must|should)n['’]t) be (?:used|included|selected|accepted)\b/.source,
+ /(?:均|都|应)?(?:禁用|除外|拒绝|不接受|避免使用|(?:禁止|不得|不可|不能|不允许|不应)(?:使用|采用|用|接受)?)(?=\s*(?:[,;。.!?]|$))/.source
+].join('|'),'g')
+const independentRequest=/(?:优先|偏好|首选|希望|考虑|接受|推荐|允许|可用|选择|倾向于|需要|使用|选用|采用)\s*$|\b(?:prefer|preferably|prioriti[sz]e|choose|use|allow|accept|require|want|need)\s+(?:an? )?$/
+const permissionAfter=/^\s*(?:可以|可用|允许|可接受|优先|首选|\b(?:(?:is|are) )?(?:allowed|permitted|acceptable|preferred|required|only)\b)/
+const materialSuffix=/\s*(?:材料|树脂|塑料|混合料|\b(?:grades?|materials?|resins?|plastics?))$/
+// A comma can introduce either another excluded code or a use case.
+// Don't silently treat an unknown code in a list as a positive search term.
+function unknownListItem(part){
+ const label=part.trim().replace(materialSuffix,'').trimEnd()
+ if(/^(?:unknown\b|未知|不明)/.test(label))return true
+ // Treat a standalone unrecognised code conservatively, regardless of case.
+ // An indexed use such as "film" can still start a new positive clause.
+ return /^[a-z][a-z0-9-]+$/.test(label)&&!library.some(r=>r.wordset.has(label))
+}
 function exclusionTerm(text){
  return exclusionTerms.find(key=>text.startsWith(key)&&
   !(/[a-z0-9]$/.test(key)&&/^[a-z0-9-]/.test(text.slice(key.length))))
@@ -333,9 +367,10 @@ function excludes(term){
  // A trade name cannot be used to prove a composition exclusion.
  if(commonNames.has(term))return null
  if(peTerms.includes(term))return polyethylene
+ if(nylonTerms.includes(term))return r=>/polyamide|nylon/.test(r.title)
  // The family name 钛合金 is also a catalog label. Exclude its variants too.
  if(term==='钛合金'||term==='铝合金'||alloyTerms.includes(term))return alloyName.test(term)?isAluminumAlloy:isTitaniumAlloy
- const related=lookup(term)
+ const related=lookup(exclusionAliases[term]||term)
  if(related)return r=>related.some(base=>{
   // Component boundaries keep PC out of PC/ABS, GF-PC and PC-GF30,
   // without treating unrelated PCTG or WPC-PE as polycarbonate.
@@ -354,11 +389,12 @@ function trailingTerm(text){
   !(/^[a-z0-9]/.test(key)&&/[a-z0-9-]$/.test(text.slice(0,-key.length))))
 }
 function stripPostfix(input,forbidden){
- const postfix=/\b(?:(?:is|are|was|were)\s+)?(?:prohibited|banned|forbidden|disallowed|not (?:allowed|permitted|acceptable)|(?:must|shall|should) not be used)\b|(?:均|都)?(?:禁用|(?:禁止|不得|不可|不能)(?:使用|用))(?=\s*(?:[,;。.]|$))/g
  let rest='',start=0
- for(const marker of input.matchAll(postfix)){
+ for(const marker of input.matchAll(postfixCue)){
   let left=input.slice(start,marker.index).trimEnd()
   while(true){
+   const bare=left.replace(materialSuffix,'')
+   if(bare!==left&&trailingTerm(bare))left=bare
    const term=trailingTerm(left)
    const predicate=term&&excludes(term)
    if(!predicate)return null
@@ -366,10 +402,17 @@ function stripPostfix(input,forbidden){
    left=left.slice(0,-term.length).trimEnd()
    const sep=left.match(/(?:以及|或者|及|和|或|与|、|&|\+|\/|,|\b(?:and|or))$/)
    if(!sep)break
-   const before=left.slice(0,sep.index).trimEnd()
+   const before=left.slice(0,sep.index).trimEnd().replace(/,$/,'').trimEnd()
+   const prev=trailingTerm(before)
+   if(prev){
+    // "prefer PC and ABS should be avoided" applies only to ABS.
+    const prefix=before.slice(0,-prev.length)
+    if(requiredBefore.test(prefix)||independentRequest.test(prefix))break
+   }
    // Leave a preceding independent clause to the prefix parser.
    if(sep[0]===','){
-    if(!trailingTerm(before)||exclusionCue.test(before))break
+    if(!prev&&unknownListItem(before.split(/[,;。]/).pop()))return null
+    if(!prev||exclusionCue.test(before))break
     // Stop at the immediately preceding requirement or repeated choice,
     // without skipping other members of a comma-separated prohibition.
     if(familyGroups(before).some(g=>g.end===before.length&&
@@ -384,6 +427,8 @@ function stripPostfix(input,forbidden){
 }
 function parseExclusions(input){
  const forbidden=[]
+ // A negated prohibition cannot establish either inclusion or exclusion.
+ if(/不(?:禁止|禁用|排除|拒绝|避免)|(?:无需|不必|不要)(?:排除|避免|禁用)|\b(?:not|never|don['’]t) (?:be )?(?:exclude[ds]?|avoid(?:ed)?|ban(?:ned)?|prohibit(?:ed)?|disallow(?:ed)?|forbid(?:den)?)\b/.test(input))return null
  // Read a punctuated "or" the same way in requests and in prohibited lists.
  input=input.replace(/[,;、]\s*(?=或|\bor\b)/g,' ')
  input=stripPostfix(input,forbidden)
@@ -401,25 +446,37 @@ function parseExclusions(input){
   rest=rest.slice(cue.index+cue[0].length)
   while(true){
    const term=exclusionTerm(rest)
-   if(!term)return null
+   if(!term||(nylonTerms.includes(term)&&/^\s*\d/.test(rest.slice(term.length))))return null
    const predicate=excludes(term)
    if(!predicate)return null
    forbidden.push(predicate)
-   rest=rest.slice(term.length).trimStart()
-   const separator=/^(?:以及|或者|及|和|或|与|、|&|\+|\/|(?:and|or)\b)\s*/.exec(rest)
+   rest=rest.slice(term.length).trimStart().replace(/^(?:材料|树脂|塑料|混合料|(?:grades?|materials?|resins?|plastics?)\b)\s*/,'')
+   const separator=/^(?:以及|或者|及|和|或|与|、|&|\+|\/|(?:and|or|nor)\b)\s*/.exec(rest)
    if(separator)rest=rest.slice(separator[0].length)
    else{
     // Commas can also separate the next positive use case.
-    const afterComma=rest.replace(/^,\s*(?:(?:and|or)\s+)?/,'')
-    if(afterComma===rest||!exclusionTerm(afterComma))break
+    const afterComma=rest.replace(/^,\s*(?:(?:and|or|nor)\s+)?/,'')
+    if(afterComma===rest)break
+    if(!exclusionTerm(afterComma)){
+     if(exclusionCue.test(afterComma))break
+     if(unknownListItem(afterComma.split(/[,;。]/)[0])||/^,\s*(?:and|or|nor)\b/.test(rest))return null
+     break
+    }
     rest=afterComma
    }
+   const next=exclusionTerm(rest)
+   if(!separator&&next&&permissionAfter.test(rest.slice(next.length)))break
+   if(/^(?:优先|首选|必须|偏好|要求|\b(?:prefer|must|require|use)\b)/.test(rest))break
    if(exclusionCue.exec(rest)?.index===0)break
   }
   rest=rest.replace(/^(?:以外|之外|外的)/,'')
  }
  if(/以外|之外/.test(positive+rest))return null
- return {query:norm(positive+rest),forbidden}
+ const query=norm(positive+rest)
+ // With only exclusions, show all remaining records. Punctuation left
+ // between clauses and courtesy words must not become search keywords.
+ if(forbidden.length&&!query.replace(/[,;。.!?:、]|请|\b(?:please|and|or)\b/g,'').trim())return {query:'',forbidden}
+ return {query,forbidden}
 }
 function balanceAlternatives(ranked,requested){
  // The advisor displays only three rows. Reserve a place for the highest

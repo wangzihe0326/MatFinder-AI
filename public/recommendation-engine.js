@@ -911,13 +911,13 @@
   ].map(([id, label, propertyKey, pattern]) => ({ id, label, propertyKey, pattern }));
 
   const familyAliases = {
-    PC: /聚碳酸酯|\bpolycarbonate\b/gi, ABS: /丙烯腈[- ]丁二烯[- ]苯乙烯/gi,
-    PA66: /(?:尼龙|聚酰胺|\bpolyamide|\bnylon|\bPA)[- ]?6[,./]?6(?![a-z0-9])/gi, PA6: /(?:尼龙|聚酰胺|\bpolyamide|\bnylon|\bPA)[- ]?6(?![a-z0-9])/gi,
+    PC: /聚碳酸酯|\bpolycarbonate\b/gi, ABS: /丙烯腈[- ]?丁二烯[- ]?苯乙烯|\bacrylonitrile[- ]butadiene[- ]styrene\b/gi,
+    PA66: /(?:尼龙|聚酰胺|\bpolyamide|\bnylon|\bPA)[- ]?6[,./]?6(?![a-z0-9])|(?:尼龙|聚酰胺)六六/gi, PA6: /(?:尼龙|聚酰胺|\bpolyamide|\bnylon|\bPA)[- ]?6(?![a-z0-9])/gi,
     PA: /聚酰胺|尼龙|\b(?:nylon|polyamide)\b/gi, PP: /聚丙烯|\bpolypropylene\b/gi,
     PE: /聚乙烯|\bpolyethylene\b/gi, PVC: /聚氯乙烯|\bpolyvinyl chloride\b/gi,
     PTFE: /聚四氟乙烯|\bpolytetrafluoroethylene\b/gi
   };
-  const familyCode = /(?<![A-Z0-9])(?:PA(?:6(?:6|10|12)?|11|12|46|9T|6T)?|ABS|PC|PP|PE|PETG?|PBT|PS|PPS|PPO|PPE|PMMA|PVC|PU|TPU|TPE|PEEK|PTFE|POM|HDPE|LDPE|LLDPE|MDPE|UHMWPE|HMWPE|PEX|PVDF|PFA|FEP|EPDM|FKM|NBR|SILICONE)(?![A-Z0-9])/g;
+  const familyCode = /(?<![A-Z0-9])(?:PA(?:6(?:6|10|12)?|11|12|46|9T|6T)?|MABS|ABS|PC|PP|PE|PETG?|PBT|PS|PPS|PPO|PPE|PMMA|PVC|PU|TPU|TPE|PEEK|PTFE|POM|HDPE|LDPE|LLDPE|MDPE|UHMWPE|HMWPE|PEX|PVDF|PFA|FEP|EPDM|FKM|NBR|SILICONE)(?![A-Z0-9])/g;
   function familyText(value) {
     let text = String(value || "").normalize("NFKC").toUpperCase()
       .replace(/(?<=[A-Z0-9])(?=(?:GF|CF)\d{1,2}(?![A-Z0-9]))/g, " ");
@@ -957,12 +957,12 @@
     const required = [], preferences = [], waived = [], exclusions = [], requiredFamilies = [], unresolved = [];
     const waive = /无需|不需要|不要求|不作要求|无要求|无须|不必|不用考虑|\b(?:no need (?:for|to)|not (?:required|needed|necessary)|optional|does not (?:require|need))\b/i;
     const prefer = /优先|偏好|尽量|最好|\b(?:prefer(?:red|ably)?|prioriti[sz]e|ideally|nice to have)\b/i;
-    const banZh = /禁(?:用|止)|严禁|排除|避免|拒绝|不(?:允许|准|许|使用|采用|选|含|用|考虑|接受|透明|柔性|耐化学|阻燃|绝缘)|非绝缘|(?:不要|不得)(?!\s*(?:超过|高于|低于|小于|大于))|不(?:能|可|应)(?:以)?\s*(?:使用|选用|采用|包含|含|用|选|加入|掺入|为|是)/;
-    const banEn = /\b(?:ban(?:ned)?|prohibit(?:ed)?|forbid(?:den)?|disallow(?:ed)?|not (?:allowed|permitted|acceptable|to be used)|must exclude|avoid(?:ed)?|excluding|exclude|without|no(?!\s+(?:more|less|greater|lower|higher|need|above|below|over|under)\b)|not (?=flexible|transparent|flammable|insulating))\b/i;
+    const banZh = /禁(?:用|止)|严禁|排除|避免|拒绝|勿用|勿使用|除外|不(?:允许|准|许|使用|采用|选|含|用|考虑|接受|透明|柔性|耐化学|阻燃|绝缘)|非绝缘|(?:不要|不得)(?!\s*(?:超过|高于|低于|小于|大于))|不(?:能|可|应)(?:以)?\s*(?:使用|选用|采用|包含|含|用|选|加入|掺入|为|是|接受)/;
+    const banEn = /\b(?:ban(?:ned)?|prohibit(?:ed)?|forbid(?:den)?|disallow(?:ed)?|reject(?:ed)?|unacceptable|not (?:allowed|permitted|acceptable|accepted|accepting|to be used)|must exclude|avoid(?:ed)?|excluding|excluded?|without|neither|no(?!\s+(?:more|less|greater|lower|higher|need|above|below|over|under)\b)|not (?=flexible|transparent|flammable|insulating))\b/i;
     // "Must not be above 50 MPa" sets an upper bound, not a prohibition.
     const negativeVerb = /\b(?:cannot|(?:ca|do|must|should)n['’]t|never|(?:do|must|should|shall|may|can) not) (?:use|contain|include|allow|accept|be(?!\s*(?:(?:greater|higher|less|lower|above|over|under|below|more|equal|at|in|outside|between)\b|[<>=≤≥]))|select)\b/i;
-    const passiveBan = /(?:\b(?:banned|prohibited|forbidden|disallowed|avoided|not (?:allowed|permitted|acceptable|be used))|禁用|禁止使用|不可用|不得使用|不允许使用)\s*[.]?$/i;
-    const banException = /不(?:禁用|禁止|限制|排除|拒绝)|\bnot (?:ban(?:ned)?|prohibit(?:ed)?|forbid(?:den)?|disallow(?:ed)?|exclude)\b/i;
+    const passiveBan = /(?:\b(?:banned|prohibited|forbidden|disallowed|avoided|excluded|rejected|unacceptable|not (?:allowed|permitted|acceptable|accepted|be used))|禁用|禁止使用|不可用|不得使用|不允许使用|不(?:可|能)?接受|除外)\s*[.]?$/i;
+    const banException = /不(?:禁用|禁止|限制|排除|拒绝|避免)|\bnot (?:be )?(?:ban(?:ned)?|prohibit(?:ed)?|forbid(?:den)?|disallow(?:ed)?|excluded?|reject(?:ed)?|avoid(?:ed)?|unacceptable)\b/i;
     const permission = /(?:\b(?:allowed|permitted|acceptable)|可用|可接受)\s*$/i;
     const insist = /必须(?:选|采用|使用|为|是)|(?:只|仅)(?:能|限|允许|可|接受|要|采用|使用|选|用)|指定(?:为|使用)|\b(?:only|must (?:use|be)|restricted to|requires?|required)\b/i;
     const namedBan = /@\s*[- ]FREE\b|\b(?:NOT|FREE OF|EXCEPT(?: FOR)?|OTHER THAN)\s+@|除(?:了)?\s*@.{0,60}以外/;
@@ -1065,7 +1065,7 @@
       else if (fam.length) {
         for (const family of fam) if (!exclusions.includes(family)) exclusions.push(family);
         // Resolve aliases such as "nylon 6/6" before splitting a blend on "/".
-        const other = familyText(part).split(/以及|[、/+和或与及]|\b(?:and|or)\b/i).filter(t => t.trim() && !familyTokens(t).length);
+        const other = familyText(part).split(/以及|[、/+和或与及]|\b(?:and|or|nor)\b/i).filter(t => t.trim() && !familyTokens(t).length);
         if (other.length || /含氟|含卤|重金属|含铅/.test(part)) unresolved.push(part);
       } else unresolved.push(part);
     }
@@ -1166,7 +1166,10 @@
     const tokens = familyTokens(identity.join(" "));
     const under = (token, parent) => (parent === "PA" && token.startsWith("PA") && token !== "PA") ||
       (parent === "PE" && ["HDPE", "LDPE", "LLDPE", "MDPE", "UHMWPE", "HMWPE", "PEX"].includes(token));
-    const matches = tokens.some(t => t === family || under(t, family));
+    // An ABS ban also excludes the modified MABS family. Never use a
+    // modified grade as proof of a positive request for plain ABS.
+    const matches = tokens.some(t => t === family || under(t, family) ||
+      (prohibited && family === "ABS" && t === "MABS"));
     const label = (prohibited ? "Exclude " : "Require ") + family;
     // A family name alone ("PA") proves neither presence nor absence of PA66.
     const coarse = !matches && tokens.some(t => under(family, t) && !tokens.some(child => under(child, t)));

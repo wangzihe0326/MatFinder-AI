@@ -278,6 +278,30 @@ function familyResult(query, family, expected, measurements = tensile) {
   assert.equal(result.bucket, expected, query + " / " + family + " / " + JSON.stringify(result.requirementResults));
   checks++;
 }
+// F22. The same exclusion must survive the transition to engineering
+// screening. A passing tensile measurement must not override it.
+for (const phrase of [
+  "手机外壳，不接受ABS", "phone case ABS should be avoided", "手机外壳，ABS不可接受", "手机外壳，ABS不接受",
+  "手机外壳，ABS除外", "手机外壳，不能接受丙烯腈-丁二烯-苯乙烯", "phone case ABS is unacceptable",
+  "phone case ABS excluded", "phone case ABS is not accepted", "phone case acrylonitrile butadiene styrene should be avoided",
+  "phone case, prefer PC and ABS should be avoided", "phone case prefer PC and ABS is unacceptable",
+  "手机外壳，拒绝使用ＡＢＳ", "phone case, avoid ABS and prefer PC"
+]) {
+  const query = phrase + ", tensile strength ≥50 MPa";
+  families(query, ["ABS"]);
+  for (const family of ["ABS", "PC/ABS", "GF-ABS", "MABS", "PC/MABS"]) familyResult(query, family, "rejected");
+  for (const family of ["PC", "PP"]) familyResult(query, family, "verified");
+}
+for (const phrase of ["phone case neither PC nor ABS", "phone case ABS and PC are not accepted", "手机外壳，PC与ABS均不可接受"]) {
+  const query = phrase + ", tensile strength ≥50 MPa";
+  families(query, ["PC", "ABS"]);
+  for (const family of ["PC", "ABS", "PC/ABS"]) familyResult(query, family, "rejected");
+  familyResult(query, "PP", "verified");
+}
+familyResult("ABS required, tensile strength ≥50 MPa", "MABS", "rejected");
+familyResult("不接受尼龙六六，拉伸强度≥50 MPa", "PA66", "rejected");
+familyResult("不接受尼龙六六，拉伸强度≥50 MPa", "PA6", "verified");
+console.log("F22 bilingual family exclusions, permitted alternatives and modified ABS PASS");
 for (const prefix of [
   "优先 PC 并禁止使用 PA66", "优先使用 PC 且不接受尼龙66", "优先 PC 和 PA66 不可用",
   "prefer ABS and PA66 is banned", "PC preferred and nylon 6,6 is prohibited",
@@ -329,7 +353,8 @@ for (const prefix of ["PC is not required and PA66 is banned", "不要求 PC 并
   familyResult(query, "PA66", "rejected");
 }
 for (const prefix of ["prefer not to use PC", "尽量不用 PC", "PC is optional", "PC is not required",
-  "PC is permitted", "PC not prohibited", "不要求 PC", "优先 PC", "prefer PC or ABS", "do not ban PC", "不排除 PC"]) {
+  "PC is permitted", "PC not prohibited", "不要求 PC", "优先 PC", "prefer PC or ABS", "do not ban PC", "不排除 PC",
+  "PC is not excluded", "PC should not be avoided", "do not reject PC"]) {
   const query = prefix + "，拉伸强度≥50 MPa";
   families(query, []);
   familyResult(query, "PC", "verified");

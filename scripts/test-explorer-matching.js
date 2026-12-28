@@ -62,6 +62,71 @@ for (const label of ["PPA", "ACM", "PVF", "奥氏体不锈钢", "氧化铝陶瓷
 // F22. Assert the complete visible and recommended sets, including variants.
 const noABS = r => !/(?:^|[ /-])ABS(?:$|[ /-])/.test(r.code) && r.code !== "MABS";
 const noPC = r => !/(?:^|[ /-])PC(?:$|[ /-])/.test(r.code);
+// Check both lists, not just the first card. Any recognised exclusion should
+// also warn that a name/code match cannot guarantee the full formulation.
+function screened(query, eligible, keep) {
+  const m = results(query);
+  assert.equal(m.notices.excluded, true, query);
+  for (const { r } of m.direct.concat(m.ranked)) assert.ok(eligible(r), query + " leaked " + r.code);
+  assert.ok(m.ranked.some(x => x.r.code === keep), query + " should retain " + keep);
+}
+for (const query of [
+  "手机外壳，不接受ABS", "phone case ABS should be avoided", "手机外壳，拒绝使用ＡＢＳ",
+  "手机外壳，ABS不可接受", "手机外壳，ABS不接受", "手机外壳，ABS 除外", "手机外壳，避免使用 ABS",
+  "手机外壳，不接受含有ABS的材料", "手机外壳，不能接受丙烯腈-丁二烯-苯乙烯",
+  "phone case avoid using ABS", "phone case ABS must be avoided", "phone case ABS is unacceptable",
+  "手机外壳，ABS不应使用", "phone case ABS can't be used", "phone case ABS should never be used",
+  "phone case ABS should not be included", "phone case not accepting ABS",
+  "phone case ABS excluded", "phone case ABS cannot be used", "phone case ABS is not accepted",
+  "do not accept ABS for a phone case", "phone case must not allow ABS", "phone case, ban ABS",
+  "phone case, prohibit ABS", "phone case acrylonitrile butadiene styrene should be avoided",
+  "phone case, prefer PC and ABS should be avoided", "phone case must use PC, ABS banned",
+  "手机外壳，优先PC，ABS禁用", "手机外壳，必须是PC，ABS禁用", "手机外壳，禁用ABS，PC可以",
+  "phone case avoid ABS, PC is allowed", "phone case, avoid ABS and prefer PC"
+]) screened(query, noABS, "PC");
+for (const query of [
+  "手机外壳，不接受PC和ABS", "手机外壳，拒绝聚碳酸酯、ABS", "手机外壳，PC与ABS均不可接受",
+  "phone case PC and ABS should be avoided", "phone case neither PC nor ABS",
+  "phone case PC and ABS are both prohibited", "phone case, avoid ABS, and avoid PC",
+  "phone case do not accept polycarbonate or ABS", "phone case PC + ABS must be avoided",
+  "phone case PC and ABS resins are not allowed", "phone case, exclude PC grades, PA66, and ABS plastics",
+  "手机外壳，禁用 PC，尼龙66 以及 ABS 树脂"
+]) screened(query, r => noPC(r) && noABS(r), "TPU");
+// A named blend is a single product, unlike an explicit list of components.
+for (const query of ["手机外壳，不接受PC/ABS", "phone case PC/ABS should be avoided"]) {
+  for (const code of ["ABS", "PC"]) screened(query, r => r.code !== "PC/ABS", code);
+}
+// With no positive query, compare the entire catalog by ID. This catches
+// leaks in generated variants and over-filtering of unrelated codes.
+for (const [queries, eligible] of [
+  [["不接受ABS", "ABS should be avoided", "do not accept ABS", "ABS should be avoided.",
+    "should not use ABS", "must be free of ABS", "请勿使用ABS。", "no ABS, please!"], noABS],
+  [["No ABS, no PC", "do not accept PC or ABS", "不接受 ABS、PC。"], r => noABS(r) && noPC(r)],
+  [["不接受聚碳酸酯", "polycarbonate should be avoided"], noPC],
+  [["拒绝聚丙烯", "PP should be avoided"], r => !/(?:^|[ /-])PP(?:$|[ /-])/.test(r.code)],
+  [["不接受尼龙66", "拒绝聚酰胺 66", "不接受尼龙六六", "PA-66 should be avoided", "nylon 6/6 is not accepted",
+    "avoid nylon 6,6"], r => !/(?:^|[ /-])PA66(?:$|[ /-])/.test(r.code)]
+]) {
+  const expected = data.filter(eligible).map(r => r.id).sort();
+  assert.ok(expected.length && expected.length < data.length);
+  for (const query of queries) {
+    const m = results(query);
+    for (const list of [m.direct, m.ranked]) assert.deepEqual(list.map(x => x.r.id).sort(), expected, query);
+  }
+}
+for (const query of [
+  "手机外壳，不接受ABS和XYZ", "phone case XYZ and ABS should be avoided", "phone case ABS and XYZ should be avoided",
+  "phone case, avoid PC, XYZ", "phone case, XYZ, PC banned", "手机外壳，不接受ABS，未知料",
+  "phone case, avoid PC, xyz", "phone case, xyzz, ABS banned", "不接受尼龙666",
+  "phone case Teflon should be avoided", "手机外壳，不接受特氟龙", "手机外壳，不排除ABS", "手机外壳，不禁止使用ABS",
+  "phone case ABS should not be avoided", "phone case, do not exclude ABS"
+]) blocked(query, "exclusion");
+checkEveryResult("avoid ABS, film", noABS);
+for (const name of ["PA", "polyamide", "聚酰胺"]) {
+  const expected = results("禁用尼龙").ranked.map(x => x.r.id).sort();
+  assert.deepEqual(results("不接受" + name).ranked.map(x => x.r.id).sort(), expected);
+}
+console.log("F22 bilingual exclusion scope, component and alias identity, unknown materials and positive controls PASS");
 for (const query of ["手机外壳，禁用ABS", "不要 ABS", "phone case without ABS", "ABS-free phone case"]) {
   checkEveryResult(query, noABS);
 }

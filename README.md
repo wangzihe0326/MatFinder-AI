@@ -265,8 +265,16 @@ Run these browser and explorer checks individually for focused diagnostics.
 The checks are mandatory with or without `--strict`. The workspace test covers
 conflicting 55/45 MPa evidence in both input orders. The Q&A test checks the
 HDT standard, method and pressure together (F17). The explorer tests check
-alloy alternatives and exclusions in search, recommendations, details and
-comparison (F40), including the first three results on small screens.
+English and Chinese exclusions in search and recommendations (F22). They
+distinguish a single blend such as PC/ABS from a list such as PC and ABS,
+check unknown exclusions and verify that a new search clears prior filters.
+The explorer only screens catalog names and codes. Check actual formulations
+separately. The engineering tests repeat the bilingual ABS exclusions with
+a passing tensile measurement and check both pure and blended candidates.
+In the workbench, list excluded families explicitly. A slash between two
+families excludes both, while an exact explorer code identifies one blend.
+Alloy alternatives (F40) are checked in search, recommendations,
+details and comparison, including the first three results on small screens.
 
 ```sh
 node scripts/test-workspace-recovery.js --strict

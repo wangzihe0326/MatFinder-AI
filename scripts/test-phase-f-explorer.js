@@ -195,12 +195,21 @@ async function checkBrowser(browser, width) {
       "散热器必须采用钛合金，或者铝合金"
     ];
     const baseline = new Map();
+    const auditQuery = en ? "phone case ABS should be avoided" : "手机外壳，不接受ABS";
+    const multiple = en ? "phone case PC and ABS should be avoided" : "手机外壳，不接受PC和ABS";
+    const unresolved = en ? "phone case XYZ and ABS should be avoided" : "手机外壳，不接受ABS和XYZ";
+    const noABS = code => !code.includes("ABS");
     const queries = [
-      [en ? "phone case, ABS is not permitted" : "手机外壳，不得使用ABS", "PC", code => !code.includes("ABS")],
+      [en ? "phone case, ABS is not permitted" : "手机外壳，不得使用ABS", "PC", noABS],
+      [auditQuery, "PC", noABS],
+      [multiple, "TPU", code => noABS(code) && !/(?:^|[ /-])PC(?:$|[ /-])/.test(code)],
       [en ? "Aluminum heat sink, must be an aluminum alloy" : "散热器用铝材，必须是铝合金", "Al 6061", code => alloys.has(code)],
       ...alternatives.map(query => [query, "Al 6061", code => alloys.has(code) || titanium.has(code)]),
       [alternatives[1] + (en ? ", exclude titanium alloy" : "，禁用钛合金"), "Al 6061", code => alloys.has(code)],
-      [en ? "phone case, XYZ prohibited" : "手机外壳，不得使用XYZ", null]
+      [en ? "phone case, XYZ prohibited" : "手机外壳，不得使用XYZ", null],
+      [unresolved, null],
+      // A failed exclusion must not leave a stale filter on a subsequent exact search.
+      ["PC/ABS", "PC/ABS", code => code === "PC/ABS"]
     ];
     for (const [query, expected, eligible] of queries) {
       await page.locator("#q").fill(query);
@@ -211,10 +220,16 @@ async function checkBrowser(browser, width) {
         if (!expected) {
           assert.equal(await rows.count(), 0, query);
           assert.match(await page.locator("#content").innerText(), en ? /Unrecognized exclusion/ : /无法可靠解析排除条件/);
+          assert.equal(await page.locator("#content [data-go=all]").count(), 0, query);
+          await fits();
           continue;
         }
-        if (expected === "PC") {
-          assert.match(await page.locator("#content .screening-note").innerText(), en ? /Exclusions use/ : /已按材料名称、代码或类别排除/);
+        if (expected === "PC" || query === multiple) {
+          const note = await page.locator("#content .screening-note").innerText();
+          assert.match(note, en ? /Exclusions use/ : /已按材料名称、代码或类别排除/, query);
+          assert.match(note, en ? /Check the actual formulation separately/ : /请另核实际配方/, query);
+        } else if (query === "PC/ABS") {
+          assert.equal(await page.locator("#content .screening-note").count(), 0, query);
         }
         const more = page.locator("#content [data-go=more]");
         while (await more.count()) {
@@ -259,6 +274,7 @@ async function checkBrowser(browser, width) {
       await page.locator("#nav [data-go=home]").click();
     }
     console.log("F22 F40 search and advisor exclusions and alloy scope " + (en ? "en" : "zh") + " at " + width + "px PASS");
+    console.log("F22 negative phrasing, blends, multiple exclusions, unknowns and recovery " + (en ? "en" : "zh") + " at " + width + "px PASS");
     console.log("F40 alloy alternatives, comma, reversed order, detail and comparison " + (en ? "en" : "zh") + " at " + width + "px PASS");
   }
   try {
